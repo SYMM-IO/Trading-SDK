@@ -1,8 +1,16 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import { mockConfig } from "../../shared/test/mock-config";
+import { ListingDepositChainId } from "../types";
+import type { GetUserTransactionsParameters } from "./get-user-transactions";
 import { getUserTransactionsQueryKey, getUserTransactionsQueryOptions } from "./query";
 
 describe("getUserTransactionsQueryKey", () => {
+  it("accepts only market chain IDs supported by authenticated history", () => {
+    type Filter = NonNullable<GetUserTransactionsParameters["marketChainId"]>;
+    expectTypeOf<0 | 56 | 146 | 4663 | 5042 | 8453 | 42161>().toExtend<Filter>();
+    expectTypeOf<ListingDepositChainId.HYPER_EVM>().not.toExtend<Filter>();
+  });
+
   it("drops the accessToken credential from the key", () => {
     const key = getUserTransactionsQueryKey({ accessToken: "secret", configKey: "chain-999" });
 

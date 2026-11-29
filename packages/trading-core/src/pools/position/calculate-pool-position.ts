@@ -50,6 +50,7 @@ export interface PoolPositionData {
   /** Complete cumulative history; null for an incomplete or unavailable source. */
   depositHistory: PoolDepositHistory | null;
   currentDepositToken: bigint | null;
+  /** Uncredited history amount, including successful deposits explicitly awaiting LP shares. */
   uncreditedDepositToken: bigint | null;
   currentDepositUsd: number | null;
   refundableValueUsd: number | null;
@@ -123,24 +124,20 @@ export function calculatePoolPosition(input: CalculatePoolPositionParameters): P
         : 0n;
   const availableToken = split(totalToken);
   const availableUsdc = split(totalUsdc);
-  const history =
-    input.depositsComplete === false
-      ? null
-      : input.depositHistory !== undefined
-        ? input.depositHistory
-        : input.deposits
-          ? sumPoolDepositHistory(
-              input.deposits
-                .filter(
-                  (row) =>
-                    row.type === "deposit" &&
-                    (input.depositChain == null || row.chainId === input.depositChain) &&
-                    (input.tokenContractAddress == null ||
-                      row.tokenAddress.toLowerCase() === input.tokenContractAddress.toLowerCase()),
-                )
-                .map((row) => ({ amount: row.amount, status: row.status })),
-            )
-          : null;
+  const rowTotals =
+    input.depositsComplete !== false && input.depositHistory === undefined && input.deposits
+      ? sumPoolDepositHistory(
+          input.deposits.filter(
+            (row) =>
+              row.type === "deposit" &&
+              (input.depositChain == null || row.chainId === input.depositChain) &&
+              (input.tokenContractAddress == null ||
+                row.tokenAddress.toLowerCase() === input.tokenContractAddress.toLowerCase()),
+          ),
+          input.depositChain === 0 ? input.tokenContractAddress : undefined,
+        )
+      : null;
+  const history = input.depositsComplete === false ? null : (input.depositHistory ?? rowTotals?.history ?? null);
   const depositedToken = history ? history.success + history.transferred : (profit?.userDepositedTokenAmount ?? null);
   const refundable = history ? history.success + history.transferred + history.rejected - history.refund : null;
   const nonnegative = (value: bigint) => (value > 0n ? value : 0n);
@@ -199,7 +196,9 @@ export function calculatePoolPosition(input: CalculatePoolPositionParameters): P
     depositedToken,
     depositHistory: history,
     currentDepositToken,
-    uncreditedDepositToken: history ? nonnegative(history.pending + history.rejected - history.refund) : null,
+    uncreditedDepositToken: history
+      ? nonnegative(history.pending + history.rejected - history.refund) + (rowTotals?.awaitingLpCredit ?? 0n)
+      : null,
     currentDepositUsd: currentDepositToken == null || priceUsd == null ? null : units(currentDepositToken)! * priceUsd,
     refundableValueUsd: refundable == null || priceUsd == null ? null : units(nonnegative(refundable))! * priceUsd,
     pendingValueUsd:

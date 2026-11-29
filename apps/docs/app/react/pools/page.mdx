@@ -1154,7 +1154,7 @@ const { data } = useUserTransactions({
 });
 ```
 
-Optionally narrow by `transactionType`, `transactionStatus`, or `tokenAddress`. `count` is the total across all pages, so it is what a pager should divide — not `items.length`. Each row is a `UserTransaction`: `type` (deposit / withdraw), `status`, `amount` (18-decimal `bigint`), the token identity (`tokenAddress`, `tokenName`, `tokenTicker`, `tokenDecimals`, `chainId`), `wallet`, `refundAddress`, `transactionHash`, and `time`.
+Optionally narrow by `transactionType`, `transactionStatus`, `tokenAddress`, or `marketChainId`. Each deposit row exposes `depositFinalized` when Listing reports its LP finalization state. `count` is the total across all pages, so it is what a pager should divide — not `items.length`. Each row is a `UserTransaction`: `type` (deposit / withdraw), `status`, `amount` (18-decimal `bigint`), the token identity (`tokenAddress`, `tokenName`, `tokenTicker`, `tokenDecimals`, `chainId`), `wallet`, `refundAddress`, `transactionHash`, and `time`.
 
 ### Return type
 

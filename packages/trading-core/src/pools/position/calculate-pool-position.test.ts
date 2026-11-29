@@ -31,6 +31,52 @@ function deposit(amount: bigint, status = PoolTransactionStatus.SUCCESS): UserTr
   } as UserTransaction;
 }
 describe("position projection", () => {
+  it("counts successful deposits awaiting shares separately from historical refunds", () => {
+    const amount = 100n * wei;
+    const transfer = { ...deposit(amount), tokenAddress: "Mint", depositFinalized: false };
+    const deposits = [
+      transfer,
+      deposit(10n, PoolTransactionStatus.REFUND),
+      { ...transfer, chainId: 8453 },
+      { ...transfer, tokenAddress: "other" },
+      { ...transfer, type: PoolTransactionType.WITHDRAW },
+    ];
+    const waiting = calculatePoolPosition({ ...input, deposits });
+    expect(waiting.uncreditedDepositToken).toBe(amount);
+    expect(waiting.depositHistory).toEqual({
+      pending: 0n,
+      transferred: 0n,
+      success: amount,
+      rejected: 0n,
+      refund: 10n,
+    });
+    expect(waiting.depositedToken).toBe(amount);
+    expect(waiting.refundableToken).toBe(amount - 10n);
+    expect(waiting.availableLp).toBe(2n);
+    for (const row of [
+      deposit(amount),
+      { ...transfer, depositFinalized: true },
+      { ...transfer, depositFinalized: null },
+    ]) {
+      expect(calculatePoolPosition({ ...input, deposits: [row] }).uncreditedDepositToken).toBe(0n);
+    }
+    expect(
+      calculatePoolPosition({ ...input, deposits, depositHistory: waiting.depositHistory }).uncreditedDepositToken,
+    ).toBe(0n);
+    expect(calculatePoolPosition({ ...input, deposits, depositsComplete: false }).uncreditedDepositToken).toBeNull();
+  });
+  it("matches explicit awaiting-credit rows by exact Solana mint and case-insensitive EVM address", () => {
+    const transfer = { ...deposit(10n), tokenAddress: "mint", depositFinalized: false };
+    expect(calculatePoolPosition({ ...input, deposits: [transfer] }).uncreditedDepositToken).toBe(0n);
+    expect(
+      calculatePoolPosition({
+        ...input,
+        depositChain: 8453,
+        tokenContractAddress: "0xABcd",
+        deposits: [{ ...transfer, chainId: 8453, tokenAddress: "0xabCD" }],
+      }).uncreditedDepositToken,
+    ).toBe(10n);
+  });
   it("takes normalized SDK reads directly", () => {
     expectTypeOf<UserPoolProfit | null>().toExtend<CalculatePoolPositionParameters["profit"]>();
     expectTypeOf<ListingMarketDetail | null>().toExtend<CalculatePoolPositionParameters["detail"]>();

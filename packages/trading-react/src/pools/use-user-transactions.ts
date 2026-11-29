@@ -24,7 +24,7 @@ export type UseUserTransactionsReturnType = UseQueryResult<GetUserTransactionsRe
  *
  * Authed and scoped to the caller: it only ever returns transactions the user
  * owns, so pass the Bearer `accessToken` from {@link useAuthenticateListing}.
- * Optionally narrow by `transactionType`, `transactionStatus`, or `tokenAddress`.
+ * Filter by `transactionType`, `transactionStatus`, `tokenAddress`, or `marketChainId`.
  * `count` is the total across all pages, so it is what a pager should divide —
  * not `items.length`. Errors are normalized to {@link SymmioRequestError}.
  *
