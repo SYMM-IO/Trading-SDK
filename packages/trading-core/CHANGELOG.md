@@ -1,5 +1,11 @@
 # @symmio/trading-core
 
+## 4.7.1
+
+### Patch Changes
+
+- 0706e9e: Expose deposit LP finalization in user and public pool transaction history, and support filtering user history by the market token chain. Include successful deposits explicitly awaiting shares in the uncredited token amount for positions and portfolio entries.
+
 ## 4.7.0
 
 ### Minor Changes
