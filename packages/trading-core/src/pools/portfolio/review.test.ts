@@ -200,9 +200,16 @@ describe("portfolio review regressions", () => {
     expect(result.entries).toHaveLength(2);
     expect(result.entries.map((row) => row.rejectedDepositToken)).toEqual([0n, 2n * wei]);
   });
-  it("reads separate positions for Solana mints found only in deposit history", async () => {
+  it.each(["empty", "partial"] as const)("reads separate positions with %s Solana catalog data", async (catalog) => {
     const firstMint = "So11111111111111111111111111111111111111112";
     const secondMint = "so11111111111111111111111111111111111111112";
+    if (catalog === "partial") {
+      mocks.catalog.mockImplementation(async (_config, params) => {
+        if (params.marketStatus !== ListingMarketStatus.LISTED) return { items: [], total: 0 };
+        if (params.offset === 0) return { items: [market(firstMint)], total: 2 };
+        throw new Error("Second catalog page unavailable");
+      });
+    }
     const items = [
       { ...deposit(firstMint, PoolTransactionStatus.SUCCESS, 100n * wei), depositFinalized: false },
       { ...deposit(secondMint, PoolTransactionStatus.SUCCESS, 9n * wei), depositFinalized: false },
@@ -228,6 +235,10 @@ describe("portfolio review regressions", () => {
       [firstMint, 100n * wei, 2],
       [secondMint, 9n * wei, 3],
     ]);
+    if (catalog === "partial") {
+      expect(result.gaps).toContainEqual({ source: ListingMarketStatus.LISTED, reason: "failed" });
+      expect(result.totalDepositedUsd).toBeNull();
+    }
     for (const tokenContractAddress of [firstMint, secondMint]) {
       expect(mocks.profit).toHaveBeenCalledWith(config, expect.objectContaining({ tokenContractAddress }));
       expect(mocks.detail).toHaveBeenCalledWith(
