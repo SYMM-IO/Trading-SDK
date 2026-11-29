@@ -80,7 +80,7 @@ export function calculatePoolPortfolio(input: CalculatePoolPortfolioParameters):
   }
   function key(address: string, chain: number): string {
     const folded = `${chain}:${address.toLowerCase()}`;
-    return chain === 0 && (aliases.get(folded)?.size ?? 0) > 1 ? `${chain}:${address}` : folded;
+    return chain === 0 && aliases.get(folded)?.size !== 1 ? `${chain}:${address}` : folded;
   }
   const markets = new Map(catalog.map((row) => [key(row.contractAddress, row.chainId), row]));
   const groups = new Map<string, UserTransaction[]>();

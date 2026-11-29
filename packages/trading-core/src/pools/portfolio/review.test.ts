@@ -200,6 +200,42 @@ describe("portfolio review regressions", () => {
     expect(result.entries).toHaveLength(2);
     expect(result.entries.map((row) => row.rejectedDepositToken)).toEqual([0n, 2n * wei]);
   });
+  it("reads separate positions for Solana mints found only in deposit history", async () => {
+    const firstMint = "So11111111111111111111111111111111111111112";
+    const secondMint = "so11111111111111111111111111111111111111112";
+    const items = [
+      { ...deposit(firstMint, PoolTransactionStatus.SUCCESS, 100n * wei), depositFinalized: false },
+      { ...deposit(secondMint, PoolTransactionStatus.SUCCESS, 9n * wei), depositFinalized: false },
+    ];
+    mocks.deposits.mockResolvedValue({ items, count: items.length });
+    mocks.detail.mockResolvedValue(null);
+    const { config } = mockConfig();
+    const result = await getPoolPortfolio(config, {
+      accessToken: "secret",
+      userAddress: "user",
+      prices: [
+        { tokenContractAddress: firstMint, depositChain: 0, priceUsd: 2 },
+        { tokenContractAddress: secondMint, depositChain: 0, priceUsd: 3 },
+      ],
+    });
+    expect(
+      result.entries.map(({ tokenContractAddress, uncreditedDepositToken, priceUsd }) => [
+        tokenContractAddress,
+        uncreditedDepositToken,
+        priceUsd,
+      ]),
+    ).toEqual([
+      [firstMint, 100n * wei, 2],
+      [secondMint, 9n * wei, 3],
+    ]);
+    for (const tokenContractAddress of [firstMint, secondMint]) {
+      expect(mocks.profit).toHaveBeenCalledWith(config, expect.objectContaining({ tokenContractAddress }));
+      expect(mocks.detail).toHaveBeenCalledWith(
+        config,
+        expect.objectContaining({ tokenContractAddress, depositChain: 0 }),
+      );
+    }
+  });
   it("never invents a listed status after a failed lookup", async () => {
     mocks.catalog.mockImplementation(async (_config, params) => {
       if (params.marketStatus === ListingMarketStatus.DELISTED) throw Error("unavailable");
