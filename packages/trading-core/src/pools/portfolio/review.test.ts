@@ -58,6 +58,17 @@ const profit: UserPoolProfit = {
 };
 
 describe("portfolio review regressions", () => {
+  it("retains a successful deposit awaiting LP credit in its portfolio entry", () => {
+    const row = { ...deposit("mint"), depositFinalized: false };
+    const snapshot = { listed: [market()], nonListed: [], deposits: [row], positions: [], reward: null };
+    expect(calculatePoolPortfolio(snapshot).entries[0]?.uncreditedDepositToken).toBe(row.amount);
+    const distinctMints = calculatePoolPortfolio({ ...snapshot, listed: [market("Mint"), market("mint")] });
+    expect(distinctMints.entries.map((entry) => entry.uncreditedDepositToken)).toEqual([0n, row.amount]);
+    expect(
+      calculatePoolPortfolio({ ...snapshot, deposits: [{ ...row, depositFinalized: true }] }).entries[0]
+        ?.uncreditedDepositToken,
+    ).toBe(0n);
+  });
   it("projects catalog-only deposits consistently and preserves actual history precedence", () => {
     const input = {
       listed: [market()],

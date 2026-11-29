@@ -55,12 +55,12 @@ export type GetUserTransactionsReturnType = UserTransactionPage;
  *
  * Hits the authed `/v2/market/user-transactions/{start}/{size}` endpoint with the
  * caller's bearer token; it only ever returns transactions the user owns.
- * Optionally narrow by type, status, or pool. Pagination is path-based
+ * Filter by transaction type, status, token address, or market chain. Pagination is path-based
  * (`/{start}/{size}`), and `count` is the total across all pages — so it is what
  * a pager should divide, not `items.length`. Enigma-only.
  *
  * @param config - The SDK config.
- * @param parameters - The bearer token, optional type/status/pool filters, and paging.
+ * @param parameters - The bearer token, optional history filters, and pagination.
  * @returns One {@link UserTransactionPage}.
  * @throws {SymmApiError} `FETCH_USER_TRANSACTIONS_FAILED` when the endpoint request fails, including a `401` on a bad or expired token.
  * @throws {SymmError} `LISTING_NOT_CONFIGURED` when the chain has no listing

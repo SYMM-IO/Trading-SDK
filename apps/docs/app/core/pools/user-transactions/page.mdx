@@ -14,7 +14,7 @@ const page = await getUserTransactions(config, {
 });
 ```
 
-The endpoint is **authed and scoped to the caller** — it only ever returns transactions the user owns, so it needs no address parameter. Optionally narrow by type, status, or pool. Pagination is path-based (`/{start}/{size}`); `count` is the total across all pages, so it is what a pager should divide, not `items.length`.
+The endpoint is **authed and scoped to the caller** — it only ever returns transactions the user owns, so it needs no address parameter. Filter by transaction type, status, token address, or market chain. Pagination is path-based (`/{start}/{size}`); `count` is the total across all pages, so it is what a pager should divide, not `items.length`.
 
 <Callout type="info">
   This is a REST read against the listing backend, not a contract call, and it is **authed**: the `accessToken` from
@@ -25,7 +25,7 @@ The endpoint is **authed and scoped to the caller** — it only ever returns tra
 
 ## No solver id
 
-Pool listing is **chain-level** — one listing backend is served per chain — so `getUserTransactions` takes only an optional `chainId` and **no `solverId`**. Pass a `chainId` to target a specific deployment's listing backend; omit it to use the config's default chain.
+Use `chainId` to select the deployment that serves the request. It defaults to the chain in your config. Use `marketChainId` to filter the returned transactions by the network hosting the pool token.
 
 ## Parameters
 

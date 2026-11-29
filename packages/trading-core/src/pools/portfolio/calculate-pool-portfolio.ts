@@ -122,9 +122,8 @@ export function calculatePoolPortfolio(input: CalculatePoolPortfolioParameters):
     const profitFailed = positionGaps.some((gap) => gap.source === "profit" && gap.reason === "failed");
     const profit = profitFailed ? null : (source?.profit ?? (noPosition ? emptyPoolProfit() : null));
     const deposited = (profitFailed ? undefined : source?.profit?.userDepositedTokenAmount) ?? market?.userDeposit;
+    // The portfolio has already resolved these rows to this pool, including catalog-backed legacy aliases.
     const position = calculatePoolPosition({
-      tokenContractAddress: identity.address,
-      depositChain: identity.chain,
       detail: source?.detail ?? null,
       profit,
       userSharePercentage: market?.userSharePercentage,
