@@ -1,26 +1,18 @@
 "use client";
 
 import { ResultError } from "@/components/result";
-import { PoolTransactionStatus, PoolTransactionType, type PoolTransaction } from "@symmio/trading-core";
+import { PoolTransactionType, type PoolTransaction } from "@symmio/trading-core";
 import { usePoolTransactions } from "@symmio/trading-react";
 import { Badge } from "@symmio/ui/components/badge";
 import { DataTable, type DataTableColumn } from "@symmio/ui/components/data-table";
 import { Pagination } from "@symmio/ui/components/pagination";
 import { cn } from "@symmio/ui/lib/utils";
+import { TransactionStatusBadge } from "../transaction-status-badge";
 import { useServerPage } from "../use-server-page";
 import { quantity, shortAddress, timestamp, usd } from "./shared";
 
 /** Page sizes the footer offers. The backend caps this endpoint at 50 rows a page and rejects more with a `422`. */
 const PAGE_SIZE_OPTIONS = [5, 10, 25, 50] as const;
-
-/** Badge tone per transaction status. */
-const STATUS_VARIANT: Record<PoolTransactionStatus, "positive" | "warning" | "destructive" | "outline"> = {
-  [PoolTransactionStatus.SUCCESS]: "positive",
-  [PoolTransactionStatus.PENDING]: "warning",
-  [PoolTransactionStatus.REJECTED]: "destructive",
-  [PoolTransactionStatus.REFUND]: "outline",
-  [PoolTransactionStatus.CANCELED]: "outline",
-};
 
 const COLUMNS: DataTableColumn<PoolTransaction>[] = [
   {
@@ -58,7 +50,9 @@ const COLUMNS: DataTableColumn<PoolTransaction>[] = [
   {
     id: "status",
     header: "Status",
-    cell: (row) => <Badge variant={STATUS_VARIANT[row.status] ?? "outline"}>{row.status}</Badge>,
+    cell: (row) => (
+      <TransactionStatusBadge type={row.type} status={row.status} depositFinalized={row.depositFinalized} />
+    ),
   },
   {
     id: "time",

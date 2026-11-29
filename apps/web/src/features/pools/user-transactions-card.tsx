@@ -1,7 +1,7 @@
 "use client";
 
 import { ResultError, ResultNote } from "@/components/result";
-import { PoolTransactionStatus, PoolTransactionType, type UserTransaction } from "@symmio/trading-core";
+import { PoolTransactionType, type UserTransaction } from "@symmio/trading-core";
 import { useUserTransactions } from "@symmio/trading-react";
 import { Badge } from "@symmio/ui/components/badge";
 import { DataTable, type DataTableColumn } from "@symmio/ui/components/data-table";
@@ -12,16 +12,8 @@ import { useSolverKindActive } from "../solvers/solver-target";
 import { quantity, shortAddress, timestamp } from "./detail-tables/shared";
 import { useListingAuth } from "./listing-auth-context";
 import { SignInNote } from "./sign-in-note";
+import { TransactionStatusBadge } from "./transaction-status-badge";
 import { useServerPage } from "./use-server-page";
-
-/** Badge tone per transaction status. */
-const STATUS_VARIANT: Record<PoolTransactionStatus, "positive" | "warning" | "destructive" | "outline"> = {
-  [PoolTransactionStatus.SUCCESS]: "positive",
-  [PoolTransactionStatus.PENDING]: "warning",
-  [PoolTransactionStatus.REJECTED]: "destructive",
-  [PoolTransactionStatus.REFUND]: "outline",
-  [PoolTransactionStatus.CANCELED]: "outline",
-};
 
 const COLUMNS: DataTableColumn<UserTransaction>[] = [
   {
@@ -55,7 +47,9 @@ const COLUMNS: DataTableColumn<UserTransaction>[] = [
   {
     id: "status",
     header: "Status",
-    cell: (row) => <Badge variant={STATUS_VARIANT[row.status] ?? "outline"}>{row.status}</Badge>,
+    cell: (row) => (
+      <TransactionStatusBadge type={row.type} status={row.status} depositFinalized={row.depositFinalized} />
+    ),
   },
   {
     id: "time",
