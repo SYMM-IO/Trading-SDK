@@ -67,7 +67,7 @@ Pool listing is **chain-level** — one listing backend is served per chain — 
   `tokenDecimals`, `chainId`), `wallet`, `refundAddress`, `transactionHash`, and `time` (Unix seconds).
 </Returns>
 
-Match the accepted deposit UUID to `transactionId`. A successful deposit with `depositFinalized === true` has received LP shares. A value of `false` means finalization is pending. Withdrawals return `null`, and older Listing responses may omit the field. Missing finalization leaves LP credit unconfirmed.
+Match the accepted deposit UUID to `transactionId`. A successful deposit with `depositFinalized === true` has received LP shares. For pending or successful deposits, `false` means LP credit is pending. A rejected deposit requires recovery through a retry or refund. Refunded and canceled deposits are terminal. Withdrawals return `null`. The SDK omits missing or malformed values, leaving credit unconfirmed.
 
 ## Query options
 

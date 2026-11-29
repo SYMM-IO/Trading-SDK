@@ -1,3 +1,4 @@
+import { toDepositFinalization } from "../deposit-finalization";
 import { toListingValue } from "../markets/to-listing-market";
 import {
   type ListingDepositChainId,
@@ -24,7 +25,7 @@ import type { SearchUserTransactionsResult, UserTransactionItem } from "../types
  */
 export function toUserTransaction(
   raw: UserTransactionItem & {
-    deposit_finalized?: boolean | null;
+    deposit_finalized?: unknown;
     token_amount?: string | null;
     usdc_amount?: string | null;
     refund_transaction_hash?: string | null;
@@ -34,7 +35,7 @@ export function toUserTransaction(
     tokenAmount: toListingValue(raw.token_amount),
     usdcAmount: toListingValue(raw.usdc_amount),
     refundTransactionHash: raw.refund_transaction_hash ?? null,
-    ...(raw.deposit_finalized === undefined ? {} : { depositFinalized: raw.deposit_finalized }),
+    ...toDepositFinalization(raw.deposit_finalized),
     transactionId: raw.transaction_id,
     type: raw.transaction_type as unknown as PoolTransactionType,
     status: raw.transaction_status as unknown as PoolTransactionStatus,

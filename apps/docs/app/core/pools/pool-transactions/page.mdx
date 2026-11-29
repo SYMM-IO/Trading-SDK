@@ -150,8 +150,9 @@ Each `PoolTransaction`:
     `PENDING`, `SUCCESS`, `REJECTED`, `REFUND` or `CANCELED`.
   </Property>
   <Property name="depositFinalized" type="boolean | null" optional>
-    A successful deposit with `true` has received LP shares. A value of `false` means finalization is pending.
-    Withdrawals return `null` and older Listing responses may omit the field.
+    A successful deposit with `true` has received LP shares. For pending or successful deposits, `false` means LP credit
+    is pending. Rejected deposits require recovery through a retry or refund. Refunded and canceled deposits are
+    terminal. Withdrawals return `null`. The SDK omits missing or malformed values.
   </Property>
   <Property name="time" type="number">
     When the transaction happened, Unix **seconds**.
