@@ -5,10 +5,11 @@ import { Callout } from "nextra/components";
 Fetch the signed-in user's **transaction history** — their pool deposits and withdrawals across **every** pool, newest first, refunded deposits included. The authed, per-user counterpart to [`getPoolTransactions`](/core/pools/pool-transactions) (which is public: every LP, one pool or every pool).
 
 ```ts
-import { getUserTransactions } from "@symmio/trading-core";
+import { getUserTransactions, ListingDepositChainId } from "@symmio/trading-core";
 
 const page = await getUserTransactions(config, {
   accessToken: token.accessToken,
+  marketChainId: ListingDepositChainId.BASE,
   size: 25,
 });
 ```
@@ -42,6 +43,9 @@ Pool listing is **chain-level** — one listing backend is served per chain — 
   <Property name="tokenAddress" type="string" optional>
     Narrow to one pool by its token contract address. Omit for every pool.
   </Property>
+  <Property name="marketChainId" type="ListingDepositChainId" optional>
+    Filter by the chain of the pool token. Use `ListingDepositChainId.SOLANA` for Solana (0).
+  </Property>
   <Property name="start" type="number" optional>
     Row offset. Defaults to `0`.
   </Property>
@@ -62,6 +66,8 @@ Pool listing is **chain-level** — one listing backend is served per chain — 
   (18-decimal `bigint`, a 1e18-scaled figure), the token identity (`tokenAddress`, `tokenName`, `tokenTicker`,
   `tokenDecimals`, `chainId`), `wallet`, `refundAddress`, `transactionHash`, and `time` (Unix seconds).
 </Returns>
+
+Match the accepted deposit UUID to `transactionId`. A successful deposit with `depositFinalized === true` has received LP shares. A value of `false` means finalization is pending. Withdrawals return `null`, and older Listing responses may omit the field. Missing finalization leaves LP credit unconfirmed.
 
 ## Query options
 

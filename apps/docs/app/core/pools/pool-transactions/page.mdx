@@ -149,6 +149,10 @@ Each `PoolTransaction`:
   <Property name="status" type="PoolTransactionStatus">
     `PENDING`, `SUCCESS`, `REJECTED`, `REFUND` or `CANCELED`.
   </Property>
+  <Property name="depositFinalized" type="boolean | null" optional>
+    A successful deposit with `true` has received LP shares. A value of `false` means finalization is pending.
+    Withdrawals return `null` and older Listing responses may omit the field.
+  </Property>
   <Property name="time" type="number">
     When the transaction happened, Unix **seconds**.
   </Property>

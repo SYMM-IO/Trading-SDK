@@ -18,8 +18,9 @@ import type { MarketTransaction, MarketTransactionsHistory } from "../types/gene
  * @param raw - One row of the backend's transaction-history response.
  * @returns The normalized transaction.
  */
-export function toPoolTransaction(raw: MarketTransaction): PoolTransaction {
+export function toPoolTransaction(raw: MarketTransaction & { deposit_finalized?: boolean | null }): PoolTransaction {
   return {
+    ...(raw.deposit_finalized === undefined ? {} : { depositFinalized: raw.deposit_finalized }),
     transactionId: raw.transaction_id,
     tokenAddress: raw.token_address,
     chainId: raw.chain_id as ListingDepositChainId,
