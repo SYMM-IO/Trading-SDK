@@ -37,8 +37,8 @@ export type GetUserTransactionsParameters = Compute<
     transactionStatus?: PoolTransactionStatus;
     /** Narrow to one pool's token contract address. Omit for every pool. */
     tokenAddress?: string;
-    /** Filter by the chain of the pool token, including Solana (0). */
-    marketChainId?: ListingDepositChainId;
+    /** Filter by the pool token chain. Authenticated history supports Solana (0) and excludes HyperEVM (999). */
+    marketChainId?: Exclude<ListingDepositChainId, ListingDepositChainId.HYPER_EVM>;
     /** Row offset. @default 0 */
     start?: number;
     /** Page size. @default 150 */

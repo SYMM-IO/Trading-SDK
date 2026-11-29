@@ -65,7 +65,7 @@ it("preserves Listing finalization and scopes authenticated history by the marke
       marketChainId: ListingDepositChainId.SOLANA,
     }).queryKey;
     expect(baseKey).not.toEqual(solanaKey);
-    for (const marketChainId of [ListingDepositChainId.SOLANA, ListingDepositChainId.BASE]) {
+    for (const marketChainId of [ListingDepositChainId.SOLANA, ListingDepositChainId.BASE] as const) {
       const options = getUserTransactionsQueryOptions(config, { ...filters, marketChainId });
       expect(options.queryKey).not.toEqual(unfiltered.queryKey);
       const page = await options.queryFn();

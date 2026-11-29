@@ -43,8 +43,8 @@ Pool listing is **chain-level** — one listing backend is served per chain — 
   <Property name="tokenAddress" type="string" optional>
     Narrow to one pool by its token contract address. Omit for every pool.
   </Property>
-  <Property name="marketChainId" type="ListingDepositChainId" optional>
-    Filter by the chain of the pool token. Use `ListingDepositChainId.SOLANA` for Solana (0).
+  <Property name="marketChainId" type="Exclude<ListingDepositChainId, ListingDepositChainId.HYPER_EVM>" optional>
+    Filter by the chain of the pool token. Authenticated history accepts Solana (0), BSC (56), Sonic (146), Robinhood (4663), Arc (5042), Base (8453), and Arbitrum One (42161). HyperEVM (999) is unsupported.
   </Property>
   <Property name="start" type="number" optional>
     Row offset. Defaults to `0`.
