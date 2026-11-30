@@ -79,6 +79,59 @@ describe("automatic balance funding", () => {
     fetchOpenEstimatePrice.mockReset().mockResolvedValue(undefined);
   });
 
+  it.each([PositionType.LONG, PositionType.SHORT])(
+    "quotes the funded quantity inside capacity for %s",
+    async (positionType) => {
+      const inputs = {
+        ...params,
+        positionType,
+        initialMargin: undefined,
+        estimatedOpenPrice: undefined,
+        fund: { mode: "full-balance" as const, balance: "20.01" },
+        leverage: 10,
+      };
+      fetchOpenEstimatePrice.mockImplementation(async (_, { quantity }) => {
+        if (toDecimal(quantity).gt("2")) throw new Error("3203: insufficient inventory");
+        return positionType === PositionType.LONG ? "100.25" : "99.75";
+      });
+      const prepared = await prepareInstantOpenParams(config, inputs);
+      const quantities = () => fetchOpenEstimatePrice.mock.calls.map(([, input]) => parseUnits(input.quantity, 18));
+      expect(quantities().length).toBeGreaterThan(0);
+      expect(quantities().at(-1)).toBe(prepared.order.quantity);
+      expect(quantities().every((quantity) => quantity <= parseUnits("2", 18))).toBe(true);
+      const previewReads = quantities();
+      fetchOpenEstimatePrice.mockClear();
+      const fees = await getInstantOpenFees(config, inputs);
+      expect(parseUnits(fees.quantity, 18)).toBe(prepared.order.quantity);
+      expect(quantities()).toEqual(previewReads);
+    },
+  );
+
+  it("stops a quantity-dependent fill cycle without preparing an unconfirmed lot", async () => {
+    fetchOpenEstimatePrice.mockResolvedValueOnce("100").mockResolvedValueOnce("101").mockResolvedValue("100");
+    await expect(
+      prepareInstantOpenParams(config, {
+        ...params,
+        initialMargin: undefined,
+        fund: { mode: "full-balance", balance: "20.01" },
+        leverage: 10,
+        estimatedOpenPrice: undefined,
+      }),
+    ).rejects.toMatchObject({ code: "OPEN_ESTIMATE_SIZE_UNSTABLE" });
+    const requested = fetchOpenEstimatePrice.mock.calls.map(([, input]) => input.quantity);
+    expect(new Set(requested).size).toBe(requested.length);
+    expect(requested.length).toBeLessThanOrEqual(4);
+  });
+
+  it("retains a funded quantity refusal without probing progressively smaller orders", async () => {
+    const refusal = new Error("3203: insufficient inventory");
+    fetchOpenEstimatePrice.mockRejectedValue(refusal);
+    await expect(
+      prepareInstantOpenParams(config, { ...params, estimatedOpenPrice: undefined, availableBalance: "100" }),
+    ).rejects.toBe(refusal);
+    expect(fetchOpenEstimatePrice).toHaveBeenCalledTimes(1);
+  });
+
   it.each([0n, 1n])("preserves typed sizing at required funding plus %s wei", async (extra) => {
     const typed = await prepareInstantOpenParams(config, params);
     const availableBalance = formatUnits(typed.margin!.amount + extra, 18);

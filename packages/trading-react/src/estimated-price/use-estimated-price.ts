@@ -1,17 +1,22 @@
 "use client";
 
 import {
+  decimalPriceToWei,
   getEstimatedPriceQueryOptions,
   type ConfigParameter,
   type GetEstimatedPriceOptions,
   type GetEstimatedPriceReturnType,
 } from "@symmio/trading-core";
-import { useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type Query, type UseQueryResult } from "@tanstack/react-query";
 import { normalizeSymmError } from "../errors/normalize-symm-error";
 import type { SymmioRequestError } from "../errors/symmio-request-error";
 import { useSymmioChainId } from "../provider/use-symmio-chain-id";
 import { useSymmioConfig } from "../provider/use-symmio-config";
 import { useDebouncedValue } from "./use-debounced-value";
+
+// An observer may leave and return to this exact draft while another transport read fails.
+// Tie the refusal to TanStack's query object so GC and a different client, account or quote isolate it.
+const openRefusals = new WeakMap<Query, SymmioRequestError>();
 
 /** Default debounce (ms) applied to the typed `quantity` / `price` inputs. */
 const DEFAULT_DEBOUNCE_MS = 500;
@@ -35,6 +40,8 @@ export type UseEstimatedPriceParameters = GetEstimatedPriceOptions &
 export type UseEstimatedPriceReturnType = UseQueryResult<GetEstimatedPriceReturnType, SymmioRequestError> & {
   /** True while quantity or price is waiting for the debounce interval; cached data describes previous inputs. */
   isDebouncing: boolean;
+  /** Last refusal for the current open, retained until a valid quote supersedes it. */
+  openRefusal?: SymmioRequestError;
 };
 
 /**
@@ -64,6 +71,7 @@ export type UseEstimatedPriceReturnType = UseQueryResult<GetEstimatedPriceReturn
  * ```
  */
 export function useEstimatedPrice(parameters: UseEstimatedPriceParameters): UseEstimatedPriceReturnType {
+  const client = useQueryClient();
   const config = useSymmioConfig(parameters);
   const chainId = useSymmioChainId();
 
@@ -84,13 +92,31 @@ export function useEstimatedPrice(parameters: UseEstimatedPriceParameters): UseE
 
   const query = useQuery({
     ...options,
+    enabled:
+      options.enabled && (!parameters.openFunding || (quantity === parameters.quantity && price === parameters.price)),
     queryFn: async (context) => {
+      const entry =
+        parameters.entry === "open"
+          ? context.client.getQueryCache().find({ queryKey: context.queryKey, exact: true })
+          : undefined;
       try {
-        return await options.queryFn(context);
+        const result = await options.queryFn(context);
+        if (entry && !context.signal.aborted && (decimalPriceToWei(result.estimatedPrice ?? "") ?? 0n) > 0n) {
+          openRefusals.delete(entry);
+        }
+        return result;
       } catch (err) {
-        throw normalizeSymmError(err);
+        const error = normalizeSymmError(err);
+        if (entry && !context.signal.aborted && error.code === "OPEN_ESTIMATE_REJECTED") openRefusals.set(entry, error);
+        throw error;
       }
     },
   }) as UseQueryResult<GetEstimatedPriceReturnType, SymmioRequestError>;
-  return { ...query, isDebouncing: quantity !== parameters.quantity || price !== parameters.price };
+  const isDebouncing = quantity !== parameters.quantity || price !== parameters.price;
+  const entry =
+    options.enabled && parameters.entry === "open" && !isDebouncing
+      ? client.getQueryCache().find({ queryKey: options.queryKey, exact: true })
+      : undefined;
+  const openRefusal = entry ? openRefusals.get(entry) : undefined;
+  return { ...query, isDebouncing, openRefusal };
 }

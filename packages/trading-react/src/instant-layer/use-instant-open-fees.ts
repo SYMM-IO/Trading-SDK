@@ -18,7 +18,11 @@ import { useInstantOpenInputs } from "./use-instant-open-inputs";
  * `fund` for a full-balance preview, `leverage`, optional `slippage` /
  * pre-fetched data, TanStack `query` overrides) plus an optional `config`.
  */
-export type UseInstantOpenFeesParameters = GetInstantOpenFeesOptions & ConfigParameter;
+export type UseInstantOpenFeesParameters = GetInstantOpenFeesOptions &
+  ConfigParameter & {
+    /** Visible-tab retry interval for failed estimate and lock reads, respecting Retry-After. Zero follows shared reads from a companion observer. */
+    failedReadRefetchInterval?: number;
+  };
 
 /** Return type of {@link useInstantOpenFees}. */
 export type UseInstantOpenFeesReturnType = UseQueryResult<GetInstantOpenFeesReturnType, SymmioRequestError> & {
@@ -82,9 +86,15 @@ export type UseInstantOpenFeesReturnType = UseQueryResult<GetInstantOpenFeesRetu
  * ```
  */
 export function useInstantOpenFees(parameters: UseInstantOpenFeesParameters): UseInstantOpenFeesReturnType {
-  const inputs = useInstantOpenInputs(parameters, "fees", parameters.query?.enabled !== false);
+  const { failedReadRefetchInterval, ...tradeParameters } = parameters;
+  const inputs = useInstantOpenInputs(
+    tradeParameters,
+    "fees",
+    parameters.query?.enabled !== false,
+    failedReadRefetchInterval,
+  );
   const options = getInstantOpenFeesQueryOptions(inputs.config, {
-    ...parameters,
+    ...tradeParameters,
     ...inputs.prefills,
     query: {
       ...parameters.query,

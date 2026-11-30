@@ -391,7 +391,26 @@ export async function prepareInstantOpenParams(
   if (!sized || toWeiBigInt(sized.quantity) <= 0n) {
     throw new SymmError("validation", "INVALID_TRADE_PARAMETERS", "Trade parameters must produce a positive quantity.");
   }
+  const fundingInputs = {
+    fund: parameters.fund,
+    availableBalance: parameters.availableBalance,
+    feeRates,
+    hedgerFeeOpen: market.hedgerFeeOpen,
+    staticSolverFeeOpen: staticFees.staticSolverFeeOpen,
+    constraints: {
+      minAcceptablePortionLf: market.minAcceptablePortionLf,
+      minAcceptableQuoteValue: market.minAcceptableQuoteValue,
+      maxNotionalValue: market.maxNotionalValue,
+      minNotionalValue: market.minNotionalValue,
+      maxQuantity: market.maxQuantity,
+      lotSize: market.lotSize,
+    },
+  };
   const estimate = await resolveOpenEstimate(config, {
+    openFunding:
+      parameters.fund || parameters.availableBalance !== undefined
+        ? { ...fundingInputs, calculationInput, slippage: parameters.slippage }
+        : undefined,
     chainId: parameters.chainId,
     solverId: parameters.solverId,
     symbolId: parameters.market.id,
@@ -444,20 +463,8 @@ export async function prepareInstantOpenParams(
     trade: tradeCalc,
     calculationInput: { ...calculationInput, slippage },
     isLowcap,
-    fund: parameters.fund,
-    availableBalance: parameters.availableBalance,
     expectedFillPrice,
-    feeRates,
-    hedgerFeeOpen: market.hedgerFeeOpen,
-    staticSolverFeeOpen: staticFees.staticSolverFeeOpen,
-    constraints: {
-      minAcceptablePortionLf: market.minAcceptablePortionLf,
-      minAcceptableQuoteValue: market.minAcceptableQuoteValue,
-      maxNotionalValue: market.maxNotionalValue,
-      minNotionalValue: market.minNotionalValue,
-      maxQuantity: market.maxQuantity,
-      lotSize: market.lotSize,
-    },
+    ...fundingInputs,
   });
 
   return {

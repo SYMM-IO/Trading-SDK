@@ -3381,6 +3381,7 @@ export {
   type CheckListingTokenSupportReturnType,
 } from "./pools/token-support";
 export { getPoolTransactionRange } from "./pools/transactions";
+export type { OpenEstimateFunding } from "./solvers/instant-open/shared/funded-open-estimate";
 export { validateInstantOpenBalanceFunding } from "./solvers/instant-open/shared/resolve-instant-open-sizing";
 
 /**

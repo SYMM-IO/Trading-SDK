@@ -1,7 +1,9 @@
+import type { Address } from "viem";
 import type { Config } from "../../core/config";
 import type { Compute, ConfigKeyParameter } from "../../shared/types/properties";
 import type { QueryParameter, SymmioQueryOptions } from "../../shared/types/query";
 import { filterQueryOptions } from "../../shared/utils/query";
+import { readFundedOpenEstimate, type OpenEstimateFunding } from "../instant-open/shared/funded-open-estimate";
 import {
   getEstimatedPrice,
   type GetEstimatedPriceParameters,
@@ -21,8 +23,12 @@ export type GetEstimatedPriceQueryKey = ReturnType<typeof getEstimatedPriceQuery
 
 /** Options accepted by {@link getEstimatedPriceQueryOptions}. */
 export type GetEstimatedPriceOptions = Compute<
-  Omit<GetEstimatedPriceParameters, "signal"> &
-    QueryParameter<GetEstimatedPriceData, Error, GetEstimatedPriceData, GetEstimatedPriceQueryKey>
+  Omit<GetEstimatedPriceParameters, "signal"> & {
+    /** Account whose active open is being previewed. Scopes cached results and refusals without adding a wire parameter. */
+    openAccount?: Address;
+    /** Fee-inclusive funding context when an open preview must quote its final quantity. */
+    openFunding?: OpenEstimateFunding;
+  } & QueryParameter<GetEstimatedPriceData, Error, GetEstimatedPriceData, GetEstimatedPriceQueryKey>
 >;
 
 /** TanStack Query options returned by {@link getEstimatedPriceQueryOptions}. */
@@ -47,23 +53,33 @@ export function getEstimatedPriceQueryOptions(
   config: Config,
   options: GetEstimatedPriceOptions,
 ): GetEstimatedPriceQueryOptions {
+  function read(quantity: string, signal?: AbortSignal) {
+    return getEstimatedPrice(config, {
+      chainId: options.chainId,
+      solverId: options.solverId,
+      symbolId: options.symbolId,
+      quantity,
+      positionType: options.positionType,
+      entry: options.entry,
+      price: options.price,
+      signal,
+    });
+  }
   return {
     ...options.query,
     queryKey: getEstimatedPriceQueryKey({
       ...options,
+      ...(options.openAccount && { openAccount: options.openAccount.toLowerCase() }),
       configKey: config.getChainConfigKey(options.chainId),
     }),
     enabled: (options.query?.enabled ?? true) && options.quantity.length > 0 && options.price.length > 0,
     queryFn: (context) =>
-      getEstimatedPrice(config, {
-        chainId: options.chainId,
-        solverId: options.solverId,
-        symbolId: options.symbolId,
-        quantity: options.quantity,
-        positionType: options.positionType,
-        entry: options.entry,
-        price: options.price,
-        signal: context?.signal,
-      }),
+      options.openFunding && options.entry === "open"
+        ? readFundedOpenEstimate(
+            options.openFunding,
+            (quantity) => read(quantity, context?.signal),
+            (quote) => quote.estimatedPrice,
+          )
+        : read(options.quantity, context?.signal),
   };
 }
