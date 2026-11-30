@@ -35,8 +35,12 @@ import { assertEnigmaMarginTimelockFresh, prepareEnigmaMarginTimelock } from "./
 export async function submitEnigmaInstantOpen(
   context: InstantOpenAdapterContext,
   parameters: InstantOpenParameters,
+  beforeSubmit?: () => void,
 ): Promise<EnigmaInstantOpenResult> {
-  return submitPreparedInstantOpen(context.config, { prepared: await prepareEnigmaInstantOpen(context, parameters) });
+  return submitPreparedInstantOpen(context.config, {
+    prepared: await prepareEnigmaInstantOpen(context, parameters),
+    beforeSubmit,
+  });
 }
 
 /** Sign without submitting, allowing the consumer to persist the exact payload first. @internal */

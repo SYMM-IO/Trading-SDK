@@ -36,6 +36,8 @@ import { invalidateAccountBalances, predicateMatch } from "../utils";
  * order state. Consumers can use the SDK store or own REST reconciliation.
  */
 export interface UseInstantOpenWithTpSlVariables extends PrepareInstantOpenParameters {
+  /** Last synchronous check immediately before posting this open. Throw to cancel; attachments after admission are independent. */
+  beforeOpenSubmit?: () => void;
   tpsl?: Omit<SetQuoteTpSlParameters, "quoteId" | "chainId">;
   /** Use the exact submitted size for attachment, or retain the provided quantity (default). */
   tpslQuantityMode?: "provided" | "prepared";
@@ -116,11 +118,12 @@ export function useInstantOpenWithTpSl(
       let openResult: InstantOpenAutoReturnType;
       let quantity = variables.tpsl?.quantity;
       try {
-        if (variables.tpslQuantityMode === "prepared" && variables.tpsl) {
+        const usePreparedQuantity = variables.tpslQuantityMode === "prepared" && variables.tpsl;
+        if (usePreparedQuantity || variables.beforeOpenSubmit) {
           const prepared = await prepareInstantOpenParams(config, { ...variables, chainId: resolvedChainId });
-          quantity = formatUnits(prepared.order.quantity, 18);
+          if (usePreparedQuantity) quantity = formatUnits(prepared.order.quantity, 18);
           openResult = {
-            ...(await instantOpen(config, prepared)),
+            ...(await instantOpen(config, prepared, variables.beforeOpenSubmit)),
             openEstimateStatus: prepared.openEstimateStatus,
             estimatedOpenPrice: prepared.estimatedOpenPrice,
           };

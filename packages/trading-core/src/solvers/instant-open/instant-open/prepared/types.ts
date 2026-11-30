@@ -15,4 +15,6 @@ export interface PreparedInstantOpen {
 /** Exact prepared request to submit. Reconciliation/duplicate detection remains consumer-owned. */
 export interface SubmitPreparedInstantOpenParameters {
   prepared: PreparedInstantOpen;
+  /** Called immediately before sending the signed request. Throw to cancel before transport. */
+  beforeSubmit?: () => void;
 }

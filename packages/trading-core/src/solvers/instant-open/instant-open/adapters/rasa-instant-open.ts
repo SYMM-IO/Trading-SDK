@@ -31,6 +31,7 @@ import type { InstantOpenAdapterContext } from "./context";
 export async function submitRasaInstantOpen(
   context: InstantOpenAdapterContext,
   parameters: InstantOpenParameters,
+  beforeSubmit?: () => void,
 ): Promise<RasaInstantOpenResult> {
   const { config, solver, chainConfig, walletClient, signerAddress, deadline, symbolId, metadata } = context;
   const { symmioAddress, affiliatesAddress } = chainConfig.addresses;
@@ -81,6 +82,7 @@ export async function submitRasaInstantOpen(
     walletClient,
   });
 
+  beforeSubmit?.();
   const response = await sendRasaInstantOpen(config, {
     chainId: context.chainId,
     // The resolved solver's own id — never a hardcoded kind, so a differently-id'd

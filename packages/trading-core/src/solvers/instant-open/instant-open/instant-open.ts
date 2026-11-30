@@ -43,6 +43,7 @@ import type { InstantOpenParameters, InstantOpenReturnType } from "./types";
  *
  * @param config - The SDK config.
  * @param parameters - Final-wei order, locked params, and the target sub-account.
+ * @param beforeSubmit - Optional synchronous check immediately before sending the signed request.
  * @returns The hedger's acknowledgement, discriminated on `kind`.
  * @throws {SymmError} when the chain or solver is unsupported, or a kind's
  *   required inputs are missing.
@@ -72,15 +73,16 @@ import type { InstantOpenParameters, InstantOpenReturnType } from "./types";
 export async function instantOpen<K extends SymmioSolverKind = SymmioSolverKind>(
   config: Config,
   parameters: InstantOpenParameters<K>,
+  beforeSubmit?: () => void,
 ): Promise<InstantOpenReturnType<K>> {
   const context = await resolveContext(config, parameters);
   const { solver } = context;
 
   switch (solver.id) {
     case "enigma":
-      return (await submitEnigmaInstantOpen(context, parameters)) as InstantOpenReturnType<K>;
+      return (await submitEnigmaInstantOpen(context, parameters, beforeSubmit)) as InstantOpenReturnType<K>;
     case "rasa":
-      return (await submitRasaInstantOpen(context, parameters)) as InstantOpenReturnType<K>;
+      return (await submitRasaInstantOpen(context, parameters, beforeSubmit)) as InstantOpenReturnType<K>;
     default: {
       const unreachable: never = solver.id;
       throw new SymmError("api", "UNSUPPORTED_BY_SOLVER", `instantOpen: unsupported solver ${String(unreachable)}.`);

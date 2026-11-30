@@ -63,6 +63,7 @@ export async function submitPreparedInstantOpen(
         "A signed quote, operation or approval has less than 30 seconds remaining. Reconcile before creating a new intent.",
       );
   }
+  parameters.beforeSubmit?.();
   const response = await sendInstantOpen(config, {
     chainId: prepared.chainId,
     solverId: prepared.solverId,

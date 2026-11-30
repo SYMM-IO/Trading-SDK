@@ -358,6 +358,22 @@ describe("instantOpen — kind dispatch", () => {
     vi.clearAllMocks();
   });
 
+  it.each([SymmioSupportedChainId.ARBITRUM, SymmioSupportedChainId.BASE])(
+    "cancels after signing and before either solver transport when the submit guard fails for chain %s",
+    async (chainId) => {
+      const { config, signTypedData } = mockConfig();
+      fetchMuonMock.mockResolvedValue(MUON_RAW);
+      const check = vi.fn(() => {
+        throw new Error("Mark expired during signing");
+      });
+      await expect(instantOpen(config, params({ chainId }), check)).rejects.toThrow("Mark expired");
+      expect(check).toHaveBeenCalledOnce();
+      expect(signTypedData).toHaveBeenCalled();
+      expect(postInstantTradeInstantOpen).not.toHaveBeenCalled();
+      expect(instantRequestForQuoteWithSignatureInstantTradeOpenPost).not.toHaveBeenCalled();
+    },
+  );
+
   it("routes an Arbitrum (Enigma) chain to the two-operation Enigma flow", async () => {
     const { config } = mockConfig();
     postInstantTradeInstantOpen.mockResolvedValue({ data: { temp_quote_id: 7, partyBmm: "1.5" } });
