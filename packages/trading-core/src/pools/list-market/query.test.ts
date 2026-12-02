@@ -9,7 +9,7 @@ const VARIABLES = {
   tokenContractAddress: "0x800822d361335b4d5F352Dac293cA4128b5B605f",
   buyBackRatio: 5,
   maxLeverage: 20,
-  depositChain: ListingDepositChainId.HYPER_EVM,
+  depositChain: ListingDepositChainId.BASE,
 } as const;
 
 const POOL: CreatedPool = {
@@ -20,7 +20,7 @@ const POOL: CreatedPool = {
   tokenDecimal: 18,
   buyBackRatio: 5,
   maxLeverage: 20,
-  depositChain: ListingDepositChainId.HYPER_EVM,
+  depositChain: ListingDepositChainId.BASE,
   marketStatus: ListingMarketStatus.WAITING_FOR_DEPOSIT,
   walletPublicKey: "0xDepositWallet",
   mainPool: null,

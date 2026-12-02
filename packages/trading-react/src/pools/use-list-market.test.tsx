@@ -3,6 +3,8 @@ import {
   ListingMarketStatus,
   SymmioSupportedChainId,
   type CreatedPool,
+  type GetDepositAddressReturnType,
+  type ListingMarketConfig,
 } from "@symmio/trading-core";
 import { act, waitFor } from "@testing-library/react";
 import { arbitrum } from "viem/chains";
@@ -10,14 +12,32 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SymmioRequestError } from "../errors/symmio-request-error";
 import { createMockSymmioConfig, createTestQueryClient, renderHookWithProviders } from "../test/test-utils";
 
-const listMarketMutationOptions = vi.hoisted(() => vi.fn());
+const { listMarketMutationOptions, depositQueryFn, marketConfigQueryFn } = vi.hoisted(() => ({
+  listMarketMutationOptions: vi.fn(),
+  depositQueryFn: vi.fn(),
+  marketConfigQueryFn: vi.fn(),
+}));
 
 vi.mock("@symmio/trading-core", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@symmio/trading-core")>();
-  return { ...actual, listMarketMutationOptions };
+  return {
+    ...actual,
+    listMarketMutationOptions,
+    // The real options and query keys, with only the network reads replaced.
+    getDepositAddressQueryOptions: (...args: Parameters<typeof actual.getDepositAddressQueryOptions>) => ({
+      ...actual.getDepositAddressQueryOptions(...args),
+      queryFn: depositQueryFn,
+    }),
+    getListingMarketConfigQueryOptions: (...args: Parameters<typeof actual.getListingMarketConfigQueryOptions>) => ({
+      ...actual.getListingMarketConfigQueryOptions(...args),
+      queryFn: marketConfigQueryFn,
+    }),
+  };
 });
 
+import { useDepositAddress } from "./use-deposit-address";
 import { useListMarket } from "./use-list-market";
+import { useListingMarketConfig } from "./use-listing-market-config";
 
 const POOL: CreatedPool = {
   tokenContractAddress: "0xToken",
@@ -49,6 +69,24 @@ const INVALIDATED_KEYS = [
   ["getWeeklyListingLimit"],
 ];
 
+const MARKET_CONFIG: ListingMarketConfig = {
+  tokenContractAddress: "0xToken",
+  depositChain: ListingDepositChainId.BASE,
+  userMaxLeverage: 20,
+  userBuybackRatio: 5,
+  maxLeverage: 20,
+  buybackRatio: 5,
+};
+
+const DEPOSIT: GetDepositAddressReturnType = {
+  tokenContractAddress: "0xToken",
+  userAddress: "0xUser",
+  depositChain: ListingDepositChainId.BASE,
+  depositAddress: "0xDepositWallet",
+  tokenDecimal: 18,
+  marketStatus: ListingMarketStatus.WAITING_FOR_DEPOSIT,
+};
+
 function mockMutationFn(mutationFn: ReturnType<typeof vi.fn>) {
   listMarketMutationOptions.mockReturnValue({ mutationKey: ["listMarket"], mutationFn });
 }
@@ -56,6 +94,8 @@ function mockMutationFn(mutationFn: ReturnType<typeof vi.fn>) {
 describe("useListMarket", () => {
   afterEach(() => {
     listMarketMutationOptions.mockReset();
+    depositQueryFn.mockReset();
+    marketConfigQueryFn.mockReset();
   });
 
   it("forwards every variable, defaults chainId to the connected chain, and returns the pool", async () => {
@@ -96,7 +136,86 @@ describe("useListMarket", () => {
     expect(mutationFn).toHaveBeenCalledWith({ ...VARIABLES, chainId: SymmioSupportedChainId.BASE });
   });
 
-  it("invalidates the catalog, Your Pools, market detail, listing status and weekly limit on success", async () => {
+  it("refreshes a mounted deposit-address read that was failing, so it shows the new wallet", async () => {
+    const { config } = createMockSymmioConfig();
+    mockMutationFn(vi.fn().mockResolvedValue(POOL));
+    // Before the (re)listing the service refuses the read (delisted, or no market yet).
+    depositQueryFn.mockRejectedValueOnce(new Error("Market delisted")).mockResolvedValue(DEPOSIT);
+
+    const { result } = renderHookWithProviders(() => ({
+      list: useListMarket({ config }),
+      deposit: useDepositAddress({
+        config,
+        accessToken: VARIABLES.accessToken,
+        tokenContractAddress: VARIABLES.tokenContractAddress,
+        depositChain: VARIABLES.depositChain,
+      }),
+    }));
+
+    await waitFor(() => expect(result.current.deposit.isError).toBe(true));
+
+    await act(async () => {
+      await result.current.list.mutateAsync(VARIABLES);
+    });
+
+    await waitFor(() => expect(result.current.deposit.data?.depositAddress).toBe("0xDepositWallet"));
+    expect(depositQueryFn).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves another market's mounted deposit-address read alone", async () => {
+    const { config } = createMockSymmioConfig();
+    mockMutationFn(vi.fn().mockResolvedValue(POOL));
+    // A deposit-address request for a rejected market makes the service retry it,
+    // so listing one market must not refetch another market's read.
+    depositQueryFn.mockRejectedValue(new Error("Market rejected"));
+
+    const { result } = renderHookWithProviders(() => ({
+      list: useListMarket({ config }),
+      otherDeposit: useDepositAddress({
+        config,
+        accessToken: VARIABLES.accessToken,
+        tokenContractAddress: "0xOtherToken",
+        depositChain: VARIABLES.depositChain,
+      }),
+    }));
+
+    await waitFor(() => expect(result.current.otherDeposit.isError).toBe(true));
+
+    await act(async () => {
+      await result.current.list.mutateAsync(VARIABLES);
+    });
+
+    expect(result.current.otherDeposit.isFetching).toBe(false);
+    expect(depositQueryFn).toHaveBeenCalledTimes(1);
+  });
+
+  it("refreshes a mounted config read for the listed market, so it shows the new config", async () => {
+    const { config } = createMockSymmioConfig();
+    mockMutationFn(vi.fn().mockResolvedValue(POOL));
+    // Before the listing there is no wallet for the market, so the config read fails.
+    marketConfigQueryFn.mockRejectedValueOnce(new Error("Market not found")).mockResolvedValue(MARKET_CONFIG);
+
+    const { result } = renderHookWithProviders(() => ({
+      list: useListMarket({ config }),
+      marketConfig: useListingMarketConfig({
+        config,
+        accessToken: VARIABLES.accessToken,
+        tokenContractAddress: VARIABLES.tokenContractAddress,
+        depositChain: VARIABLES.depositChain,
+      }),
+    }));
+
+    await waitFor(() => expect(result.current.marketConfig.isError).toBe(true));
+
+    await act(async () => {
+      await result.current.list.mutateAsync(VARIABLES);
+    });
+
+    await waitFor(() => expect(result.current.marketConfig.data?.maxLeverage).toBe(20));
+    expect(marketConfigQueryFn).toHaveBeenCalledTimes(2);
+  });
+
+  it("invalidates the catalog, Your Pools, market detail, listing status and weekly limit by tag on success", async () => {
     const { config } = createMockSymmioConfig();
     mockMutationFn(vi.fn().mockResolvedValue(POOL));
     const queryClient = createTestQueryClient();
@@ -108,7 +227,62 @@ describe("useListMarket", () => {
       await result.current.mutateAsync(VARIABLES);
     });
 
-    expect(invalidate.mock.calls.map(([filters]) => filters?.queryKey)).toEqual(INVALIDATED_KEYS);
+    const keys = invalidate.mock.calls.map(([filters]) => filters?.queryKey).filter((key) => key !== undefined);
+    expect(keys).toEqual(INVALIDATED_KEYS);
+    // Plus the listed market's own deposit-address and config reads, matched by a
+    // predicate (see the tests above).
+    expect(invalidate.mock.calls.filter(([filters]) => filters?.predicate !== undefined)).toHaveLength(2);
+  });
+
+  it("refreshes the listed market's deposit-address read when the EVM address differs only in letter case", async () => {
+    const { config } = createMockSymmioConfig();
+    mockMutationFn(vi.fn().mockResolvedValue(POOL));
+    depositQueryFn.mockRejectedValueOnce(new Error("Market delisted")).mockResolvedValue(DEPOSIT);
+
+    const { result } = renderHookWithProviders(() => ({
+      list: useListMarket({ config }),
+      // The read uses the catalog's spelling; the listing uses the typed one.
+      deposit: useDepositAddress({
+        config,
+        accessToken: VARIABLES.accessToken,
+        tokenContractAddress: VARIABLES.tokenContractAddress.toUpperCase().replace("0X", "0x"),
+        depositChain: VARIABLES.depositChain,
+      }),
+    }));
+
+    await waitFor(() => expect(result.current.deposit.isError).toBe(true));
+
+    await act(async () => {
+      await result.current.list.mutateAsync(VARIABLES);
+    });
+
+    await waitFor(() => expect(result.current.deposit.data?.depositAddress).toBe("0xDepositWallet"));
+  });
+
+  it("treats a Solana address that differs in letter case as another market", async () => {
+    const { config } = createMockSymmioConfig();
+    mockMutationFn(vi.fn().mockResolvedValue(POOL));
+    depositQueryFn.mockRejectedValue(new Error("Market not found"));
+    const solana = { ...VARIABLES, depositChain: ListingDepositChainId.SOLANA, tokenContractAddress: "So1anaMint" };
+
+    const { result } = renderHookWithProviders(() => ({
+      list: useListMarket({ config }),
+      otherDeposit: useDepositAddress({
+        config,
+        accessToken: solana.accessToken,
+        tokenContractAddress: "so1anamint",
+        depositChain: solana.depositChain,
+      }),
+    }));
+
+    await waitFor(() => expect(result.current.otherDeposit.isError).toBe(true));
+
+    await act(async () => {
+      await result.current.list.mutateAsync(solana);
+    });
+
+    expect(result.current.otherDeposit.isFetching).toBe(false);
+    expect(depositQueryFn).toHaveBeenCalledTimes(1);
   });
 
   it("normalizes a rejected mutationFn to a SymmioRequestError and invalidates nothing", async () => {

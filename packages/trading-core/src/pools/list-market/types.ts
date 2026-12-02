@@ -1,5 +1,56 @@
 import type { ListingDepositChainId, ListingMarketStatus } from "../types";
 
+// The accepted lists below come from the listing service's spec (the generated
+// client's `SupportedDepositChains`, `AllKnownChains` and `KnowCEXs`).
+// `to-list-market-request.test.ts` fails when they drift apart.
+
+/**
+ * A deposit chain the listing service accepts for {@link listMarket}: the
+ * service's `SupportedDepositChains`. It is narrower than
+ * {@link ListingDepositChainId}, which other pool reads share:
+ * `ListingDepositChainId.HYPER_EVM` (`999`) is not accepted for a listing.
+ * Narrow a plain chain id with {@link isListMarketDepositChain}.
+ */
+export type ListMarketDepositChain =
+  | ListingDepositChainId.SOLANA
+  | ListingDepositChainId.BSC
+  | ListingDepositChainId.ROBINHOOD
+  | ListingDepositChainId.ARC
+  | ListingDepositChainId.BASE
+  | ListingDepositChainId.ARBITRUM_ONE
+  | ListingDepositChainId.SONIC;
+
+/** The chain ids the listing service accepts in `additionalChains` (its `AllKnownChains`). */
+export const LIST_MARKET_ADDITIONAL_CHAINS = [
+  0, 1, 10, 25, 56, 137, 146, 4663, 5042, 8453, 42161, 43114, 59144,
+] as const;
+
+/** A chain id the listing service accepts in `additionalChains`. */
+export type ListMarketAdditionalChain = (typeof LIST_MARKET_ADDITIONAL_CHAINS)[number];
+
+/** The exchange names the listing service accepts in `cexList` (its `KnowCEXs`). */
+export const LIST_MARKET_CEXS = [
+  "Binance",
+  "Coinbase",
+  "Kraken",
+  "OKX",
+  "Huobi",
+  "Bitfinex",
+  "Bitstamp",
+  "KuCoin",
+  "BitMart",
+  "Gate.io",
+  "Bybit",
+  "Gemini",
+  "Crypto.com",
+  "Bitget",
+  "MEXC",
+  "Phemex",
+] as const;
+
+/** An exchange name the listing service accepts in `cexList`. */
+export type ListMarketCex = (typeof LIST_MARKET_CEXS)[number];
+
 /**
  * A pool the listing service created for a newly listed or relisted token —
  * the normalized result of {@link listMarket}.
@@ -27,7 +78,10 @@ export interface CreatedPool {
    * that is not 0x-prefixed.
    */
   tokenContractAddress: string;
-  /** The signed-in user who submitted the listing (the token's on-chain owner as the service resolved it). */
+  /**
+   * The signed-in wallet that submitted the listing: the address behind the
+   * `accessToken`. It is not the token contract's owner; anyone can list a token.
+   */
   userAddress: string;
   /** Token display name the service resolved from the contract, e.g. `"Symmio"`. */
   tokenName: string;

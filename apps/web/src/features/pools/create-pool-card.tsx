@@ -2,7 +2,7 @@
 
 import { Field } from "@/components/field";
 import { ResultError, ResultNote, ResultSuccess } from "@/components/result";
-import { ListingDepositChainId } from "@symmio/trading-core";
+import { ListingDepositChainId, isListMarketDepositChain } from "@symmio/trading-core";
 import { useListMarket, useWeeklyListingLimit } from "@symmio/trading-react";
 import { Button } from "@symmio/ui/components/button";
 import { CopyButton } from "@symmio/ui/components/copy-button";
@@ -48,7 +48,11 @@ export function CreatePoolCard() {
 
   const buyBack = Number(buyBackRatio);
   const leverage = Number(maxLeverage);
+  // The picker lists the service's configured deposit chains; listMarket accepts
+  // only the ones it can list on, so narrow before submitting.
+  const listChain = isListMarketDepositChain(depositChain) ? depositChain : null;
   const validInputs =
+    listChain !== null &&
     tokenContractAddress.trim().length > 0 &&
     buyBackRatio.trim().length > 0 &&
     Number.isFinite(buyBack) &&
@@ -63,13 +67,13 @@ export function CreatePoolCard() {
       signIn();
       return;
     }
-    if (limitReached) return;
+    if (limitReached || listChain === null) return;
     create.mutate({
       accessToken,
       tokenContractAddress: tokenContractAddress.trim(),
       buyBackRatio: buyBack,
       maxLeverage: leverage,
-      depositChain,
+      depositChain: listChain,
       // The endpoint's optional extras are defaulted here in the web layer, not
       // the SDK: an integrating app supplies its own defaults for these.
       isTax: false,

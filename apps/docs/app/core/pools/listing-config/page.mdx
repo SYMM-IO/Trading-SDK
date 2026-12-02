@@ -56,7 +56,8 @@ Both fields are optional — with neither, the config's default chain and that c
   <Property name="supportedDepositChains" type="ListingDepositChain[]">
     The deposit chains new listings may use — **the source of truth for a create-pool chain picker**. Each entry is a
     `{ chainId: ListingDepositChainId; chainName: string; usdToken?: { address: string; decimals: number } }`.
-    Render `chainName (chainId)` and use `chainId` as the `depositChain` you pass to `listMarket`.
+    Render `chainName (chainId)`. Narrow the picked `chainId` with `isListMarketDepositChain` before passing it as the
+    `depositChain` of `listMarket`, which accepts only the chains it can list on.
     `usdToken` is the USD quote token used for price calls on that deposit chain. Its address is preserved
     verbatim, including case-sensitive Solana mints; its decimals are native token precision.
     Older backends may omit it (or return null), which the SDK exposes as `undefined`.

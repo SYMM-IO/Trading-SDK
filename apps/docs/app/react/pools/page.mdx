@@ -874,7 +874,7 @@ list.mutate({
 list.data?.walletPublicKey;
 ```
 
-The service decides from the token's current market: with no market it opens a new listing; with a `DELISTED` market it relists it through the same flow (the original listing time is kept, the relist time is recorded separately); any other existing market is rejected. A relist whose token validation fails is rejected too and leaves the market delisted. See [`listMarket`](../../core/pools/list-market#new-listing-or-relist) for the full table.
+The service decides from the token's current market: with no market it opens a new listing; with a `DELISTED` market it relists it through the same flow (the original listing time is kept, the relist time is recorded separately); any other existing market is rejected. A relist whose token validation fails is rejected too; the service does not document what state that leaves the market in, so re-read it with [`getListingMarketDetail`](../../core/pools/market-detail) before retrying. See [`listMarket`](../../core/pools/list-market#new-listing-or-relist) for the full table.
 
 Like [`useUserListingMarkets`](#useuserlistingmarkets), it takes the Bearer `accessToken` from [`useAuthenticateListing`](#useauthenticatelisting). It is a mutation, not a query, so it stays inert until you call `mutate` / `mutateAsync`.
 
@@ -882,19 +882,19 @@ Like [`useUserListingMarkets`](#useuserlistingmarkets), it takes the Bearer `acc
 
 Three headline inputs plus the deposit chain are required; every other field is an optional listing extra the **caller** defaults — the SDK sends it only when set, it does not invent a default.
 
-| Name                   | Type                    | Notes                                                                                            |
-| ---------------------- | ----------------------- | ------------------------------------------------------------------------------------------------ |
-| `accessToken`          | `string`                | **Required.** Bearer token from `useAuthenticateListing`. A bad or expired token yields a `401`. |
-| `tokenContractAddress` | `string`                | **Required.** The token to list or relist — EVM (`0x…`) or Solana (base58).                      |
-| `buyBackRatio`         | `number`                | **Required.** Share of trading fees routed to buy-backs, `0`–`100`.                              |
-| `maxLeverage`          | `number`                | **Required.** Max leverage as a whole multiplier (`20` = 20x), `1`–`100`.                        |
-| `depositChain`         | `ListingDepositChainId` | **Required.** Chain the token lives on and where its deposit is made.                            |
-| `isTax?`               | `boolean`               | Whether the token charges a transfer tax. Sent only when set.                                    |
-| `userWhitelistTax?`    | `boolean`               | Whether the deposit wallet is whitelisted from the token's tax. Sent only when set.              |
-| `additionalChains?`    | `readonly number[]`     | Extra deposit chain ids. Sent only when set; an empty array is sent as an empty list.            |
-| `poolAddress?`         | `string`                | An existing pool to attach. Sent only when set.                                                  |
-| `cexList?`             | `readonly string[]`     | CEX names the token trades on. Sent only when set.                                               |
-| `chainId?`             | `number`                | Which deployment's listing backend to write to. Defaults to the connected chain.                 |
+| Name                   | Type                                   | Notes                                                                                                                                                      |
+| ---------------------- | -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `accessToken`          | `string`                               | **Required.** Bearer token from `useAuthenticateListing`. A bad or expired token yields a `401`.                                                           |
+| `tokenContractAddress` | `string`                               | **Required.** The token to list or relist — EVM (`0x…`) or Solana (base58).                                                                                |
+| `buyBackRatio`         | `number`                               | **Required.** Share of trading fees routed to buy-backs, `0`–`100`.                                                                                        |
+| `maxLeverage`          | `number`                               | **Required.** Max leverage as a whole multiplier (`20` = 20x), `1`–`100`.                                                                                  |
+| `depositChain`         | `ListMarketDepositChain`               | **Required.** Chain the token lives on and where its deposit is made. HyperEVM (`999`) is not accepted; narrow a plain id with `isListMarketDepositChain`. |
+| `isTax?`               | `boolean`                              | Whether the token charges a transfer tax. Sent only when set.                                                                                              |
+| `userWhitelistTax?`    | `boolean`                              | Whether the deposit wallet is whitelisted from the token's tax. Sent only when set.                                                                        |
+| `additionalChains?`    | `readonly ListMarketAdditionalChain[]` | Extra deposit chain ids the service knows. Sent only when set; an empty array is sent as an empty list.                                                    |
+| `poolAddress?`         | `string`                               | An existing pool to attach. Sent only when set.                                                                                                            |
+| `cexList?`             | `readonly ListMarketCex[]`             | Exchange names the service knows (e.g. `"Binance"`). Sent only when set.                                                                                   |
+| `chainId?`             | `number`                               | Which deployment's listing backend to write to. Defaults to the connected chain.                                                                           |
 
 <Callout type="info">
   The optional extras (`isTax`, `userWhitelistTax`, `additionalChains`, `poolAddress`, `cexList`) are **the caller's to
@@ -906,7 +906,7 @@ Three headline inputs plus the deposit chain are required; every other field is 
 
 `UseMutationResult<CreatedPool, SymmioRequestError, ListMarketVariables>`. On success, `data` is the [`CreatedPool`](../../core/pools/list-market#returns): the service-resolved `tokenName` / `tokenTicker` / `tokenDecimal`, the submitted economics, the `marketStatus` (a new listing and a relist both come back at `WAITING_FOR_DEPOSIT`), and the custodial `walletPublicKey` — the deposit wallet to seed the pool. Its money/config fields are plain `number`s, not the 18-decimal `bigint`s of a catalog row.
 
-On success the hook invalidates every mounted [`useListingMarkets`](#uselistingmarkets), [`useUserListingMarkets`](#useuserlistingmarkets), `useListingMarketDetail`, [`useListingStatus`](#uselistingstatus) and [`useWeeklyListingLimit`](#useweeklylistinglimit) query, whatever their parameters — a listing adds the pool and uses a weekly slot, and a relist moves the market off `DELISTED`.
+On success the hook invalidates every mounted [`useListingMarkets`](#uselistingmarkets), [`useUserListingMarkets`](#useuserlistingmarkets), `useListingMarketDetail`, [`useListingStatus`](#uselistingstatus) and [`useWeeklyListingLimit`](#useweeklylistinglimit) query, whatever their parameters — a listing adds the pool and uses a weekly slot, and a relist moves the market off `DELISTED`. For the listed market only (same token, deposit chain and deployment), it also refreshes mounted `useDepositAddress` and [`useListingMarketConfig`](#uselistingmarketconfig) reads, which failed before the listing and can now succeed. Other markets' deposit-address reads are left alone: the service answers a deposit-address request for a rejected market by retrying that listing.
 
 ```tsx
 import { useAuthenticateListing, useListMarket } from "@symmio/trading-react";
@@ -960,8 +960,9 @@ export function ListPool() {
 <Callout type="info">
   **Enigma-only**, like the rest of Pools. `mutate` rejects with `LISTING_NOT_CONFIGURED` off a chain with no listing
   backend. Every service rejection — a bad or expired token (`401`), a market that already exists and is not delisted, a
-  failed token validation, the weekly limit — comes back as `LIST_MARKET_FAILED` with the service's `status` and
-  `responseData`. Gate the entry point with [`useSupportsListingService`](#gate-the-feature-first), and re-run
+  relist blocked by a pending refund, fee review or paid withdrawal, a failed token validation, the weekly limit — comes
+  back as `LIST_MARKET_FAILED` with the service's `status` and `responseData`; tell them apart by `responseData`, not by
+  `status` alone. Gate the entry point with [`useSupportsListingService`](#gate-the-feature-first), and re-run
   `useAuthenticateListing` on a `401`.
 </Callout>
 

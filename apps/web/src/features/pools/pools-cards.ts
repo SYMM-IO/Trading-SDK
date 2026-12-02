@@ -131,6 +131,7 @@ export const POOLS_CARDS: readonly SearchCardMeta[] = [
     keywords: [
       "useListMarket",
       "listMarketMutationOptions",
+      "isListMarketDepositChain",
       "Create pool",
       "list token",
       "new listing",

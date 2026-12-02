@@ -104,13 +104,35 @@ describe("listMarket", () => {
 
   it("surfaces a rejected listing as LIST_MARKET_FAILED with the service's status and body kept", async () => {
     const { config } = mockConfig();
+    // "Market already exists": error code 20 on the default HTTP 400. Source: KB
+    // `interface:permissionless-listing/api-error-contract` (not yet reviewed); the
+    // spec lists no status for it.
     const body = { error_code: 20, error_message: "Market already exists" };
-    listMarketV2MarketListMarketPost.mockRejectedValue(axiosFailure(409, body));
+    listMarketV2MarketListMarketPost.mockRejectedValue(axiosFailure(400, body));
 
     const call = listMarket(config, PARAMETERS);
 
     await expect(call).rejects.toBeInstanceOf(SymmApiError);
     await expect(call).rejects.toMatchObject({
+      kind: "api",
+      code: "LIST_MARKET_FAILED",
+      status: 400,
+      responseData: body,
+    });
+  });
+
+  it("surfaces a blocked relist as LIST_MARKET_FAILED 409 with the service's body kept", async () => {
+    const { config } = mockConfig();
+    // Status and reason from the staging spec's 409 for /v2/market/list-market
+    // (`ErrorResponseModel`); the real error code and message are not documented.
+    const body = {
+      error_code: null,
+      error_message: "A pending refund, listing fee review or paid withdrawal prevents relisting.",
+      error_detail: null,
+    };
+    listMarketV2MarketListMarketPost.mockRejectedValue(axiosFailure(409, body));
+
+    await expect(listMarket(config, PARAMETERS)).rejects.toMatchObject({
       kind: "api",
       code: "LIST_MARKET_FAILED",
       status: 409,
@@ -158,6 +180,16 @@ describe("listMarket", () => {
       kind: "config",
       code: "LISTING_NOT_CONFIGURED",
     });
+    expect(listMarketV2MarketListMarketPost).not.toHaveBeenCalled();
+  });
+
+  it("throws LIST_MARKET_INVALID_INPUT before any request for a deposit chain the service does not accept", async () => {
+    const { config } = mockConfig();
+
+    await expect(
+      // @ts-expect-error A plain-JavaScript caller can still pass HyperEVM (999).
+      listMarket(config, { ...PARAMETERS, depositChain: ListingDepositChainId.HYPER_EVM }),
+    ).rejects.toMatchObject({ kind: "validation", code: "LIST_MARKET_INVALID_INPUT" });
     expect(listMarketV2MarketListMarketPost).not.toHaveBeenCalled();
   });
 });

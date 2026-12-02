@@ -97,7 +97,8 @@ describe("CreatePoolCard", () => {
 
   it("shows the service's rejection, such as a market that already exists", () => {
     mockListMarket({
-      error: { kind: "api", message: "LIST_MARKET_FAILED: Request failed with status code 409" },
+      // "Market already exists" comes back on the default HTTP 400 (KB api-error-contract).
+      error: { kind: "api", message: "LIST_MARKET_FAILED: Request failed with status code 400" },
     });
     render(<CreatePoolCard />);
 
