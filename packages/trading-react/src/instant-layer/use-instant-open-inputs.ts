@@ -136,7 +136,7 @@ export function useInstantOpenInputs(
   });
   const lockedParamPercent = locksPrefilled
     ? parameters.lockedParamPercent
-    : !lockedParamsQuery.isPlaceholderData && lockedParamsQuery.data
+    : !lockedParamsQuery.isError && !lockedParamsQuery.isPlaceholderData && lockedParamsQuery.data
       ? {
           // The resolver skips its fetch only when all four fields are present —
           // mirror its `"0"` defaults for fields the solver omits.

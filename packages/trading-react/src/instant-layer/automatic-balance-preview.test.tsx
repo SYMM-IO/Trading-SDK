@@ -14,6 +14,7 @@ import { createMockSymmioConfig, renderHookWithProviders } from "../test/test-ut
 const prepare = vi.hoisted(() => vi.fn());
 const fees = vi.hoisted(() => vi.fn());
 const estimate = vi.hoisted(() => vi.fn());
+const fetchLocks = vi.hoisted(() => vi.fn());
 const fetchEstimate = vi.hoisted(() => vi.fn());
 const lockedParams = vi.hoisted(() => vi.fn());
 const solverInfo = vi.hoisted(() => vi.fn());
@@ -21,6 +22,10 @@ vi.mock("@symmio/trading-core", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@symmio/trading-core")>();
   return {
     ...actual,
+    getLockedParamsQueryOptions: (...args: Parameters<typeof actual.getLockedParamsQueryOptions>) => ({
+      ...actual.getLockedParamsQueryOptions(...args),
+      queryFn: () => fetchLocks(),
+    }),
     prepareInstantOpenParamsQueryOptions: (
       ...args: Parameters<typeof actual.prepareInstantOpenParamsQueryOptions>
     ) => ({
@@ -383,6 +388,54 @@ describe("automatic balance previews", () => {
     rerender();
     await waitFor(() => expect(result.current.isReady).toBe(true));
     expect(result.current.validationError).toBeUndefined();
+  });
+
+  it("blocks both previews on a failed same-key lock refresh even when the previous data is cached", async () => {
+    const actual = await vi.importActual<typeof import("../locked-params/use-locked-params")>(
+      "../locked-params/use-locked-params",
+    );
+    lockedParams.mockImplementation(actual.useLockedParams);
+    const config = createPreviewConfig();
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 2 } } });
+    const locks = { cva: "7", lf: "3", partyAmm: "90", partyBmm: "0" };
+    fetchLocks
+      .mockReset()
+      .mockResolvedValueOnce(locks)
+      .mockRejectedValueOnce(new Error("Locking parameters offline"))
+      .mockResolvedValue(locks);
+    const { result, rerender, unmount } = renderHookWithProviders(
+      (prefill: boolean) => {
+        const draft = { ...params, config, lockedParamPercent: prefill ? locks : undefined };
+        return {
+          prepared: usePrepareInstantOpenParams({ ...draft, failedReadRefetchInterval: 15_000 }),
+          fees: useInstantOpenFees({ ...draft, failedReadRefetchInterval: 0 }),
+        };
+      },
+      { initialProps: false, queryClient },
+    );
+    const expectReady = () => {
+      expect(result.current.prepared.isReady).toBe(true);
+      expect(result.current.fees.isReady).toBe(true);
+    };
+    await waitFor(expectReady);
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ["getLockedParams"] });
+    });
+    await waitFor(() => {
+      for (const preview of Object.values(result.current)) {
+        expect(preview.isReady).toBe(false);
+        expect(preview.validationError?.message).toContain("Locking parameters offline");
+      }
+    });
+    expect(queryClient.getQueriesData({ queryKey: ["getLockedParams"] })[0]?.[1]).toEqual(locks);
+    rerender(true);
+    await waitFor(expectReady);
+    expect(fetchLocks).toHaveBeenCalledTimes(2);
+    rerender(false);
+    await waitFor(expectReady);
+    expect(fetchLocks).toHaveBeenCalledTimes(3);
+    unmount();
+    queryClient.clear();
   });
 
   it("drops no-shadow diagnostics while inputs change, on errors and for older solvers", async () => {
