@@ -48,8 +48,10 @@ export function useInstantOpenInputs(
 
   // A frontend can opt its active draft into recovery. TanStack suspends intervals
   // in hidden tabs; keep the provider's cooldown on both periodic and focus reads.
+  const recoveryConfigured =
+    recoveryInterval !== undefined && Number.isFinite(recoveryInterval) && recoveryInterval >= 0;
   const failedReadOptions =
-    recoveryInterval !== undefined && Number.isFinite(recoveryInterval) && recoveryInterval > 0
+    recoveryConfigured && recoveryInterval > 0
       ? {
           refetchInterval: (query: { state: { status: string; error: unknown } }) => {
             if (query.state.status !== "error") return false as const;
@@ -127,6 +129,8 @@ export function useInstantOpenInputs(
     query: {
       enabled: ownsSharedReads && enabled && needsLockedParams && !locksPrefilled && marketName !== undefined,
       staleTime: 300_000,
+      // Invalidation can use either observer's options. The recovery interval owns retries for both.
+      ...(recoveryConfigured && { retry: false }),
       ...failedReadOptions,
     },
   });

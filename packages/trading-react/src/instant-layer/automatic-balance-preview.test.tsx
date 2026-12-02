@@ -218,6 +218,8 @@ describe("automatic balance previews", () => {
     expect(options.refetchInterval({ state: { status: "success", error: null, data: { estimatedPrice: "0" } } })).toBe(
       15_000,
     );
+    expect(options.retry).toBe(false);
+    expect(lockedParams.mock.lastCall![0].query.retry).toBe(false);
     expect(options.refetchOnWindowFocus).toBe(false);
     expect(options.refetchOnReconnect).toBe(false);
     expect(options.retryOnMount).toBe(false);
