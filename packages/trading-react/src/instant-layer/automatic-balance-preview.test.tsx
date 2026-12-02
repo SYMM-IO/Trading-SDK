@@ -276,28 +276,41 @@ describe("automatic balance previews", () => {
     focusManager.setFocused(undefined);
   });
 
-  it("does not let a technical failure replace an earlier refusal for the same draft", async () => {
+  it("keeps a solver refusal on both the active preview and its passive fee observer until a positive quote", async () => {
     const actual = await vi.importActual<typeof import("../estimated-price/use-estimated-price")>(
       "../estimated-price/use-estimated-price",
     );
     estimate.mockImplementation(actual.useEstimatedPrice);
     const config = createPreviewConfig();
     fetchEstimate.mockRejectedValueOnce(new SymmError("api", "OPEN_ESTIMATE_REJECTED", "Market paused"));
-    const { result } = renderHookWithProviders(() => usePrepareInstantOpenParams({ ...params, config }));
-    await waitFor(() => expect(result.current.error?.code).toBe("OPEN_ESTIMATE_REJECTED"));
+    const { result } = renderHookWithProviders(() => ({
+      prepared: usePrepareInstantOpenParams({ ...params, config, failedReadRefetchInterval: 15_000 }),
+      fees: useInstantOpenFees({ ...params, config, failedReadRefetchInterval: 0 }),
+    }));
+    const expectRefusal = () => {
+      for (const preview of Object.values(result.current)) {
+        expect(preview.error?.code).toBe("OPEN_ESTIMATE_REJECTED");
+        expect(preview.isReady).toBe(false);
+      }
+    };
+    await waitFor(expectRefusal);
     fetchEstimate.mockRejectedValueOnce(new SymmError("api", "OPEN_ESTIMATE_UNAVAILABLE", "Offline"));
     await act(async () => {
-      await result.current.refetchEstimatedPrice();
+      await result.current.prepared.refetchEstimatedPrice();
     });
-    expect(result.current.isReady).toBe(false);
-    expect((result.current.validationError ?? result.current.error)?.code).toBe("OPEN_ESTIMATE_REJECTED");
-    await waitFor(() => expect(result.current.error?.code).toBe("OPEN_ESTIMATE_REJECTED"));
+    await waitFor(expectRefusal);
     expect(prepare).not.toHaveBeenCalled();
+    expect(fees).not.toHaveBeenCalled();
     await act(async () => {
-      await result.current.refetchEstimatedPrice();
+      await result.current.prepared.refetchEstimatedPrice();
     });
-    await waitFor(() => expect(result.current.isReady).toBe(true));
-    expect(result.current.error).toBeNull();
+    await waitFor(() => {
+      for (const preview of Object.values(result.current)) {
+        expect(preview.isReady).toBe(true);
+        expect(preview.error).toBeNull();
+      }
+    });
+    expect(fetchEstimate).toHaveBeenCalledTimes(3);
   });
 
   it("isolates account and side refusals across navigation and remount, until a positive quote or cache eviction", async () => {

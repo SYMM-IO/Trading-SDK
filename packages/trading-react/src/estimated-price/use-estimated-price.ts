@@ -114,7 +114,7 @@ export function useEstimatedPrice(parameters: UseEstimatedPriceParameters): UseE
   }) as UseQueryResult<GetEstimatedPriceReturnType, SymmioRequestError>;
   const isDebouncing = quantity !== parameters.quantity || price !== parameters.price;
   const entry =
-    options.enabled && parameters.entry === "open" && !isDebouncing
+    parameters.entry === "open" && !isDebouncing
       ? client.getQueryCache().find({ queryKey: options.queryKey, exact: true })
       : undefined;
   const openRefusal = entry ? openRefusals.get(entry) : undefined;
