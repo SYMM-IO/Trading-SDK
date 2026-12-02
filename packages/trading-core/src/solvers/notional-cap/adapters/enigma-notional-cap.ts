@@ -2,14 +2,22 @@ import { toFiniteNumber } from "@symmio/utils/number";
 import { getNotionalCapSymbolId, type ApiNotionalCapBySymbolResponse } from "../../types/generated/enigma-solver";
 import type { EnigmaNotionalCap } from "../types";
 
+function isAvailableAmount(value: unknown): boolean {
+  if (typeof value === "number") return Number.isFinite(value) && value >= 0;
+  if (typeof value !== "string" || !/^[+]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim())) return false;
+  return Number.isFinite(Number(value));
+}
+
 /**
  * Map a raw Enigma `/notional_cap/{symbolId}` response to {@link EnigmaNotionalCap}.
- * Missing numeric fields default to `0`; the solver-reported `error` string is
- * forwarded verbatim (or `null` when absent). Also used by `getNotionalCapAll`
+ * Numeric defaults preserve the response shape. An unusable directional pair
+ * carries a row error, with an upstream error taking precedence. Also used by `getNotionalCapAll`
  * for its per-symbol rows.
  */
 export function toEnigmaNotionalCap(raw: ApiNotionalCapBySymbolResponse): EnigmaNotionalCap {
   const r = raw as ApiNotionalCapBySymbolResponse & Record<string, unknown>;
+  const validDirections = isAvailableAmount(r.available_to_long) && isAvailableAmount(r.available_to_short);
+  const upstreamError = typeof r.error === "string" && r.error.length > 0 ? r.error : null;
   return {
     kind: "enigma",
     symbolId: toFiniteNumber(r.symbol_id),
@@ -22,7 +30,7 @@ export function toEnigmaNotionalCap(raw: ApiNotionalCapBySymbolResponse): Enigma
     price: toFiniteNumber(r.price),
     tokenBalance: toFiniteNumber(r.token_balance),
     usdcBalance: toFiniteNumber(r.usdc_balance),
-    error: typeof r.error === "string" && r.error.length > 0 ? r.error : null,
+    error: upstreamError ?? (validDirections ? null : "Directional capacity unavailable"),
   };
 }
 

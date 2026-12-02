@@ -1,10 +1,11 @@
 import { QueryClient } from "@tanstack/query-core";
 import { createServer, type Server } from "node:http";
 import type { PublicClient } from "viem";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createConfig } from "../../core/config";
 import { SymmError } from "../../shared/errors/symm-error";
 import { PositionType } from "../../symmio-contracts/symmio/types";
+import { getLockedParams } from "../locked-params/get-locked-params";
 import { getEstimatedPrice } from "./get-estimated-price";
 import { getEstimatedPriceQueryKey, getEstimatedPriceQueryOptions } from "./query";
 
@@ -14,6 +15,7 @@ const requests: string[] = [];
 let hang = false;
 let abortedRequests = 0;
 let status = 200;
+let retryAfter: string | undefined;
 let body: unknown = { price: "0.123456789012345678" };
 const input = {
   chainId: 42161,
@@ -29,6 +31,7 @@ beforeEach(async () => {
   hang = false;
   abortedRequests = 0;
   status = 200;
+  retryAfter = undefined;
   body = { price: "0.123456789012345678" };
   server = createServer((request, response) => {
     requests.push(request.url!);
@@ -36,6 +39,7 @@ beforeEach(async () => {
       abortedRequests += 1;
     });
     if (hang) return;
+    if (retryAfter) response.setHeader("Retry-After", retryAfter);
     response.writeHead(status, { "Content-Type": "application/json" });
     response.end(JSON.stringify(body));
   });
@@ -46,6 +50,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   server.closeAllConnections();
   await new Promise<void>((resolve) => server.close(() => resolve()));
 });
@@ -128,4 +133,48 @@ it("forwards TanStack cancellation to the HTTP request", async () => {
   await rejection;
   await expect.poll(() => abortedRequests).toBe(1);
   client.clear();
+});
+
+it.each([429, 503])("honors a %s Retry-After across drafts and resumes at its deadline", async (failure) => {
+  let now = Date.now();
+  vi.spyOn(Date, "now").mockImplementation(() => now);
+  const sdk = config();
+  const open = { ...input, entry: "open" as const };
+  status = failure;
+  retryAfter = "60";
+  await expect(getEstimatedPrice(sdk, open)).rejects.toMatchObject({ status: failure, retryAfterMs: 60_000 });
+  status = 200;
+  retryAfter = undefined;
+  now += 1_000;
+  for (const draft of [{ ...open, positionType: PositionType.LONG }, open, input]) {
+    await expect(getEstimatedPrice(sdk, draft)).rejects.toMatchObject({
+      status: failure,
+      retryAfterMs: 59_000,
+      message: expect.stringContaining(String(failure)),
+    });
+  }
+  expect(requests).toHaveLength(1);
+  await getLockedParams(sdk, { chainId: 42161, symbol: "ETH", leverage: 3 });
+  await getEstimatedPrice(config(), open);
+  expect(requests).toHaveLength(3);
+  now += 59_000;
+  await expect(getEstimatedPrice(sdk, open)).resolves.toHaveProperty("estimatedPrice", "0.123456789012345678");
+  expect(requests).toHaveLength(4);
+});
+
+it("applies the lock route deadline across symbols and leverage while estimates remain available", async () => {
+  const sdk = config();
+  const locks = { chainId: 42161, symbol: "ETH", leverage: 2 };
+  status = 429;
+  retryAfter = "60";
+  await expect(getLockedParams(sdk, locks)).rejects.toMatchObject({ status: 429 });
+  status = 200;
+  retryAfter = undefined;
+  await expect(getLockedParams(sdk, { ...locks, symbol: "BTC", leverage: 3 })).rejects.toMatchObject({
+    code: "FETCH_LOCKED_PARAMS_FAILED",
+    status: 429,
+    url: `${baseURL}/get_locked_params/BTC`,
+  });
+  await expect(getEstimatedPrice(sdk, input)).resolves.toHaveProperty("estimatedPrice");
+  expect(requests).toHaveLength(2);
 });

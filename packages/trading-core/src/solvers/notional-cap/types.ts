@@ -33,7 +33,7 @@ export interface EnigmaNotionalCap extends BaseNotionalCap {
   tokenBalance: number;
   /** Solver USDC balance backing the market (dollars). */
   usdcBalance: number;
-  /** Solver-reported error string for this market, or `null` when none. */
+  /** Solver-reported error or unusable directional data for this market; `null` when usable. */
   error: string | null;
 }
 

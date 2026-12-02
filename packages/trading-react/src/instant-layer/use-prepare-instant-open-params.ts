@@ -19,7 +19,11 @@ import { useInstantOpenInputs } from "./use-instant-open-inputs";
  * `leverage`, optional `slippage` / pre-fetched
  * data, TanStack `query` overrides) plus an optional `config`.
  */
-export type UsePrepareInstantOpenParamsParameters = PrepareInstantOpenParamsOptions & ConfigParameter;
+export type UsePrepareInstantOpenParamsParameters = PrepareInstantOpenParamsOptions &
+  ConfigParameter & {
+    /** Visible-tab retry interval for failed estimate and lock reads, respecting Retry-After. Zero follows shared reads from a companion observer. */
+    failedReadRefetchInterval?: number;
+  };
 
 /**
  * Return type of {@link usePrepareInstantOpenParams}: the query result carrying
@@ -98,9 +102,15 @@ export type UsePrepareInstantOpenParamsReturnType = UseQueryResult<
 export function usePrepareInstantOpenParams(
   parameters: UsePrepareInstantOpenParamsParameters,
 ): UsePrepareInstantOpenParamsReturnType {
-  const inputs = useInstantOpenInputs(parameters, "prepare", parameters.query?.enabled !== false);
+  const { failedReadRefetchInterval, ...tradeParameters } = parameters;
+  const inputs = useInstantOpenInputs(
+    tradeParameters,
+    "prepare",
+    parameters.query?.enabled !== false,
+    failedReadRefetchInterval,
+  );
   const options = prepareInstantOpenParamsQueryOptions(inputs.config, {
-    ...parameters,
+    ...tradeParameters,
     ...inputs.prefills,
     query: {
       ...parameters.query,

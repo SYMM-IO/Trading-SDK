@@ -6,7 +6,7 @@ import {
   type GetInstantOpenFeesReturnType,
   type PrepareInstantOpenParamsReturnType,
 } from "@symmio/trading-core";
-import { onlineManager } from "@tanstack/react-query";
+import { focusManager, onlineManager, QueryClient } from "@tanstack/react-query";
 import { act, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMockSymmioConfig, renderHookWithProviders } from "../test/test-utils";
@@ -14,6 +14,7 @@ import { createMockSymmioConfig, renderHookWithProviders } from "../test/test-ut
 const prepare = vi.hoisted(() => vi.fn());
 const fees = vi.hoisted(() => vi.fn());
 const estimate = vi.hoisted(() => vi.fn());
+const fetchLocks = vi.hoisted(() => vi.fn());
 const fetchEstimate = vi.hoisted(() => vi.fn());
 const lockedParams = vi.hoisted(() => vi.fn());
 const solverInfo = vi.hoisted(() => vi.fn());
@@ -21,6 +22,10 @@ vi.mock("@symmio/trading-core", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@symmio/trading-core")>();
   return {
     ...actual,
+    getLockedParamsQueryOptions: (...args: Parameters<typeof actual.getLockedParamsQueryOptions>) => ({
+      ...actual.getLockedParamsQueryOptions(...args),
+      queryFn: () => fetchLocks(),
+    }),
     prepareInstantOpenParamsQueryOptions: (
       ...args: Parameters<typeof actual.prepareInstantOpenParamsQueryOptions>
     ) => ({
@@ -203,6 +208,248 @@ describe("automatic balance previews", () => {
       expect(result.current.estimatedOpenPriceWithoutShadow).toBeUndefined();
     },
   );
+
+  it("keeps an active draft's estimate recovery separate from its fee observer and observes Retry-After", async () => {
+    const config = createPreviewConfig();
+    renderHookWithProviders(() =>
+      usePrepareInstantOpenParams({ ...params, config, failedReadRefetchInterval: 15_000 }),
+    );
+    const options = estimate.mock.lastCall![0].query;
+    expect(options.refetchInterval({ state: { status: "error", error: { retryAfterMs: 49_000 } } })).toBe(49_000);
+    expect(options.refetchInterval({ state: { status: "error", error: {} } })).toBe(15_000);
+    expect(
+      options.refetchInterval({ state: { status: "success", error: null, data: { estimatedPrice: "100" } } }),
+    ).toBe(false);
+    expect(options.refetchInterval({ state: { status: "success", error: null, data: { estimatedPrice: "0" } } })).toBe(
+      15_000,
+    );
+    expect(options.retry).toBe(false);
+    expect(lockedParams.mock.lastCall![0].query.retry).toBe(false);
+    expect(options.refetchOnWindowFocus).toBe(false);
+    expect(options.refetchOnReconnect).toBe(false);
+    expect(options.retryOnMount).toBe(false);
+    expect(options.refetchOnMount({ state: { status: "error" } })).toBe(false);
+    expect(estimate.mock.lastCall![0].openFunding.calculationInput.userInput).toBe("100");
+  });
+
+  it("lets a companion fee observer follow shared estimate and lock reads without starting its own requests", () => {
+    const config = createPreviewConfig();
+    renderHookWithProviders(() => useInstantOpenFees({ ...params, config, failedReadRefetchInterval: 0 }));
+    expect(estimate.mock.lastCall![0].query.enabled).toBe(false);
+    expect(lockedParams.mock.lastCall![0].query.enabled).toBe(false);
+  });
+
+  it("retains the shared cooldown on reconnect, focus and remount for an unchanged draft", async () => {
+    const actual = await vi.importActual<typeof import("../estimated-price/use-estimated-price")>(
+      "../estimated-price/use-estimated-price",
+    );
+    estimate.mockImplementation(actual.useEstimatedPrice);
+    const config = createPreviewConfig();
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, refetchOnReconnect: true, refetchOnWindowFocus: true } },
+    });
+    fetchEstimate.mockRejectedValueOnce(new SymmError("api", "OPEN_ESTIMATE_UNAVAILABLE", "Rate limited"));
+    function mount() {
+      return renderHookWithProviders(
+        () => ({
+          prepared: usePrepareInstantOpenParams({ ...params, config, failedReadRefetchInterval: 15_000 }),
+          fees: useInstantOpenFees({ ...params, config, failedReadRefetchInterval: 0 }),
+        }),
+        { queryClient },
+      );
+    }
+    const first = mount();
+    await waitFor(() => expect(first.result.current.prepared.isReady).toBe(true));
+    expect(fetchEstimate).toHaveBeenCalledTimes(1);
+    first.unmount();
+    const second = mount();
+    await act(async () => {
+      focusManager.setFocused(false);
+      onlineManager.setOnline(false);
+      focusManager.setFocused(true);
+      onlineManager.setOnline(true);
+    });
+    await waitFor(() => expect(second.result.current.fees.isReady).toBe(true));
+    expect(fetchEstimate).toHaveBeenCalledTimes(1);
+    second.unmount();
+    queryClient.clear();
+    focusManager.setFocused(undefined);
+  });
+
+  it("keeps a solver refusal on both the active preview and its passive fee observer until a positive quote", async () => {
+    const actual = await vi.importActual<typeof import("../estimated-price/use-estimated-price")>(
+      "../estimated-price/use-estimated-price",
+    );
+    estimate.mockImplementation(actual.useEstimatedPrice);
+    const config = createPreviewConfig();
+    fetchEstimate.mockRejectedValueOnce(new SymmError("api", "OPEN_ESTIMATE_REJECTED", "Market paused"));
+    const { result } = renderHookWithProviders(() => ({
+      prepared: usePrepareInstantOpenParams({ ...params, config, failedReadRefetchInterval: 15_000 }),
+      fees: useInstantOpenFees({ ...params, config, failedReadRefetchInterval: 0 }),
+    }));
+    const expectRefusal = () => {
+      for (const preview of Object.values(result.current)) {
+        expect(preview.error?.code).toBe("OPEN_ESTIMATE_REJECTED");
+        expect(preview.isReady).toBe(false);
+      }
+    };
+    await waitFor(expectRefusal);
+    fetchEstimate.mockRejectedValueOnce(new SymmError("api", "OPEN_ESTIMATE_UNAVAILABLE", "Offline"));
+    await act(async () => {
+      await result.current.prepared.refetchEstimatedPrice();
+    });
+    await waitFor(expectRefusal);
+    expect(prepare).not.toHaveBeenCalled();
+    expect(fees).not.toHaveBeenCalled();
+    await act(async () => {
+      await result.current.prepared.refetchEstimatedPrice();
+    });
+    await waitFor(() => {
+      for (const preview of Object.values(result.current)) {
+        expect(preview.isReady).toBe(true);
+        expect(preview.error).toBeNull();
+      }
+    });
+    expect(fetchEstimate).toHaveBeenCalledTimes(3);
+  });
+
+  it("isolates account and side refusals across navigation and remount, until a positive quote or cache eviction", async () => {
+    const actual = await vi.importActual<typeof import("../estimated-price/use-estimated-price")>(
+      "../estimated-price/use-estimated-price",
+    );
+    estimate.mockImplementation(actual.useEstimatedPrice);
+    const config = createPreviewConfig();
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 60_000 } } });
+    const reserve = "0x00000000000000000000000000000000000000ff" as const;
+    let mode: "refusal" | "technical" | "invalid" | "healthy" = "refusal";
+    fetchEstimate.mockImplementation(async (input) => {
+      if (input.openAccount === reserve || input.positionType === PositionType.SHORT || mode === "healthy")
+        return { estimatedPrice: "100.5" };
+      if (mode === "invalid") return { estimatedPrice: "0" };
+      throw new SymmError("api", mode === "refusal" ? "OPEN_ESTIMATE_REJECTED" : "OPEN_ESTIMATE_UNAVAILABLE", mode);
+    });
+    const initialProps = { subAccountAddress: ACCOUNT as `0x${string}`, positionType: PositionType.LONG };
+    function mount() {
+      return renderHookWithProviders(
+        (selected: typeof initialProps) =>
+          usePrepareInstantOpenParams({ ...params, config, ...selected, failedReadRefetchInterval: 15_000 }),
+        { queryClient, initialProps },
+      );
+    }
+    const first = mount();
+    await waitFor(() => expect(first.result.current.error?.code).toBe("OPEN_ESTIMATE_REJECTED"));
+    mode = "technical";
+    await act(async () => {
+      await first.result.current.refetchEstimatedPrice();
+    });
+    first.rerender({ ...initialProps, positionType: PositionType.SHORT });
+    await waitFor(() => expect(first.result.current.estimatedOpenPrice).toBe("100.5"));
+    first.rerender({ ...initialProps, subAccountAddress: reserve });
+    await waitFor(() => expect(first.result.current.estimatedOpenPrice).toBe("100.5"));
+    first.rerender(initialProps);
+    await waitFor(() =>
+      expect(first.result.current.validationError?.code ?? first.result.current.error?.code).toBe(
+        "OPEN_ESTIMATE_REJECTED",
+      ),
+    );
+    first.unmount();
+    const second = mount();
+    await waitFor(() =>
+      expect(second.result.current.validationError?.code ?? second.result.current.error?.code).toBe(
+        "OPEN_ESTIMATE_REJECTED",
+      ),
+    );
+    mode = "invalid";
+    await act(async () => {
+      await second.result.current.refetchEstimatedPrice();
+    });
+    expect(second.result.current.isReady).toBe(false);
+    mode = "healthy";
+    await act(async () => {
+      await second.result.current.refetchEstimatedPrice();
+    });
+    await waitFor(() => expect(second.result.current.isReady).toBe(true));
+    expect(second.result.current.estimatedOpenPrice).toBe("100.5");
+    mode = "refusal";
+    await act(async () => {
+      await second.result.current.refetchEstimatedPrice();
+    });
+    await waitFor(() =>
+      expect(second.result.current.validationError?.code ?? second.result.current.error?.code).toBe(
+        "OPEN_ESTIMATE_REJECTED",
+      ),
+    );
+    second.unmount();
+    queryClient.clear();
+    mode = "technical";
+    const fresh = mount();
+    await waitFor(() => expect(fresh.result.current.isReady).toBe(true));
+    expect(fresh.result.current.estimatedOpenPrice).toBeNull();
+    fresh.unmount();
+    queryClient.clear();
+  });
+
+  it("reports the active locking-parameter failure and clears it when the selected tier recovers", async () => {
+    const config = createPreviewConfig();
+    const error = normalizeSymmError(new Error("Locking parameters unavailable"));
+    lockedParams.mockReturnValue({ isError: true, error });
+    const { result, rerender } = renderHookWithProviders(() => usePrepareInstantOpenParams({ ...params, config }));
+    expect(result.current.validationError).toBe(error);
+    expect(result.current.isReady).toBe(false);
+    expect(prepare).not.toHaveBeenCalled();
+    lockedParams.mockReturnValue({ data: { cva: "7", lf: "3", partyAmm: "90", partyBmm: "0" } });
+    rerender();
+    await waitFor(() => expect(result.current.isReady).toBe(true));
+    expect(result.current.validationError).toBeUndefined();
+  });
+
+  it("blocks both previews on a failed same-key lock refresh even when the previous data is cached", async () => {
+    const actual = await vi.importActual<typeof import("../locked-params/use-locked-params")>(
+      "../locked-params/use-locked-params",
+    );
+    lockedParams.mockImplementation(actual.useLockedParams);
+    const config = createPreviewConfig();
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 2 } } });
+    const locks = { cva: "7", lf: "3", partyAmm: "90", partyBmm: "0" };
+    fetchLocks
+      .mockReset()
+      .mockResolvedValueOnce(locks)
+      .mockRejectedValueOnce(new Error("Locking parameters offline"))
+      .mockResolvedValue(locks);
+    const { result, rerender, unmount } = renderHookWithProviders(
+      (prefill: boolean) => {
+        const draft = { ...params, config, lockedParamPercent: prefill ? locks : undefined };
+        return {
+          prepared: usePrepareInstantOpenParams({ ...draft, failedReadRefetchInterval: 15_000 }),
+          fees: useInstantOpenFees({ ...draft, failedReadRefetchInterval: 0 }),
+        };
+      },
+      { initialProps: false, queryClient },
+    );
+    const expectReady = () => {
+      expect(result.current.prepared.isReady).toBe(true);
+      expect(result.current.fees.isReady).toBe(true);
+    };
+    await waitFor(expectReady);
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ["getLockedParams"] });
+    });
+    await waitFor(() => {
+      for (const preview of Object.values(result.current)) {
+        expect(preview.isReady).toBe(false);
+        expect(preview.validationError?.message).toContain("Locking parameters offline");
+      }
+    });
+    expect(queryClient.getQueriesData({ queryKey: ["getLockedParams"] })[0]?.[1]).toEqual(locks);
+    rerender(true);
+    await waitFor(expectReady);
+    expect(fetchLocks).toHaveBeenCalledTimes(2);
+    rerender(false);
+    await waitFor(expectReady);
+    expect(fetchLocks).toHaveBeenCalledTimes(3);
+    unmount();
+    queryClient.clear();
+  });
 
   it("drops no-shadow diagnostics while inputs change, on errors and for older solvers", async () => {
     const config = createPreviewConfig();

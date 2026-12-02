@@ -5,6 +5,7 @@ import type { Compute, ReadSolverParameter } from "../../shared/types/properties
 import { PositionType } from "../../symmio-contracts/symmio/types";
 import { assertSolverKind } from "../assert-solver-kind";
 import { readSolverErrorEnvelope } from "../shared/solver-error-envelope";
+import { readWithSolverCooldown } from "../shared/solver-read-cooldown";
 import { getEstimatedPrice as requestEstimatedPrice } from "../types/generated/enigma-solver";
 import { classifyOpenEstimateError } from "./classify-open-estimate-error";
 import { toEstimatedPrice } from "./to-estimated-price";
@@ -97,9 +98,19 @@ export async function getEstimatedPrice(
   const solver = config.getSolver({ chainId: parameters.chainId, solverId: parameters.solverId });
   assertSolverKind(solver, "enigma", "getEstimatedPrice");
 
+  if (parameters.entry === "open" && parameters.signal?.aborted) throw openEstimateAbortError(parameters.signal);
+  return readWithSolverCooldown(config, `${solver.url}/estimated-price`, {
+    code: parameters.entry === "open" ? "OPEN_ESTIMATE_UNAVAILABLE" : "FETCH_ESTIMATED_PRICE_FAILED",
+    read: () => fetchEstimatedPrice(solver.url, parameters),
+  });
+}
+
+async function fetchEstimatedPrice(
+  baseURL: string,
+  parameters: GetEstimatedPriceParameters,
+): Promise<GetEstimatedPriceReturnType> {
   const isOpen = parameters.entry === "open";
   const signal = parameters.signal;
-  if (isOpen && signal?.aborted) throw openEstimateAbortError(signal);
   try {
     const response = await requestEstimatedPrice(
       {
@@ -109,7 +120,7 @@ export async function getEstimatedPrice(
         entry: parameters.entry,
         price: parameters.price,
       },
-      { baseURL: solver.url, signal },
+      { baseURL, signal },
     );
 
     if (isOpen && signal?.aborted) throw openEstimateAbortError(signal);
@@ -126,7 +137,7 @@ export async function getEstimatedPrice(
         status: response.status ?? 200,
         statusText: response.statusText ?? "OK",
         responseData: response.data,
-        url: `${solver.url}/estimated-price`,
+        url: `${baseURL}/estimated-price`,
         method: "GET",
       });
     }
@@ -144,7 +155,7 @@ export async function getEstimatedPrice(
             err.code,
           )
         : "FETCH_ESTIMATED_PRICE_FAILED";
-      throw SymmApiError.fromAxios(err, { code, baseURL: solver.url });
+      throw SymmApiError.fromAxios(err, { code, baseURL });
     }
     throw new SymmError(
       "api",

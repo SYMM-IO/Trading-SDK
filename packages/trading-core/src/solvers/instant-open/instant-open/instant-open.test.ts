@@ -358,6 +358,43 @@ describe("instantOpen — kind dispatch", () => {
     vi.clearAllMocks();
   });
 
+  it.each([SymmioSupportedChainId.ARBITRUM, SymmioSupportedChainId.BASE])(
+    "cancels after signing and before either solver transport when the submit guard fails for chain %s",
+    async (chainId) => {
+      const { config, signTypedData } = mockConfig();
+      fetchMuonMock.mockResolvedValue(MUON_RAW);
+      const check = vi.fn(() => {
+        throw new Error("Mark expired during signing");
+      });
+      await expect(instantOpen(config, params({ chainId }), check)).rejects.toThrow("Mark expired");
+      expect(check).toHaveBeenCalledOnce();
+      expect(signTypedData).toHaveBeenCalled();
+      expect(postInstantTradeInstantOpen).not.toHaveBeenCalled();
+      expect(instantRequestForQuoteWithSignatureInstantTradeOpenPost).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([SymmioSupportedChainId.ARBITRUM, SymmioSupportedChainId.BASE])(
+    "stops before transport when a caller returns a promise on chain %s",
+    async (chainId) => {
+      const { config, signTypedData } = mockConfig();
+      fetchMuonMock.mockResolvedValue(MUON_RAW);
+      let rejectGuard!: (error: Error) => void;
+      const guard = () =>
+        new Promise<void>((_, reject) => {
+          rejectGuard = reject;
+        });
+      // @ts-expect-error Async guards must also fail at runtime for JavaScript callers.
+      await expect(instantOpen(config, params({ chainId }), guard)).rejects.toMatchObject({
+        code: "ASYNC_INSTANT_OPEN_SUBMIT_GUARD",
+      });
+      rejectGuard(new Error("Market paused"));
+      expect(signTypedData).toHaveBeenCalled();
+      expect(postInstantTradeInstantOpen).not.toHaveBeenCalled();
+      expect(instantRequestForQuoteWithSignatureInstantTradeOpenPost).not.toHaveBeenCalled();
+    },
+  );
+
   it("routes an Arbitrum (Enigma) chain to the two-operation Enigma flow", async () => {
     const { config } = mockConfig();
     postInstantTradeInstantOpen.mockResolvedValue({ data: { temp_quote_id: 7, partyBmm: "1.5" } });

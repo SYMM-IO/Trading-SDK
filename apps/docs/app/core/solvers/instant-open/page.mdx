@@ -132,6 +132,8 @@ const resolved = await prepareInstantOpenParams(config, {
 // addMargin === the full 100; quantity is sized so locks + open-side fees + settlement fit inside it (close fees charged at close).
 ```
 
+When sizing at the slippage bound falls below a published order minimum, the SDK requests a price for the smallest lot that meets the market's limits. It then recalculates how much the balance can fund and confirms the price at that quantity. A balance that still falls short produces `QUOTE_CONSTRAINT_VIOLATED`. A solver refusal stops the preview.
+
 ### Automatic fallback from typed margin
 
 For lowcap market opens, pass `availableBalance` alongside `initialMargin` to automatically fit an oversized position into the available collateral:
@@ -406,10 +408,9 @@ and [AccountLayer timelock semantics](https://github.com/SYMM-IO/perps-core/blob
 signs an Enigma request **without posting it**. This is different from
 `prepareInstantOpenParams`, which resolves trading inputs without signing.
 
-`submitPreparedInstantOpen(config, { prepared }): Promise<EnigmaInstantOpenResult>`
+`submitPreparedInstantOpen(config, { prepared, beforeSubmit? }): Promise<EnigmaInstantOpenResult>`
 sends those exact signed bytes once. It never obtains another signature, changes a
-salt, or requests a public approval. `SubmitPreparedInstantOpenParameters` contains
-only `prepared: PreparedInstantOpen`.
+salt, or requests a public approval. Pass an optional synchronous `beforeSubmit` callback to check a live prerequisite after signing. Throwing cancels submission. Returning a promise raises `ASYNC_INSTANT_OPEN_SUBMIT_GUARD` before the HTTP request starts. The same check is available as the third argument to `instantOpen` on both solver types.
 
 ```ts
 import { prepareInstantOpen, submitPreparedInstantOpen } from "@symmio/trading-core";

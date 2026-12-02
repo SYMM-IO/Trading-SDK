@@ -12,7 +12,12 @@ export interface PreparedInstantOpen {
   timelock: boolean;
 }
 
+/** Final synchronous check of the signed intent. Throw to cancel before transport. */
+export type InstantOpenSubmitGuard = () => void | undefined;
+
 /** Exact prepared request to submit. Reconciliation/duplicate detection remains consumer-owned. */
 export interface SubmitPreparedInstantOpenParameters {
   prepared: PreparedInstantOpen;
+  /** Called immediately before sending the signed request. Throw to cancel before transport. */
+  beforeSubmit?: InstantOpenSubmitGuard;
 }

@@ -5,6 +5,8 @@ import { encodeSendQuoteWithAffiliateAndData } from "../../shared/calldata";
 import { sendRasaInstantOpen } from "../../shared/hedger-api";
 import { buildSignedOperation, signAndFormatInstantOperation } from "../../shared/operations";
 import { ORDER_TYPE_MARKET } from "../../shared/types";
+import type { InstantOpenSubmitGuard } from "../prepared/types";
+import { runInstantOpenSubmitGuard } from "../run-submit-guard";
 import type { InstantOpenParameters, RasaInstantOpenResult } from "../types";
 import type { InstantOpenAdapterContext } from "./context";
 
@@ -31,6 +33,7 @@ import type { InstantOpenAdapterContext } from "./context";
 export async function submitRasaInstantOpen(
   context: InstantOpenAdapterContext,
   parameters: InstantOpenParameters,
+  beforeSubmit?: InstantOpenSubmitGuard,
 ): Promise<RasaInstantOpenResult> {
   const { config, solver, chainConfig, walletClient, signerAddress, deadline, symbolId, metadata } = context;
   const { symmioAddress, affiliatesAddress } = chainConfig.addresses;
@@ -81,6 +84,7 @@ export async function submitRasaInstantOpen(
     walletClient,
   });
 
+  runInstantOpenSubmitGuard(beforeSubmit);
   const response = await sendRasaInstantOpen(config, {
     chainId: context.chainId,
     // The resolved solver's own id — never a hardcoded kind, so a differently-id'd
