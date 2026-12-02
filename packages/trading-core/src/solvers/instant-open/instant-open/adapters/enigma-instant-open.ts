@@ -9,7 +9,7 @@ import {
 import { buildSignedOperation, signAndFormatInstantOperation } from "../../shared/operations";
 import { ORDER_TYPE_MARKET, isolationTypeForSide } from "../../shared/types";
 import { submitPreparedInstantOpen } from "../prepared/submit-prepared-instant-open";
-import type { PreparedInstantOpen } from "../prepared/types";
+import type { InstantOpenSubmitGuard, PreparedInstantOpen } from "../prepared/types";
 import type { EnigmaInstantOpenResult, InstantOpenParameters } from "../types";
 import type { InstantOpenAdapterContext } from "./context";
 import { assertEnigmaMarginTimelockFresh, prepareEnigmaMarginTimelock } from "./enigma-margin-timelock";
@@ -35,7 +35,7 @@ import { assertEnigmaMarginTimelockFresh, prepareEnigmaMarginTimelock } from "./
 export async function submitEnigmaInstantOpen(
   context: InstantOpenAdapterContext,
   parameters: InstantOpenParameters,
-  beforeSubmit?: () => void,
+  beforeSubmit?: InstantOpenSubmitGuard,
 ): Promise<EnigmaInstantOpenResult> {
   return submitPreparedInstantOpen(context.config, {
     prepared: await prepareEnigmaInstantOpen(context, parameters),

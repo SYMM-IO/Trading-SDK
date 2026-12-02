@@ -9,7 +9,7 @@ import {
   submitRasaInstantOpen,
   type InstantOpenAdapterContext,
 } from "./adapters";
-import type { PreparedInstantOpen } from "./prepared/types";
+import type { InstantOpenSubmitGuard, PreparedInstantOpen } from "./prepared/types";
 import type { InstantOpenParameters, InstantOpenReturnType } from "./types";
 
 /**
@@ -73,7 +73,7 @@ import type { InstantOpenParameters, InstantOpenReturnType } from "./types";
 export async function instantOpen<K extends SymmioSolverKind = SymmioSolverKind>(
   config: Config,
   parameters: InstantOpenParameters<K>,
-  beforeSubmit?: () => void,
+  beforeSubmit?: InstantOpenSubmitGuard,
 ): Promise<InstantOpenReturnType<K>> {
   const context = await resolveContext(config, parameters);
   const { solver } = context;

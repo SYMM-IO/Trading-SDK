@@ -2018,6 +2018,7 @@ export {
   type InstantOpenParameters,
   type InstantOpenResultByKind,
   type InstantOpenReturnType,
+  type InstantOpenSubmitGuard,
   type InstantOperationPayload,
   type NormalizedInstantOpenByKind,
   type OpenEstimateStatus,

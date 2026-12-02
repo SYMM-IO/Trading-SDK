@@ -225,6 +225,8 @@ open.mutate({
 
 `virtualAccount` is the position's VA, which does not exist on-chain yet — derive it with [`usePredictedNextVirtualAccount`](../../account-layer#usepredictednextvirtualaccount) keyed by `isolationTypeForSide(positionType)` and `symbolId`. `tpsl: undefined` (both legs empty) collapses the call to a plain `useInstantOpenAuto`. The open and the TP/SL leg fail independently: a rejected TP/SL still resolves the mutation and surfaces `data.tpslError` rather than throwing away a landed open.
 
+Pass an optional synchronous `beforeOpenSubmit` to recheck the application’s prerequisites immediately before sending the signed open. Throwing cancels the open and its TP/SL attachment. A callback that returns a promise raises `ASYNC_INSTANT_OPEN_SUBMIT_GUARD`.
+
 Pass `tpslQuantityMode: "prepared"` to prepare the open once and attach using the exact submitted quantity, including full-balance rescaling. A previous preview can differ from the actual submission. The default `"provided"` retains caller-supplied `tpsl.quantity` for compatibility.
 
 Pass `useInstantOpenWithTpSl({ tpslState: "external" })` when the application owns TP/SL optimism and REST reconciliation. This skips writes to the SDK TP/SL store; existing instant-open and balance refreshes remain. The default `"sdk"` retains the store behavior below.

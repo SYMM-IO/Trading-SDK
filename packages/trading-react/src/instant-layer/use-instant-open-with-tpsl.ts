@@ -9,6 +9,7 @@ import {
   SymmError,
   type ConfigParameter,
   type InstantOpenAutoReturnType,
+  type InstantOpenSubmitGuard,
   type PrepareInstantOpenParameters,
   type SetQuoteTpSlParameters,
   type SetQuoteTpSlReturnType,
@@ -37,7 +38,7 @@ import { invalidateAccountBalances, predicateMatch } from "../utils";
  */
 export interface UseInstantOpenWithTpSlVariables extends PrepareInstantOpenParameters {
   /** Last synchronous check immediately before posting this open. Throw to cancel; attachments after admission are independent. */
-  beforeOpenSubmit?: () => void;
+  beforeOpenSubmit?: InstantOpenSubmitGuard;
   tpsl?: Omit<SetQuoteTpSlParameters, "quoteId" | "chainId">;
   /** Use the exact submitted size for attachment, or retain the provided quantity (default). */
   tpslQuantityMode?: "provided" | "prepared";
