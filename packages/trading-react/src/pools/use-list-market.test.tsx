@@ -36,7 +36,7 @@ vi.mock("@symmio/trading-core", async (importOriginal) => {
 });
 
 import { useDepositAddress } from "./use-deposit-address";
-import { useListMarket } from "./use-list-market";
+import { useListMarket, type ListMarketVariables } from "./use-list-market";
 import { useListingMarketConfig } from "./use-listing-market-config";
 
 const POOL: CreatedPool = {
@@ -105,7 +105,7 @@ describe("useListMarket", () => {
 
     const { result } = renderHookWithProviders(() => useListMarket({ config }));
 
-    const variables = {
+    const variables: ListMarketVariables = {
       ...VARIABLES,
       isTax: true,
       userWhitelistTax: false,
@@ -263,7 +263,11 @@ describe("useListMarket", () => {
     const { config } = createMockSymmioConfig();
     mockMutationFn(vi.fn().mockResolvedValue(POOL));
     depositQueryFn.mockRejectedValue(new Error("Market not found"));
-    const solana = { ...VARIABLES, depositChain: ListingDepositChainId.SOLANA, tokenContractAddress: "So1anaMint" };
+    const solana: ListMarketVariables = {
+      ...VARIABLES,
+      depositChain: ListingDepositChainId.SOLANA,
+      tokenContractAddress: "So1anaMint",
+    };
 
     const { result } = renderHookWithProviders(() => ({
       list: useListMarket({ config }),
