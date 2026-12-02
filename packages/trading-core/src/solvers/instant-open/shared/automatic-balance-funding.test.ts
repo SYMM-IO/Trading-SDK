@@ -107,6 +107,48 @@ describe("automatic balance funding", () => {
     },
   );
 
+  it.each([
+    { minNotionalValue: "175", minAcceptableQuoteValue: "0", firstLot: "1.75" },
+    { minNotionalValue: "0", minAcceptableQuoteValue: "18", firstLot: "1.79" },
+  ])("prices the smallest admissible lot before enforcing a funded minimum ($firstLot)", async (floor) => {
+    resolvers.resolveMarket.mockResolvedValue({ ...market, ...floor });
+    fetchOpenEstimatePrice.mockResolvedValue("100");
+    const inputs = {
+      ...params,
+      initialMargin: undefined,
+      estimatedOpenPrice: undefined,
+      fund: { mode: "full-balance" as const, balance: "20.01" },
+      leverage: 10,
+    };
+    const prepared = await prepareInstantOpenParams(config, inputs);
+    expect(prepared.order.quantity).toBe(parseUnits("1.89", 18));
+    expect(fetchOpenEstimatePrice.mock.calls.map(([, p]) => p.quantity)).toEqual([floor.firstLot, "1.89"]);
+    fetchOpenEstimatePrice.mockClear();
+    expect((await getInstantOpenFees(config, inputs)).quantity).toBe("1.89");
+    expect(fetchOpenEstimatePrice.mock.calls.map(([, p]) => p.quantity)).toEqual([floor.firstLot, "1.89"]);
+  });
+
+  it.each(["100", undefined])(
+    "rejects a floor the balance cannot fund even after the price inquiry (%s)",
+    async (price) => {
+      resolvers.resolveMarket.mockResolvedValue({ ...market, minNotionalValue: "190" });
+      fetchOpenEstimatePrice.mockResolvedValue(price);
+      for (const action of [prepareInstantOpenParams, getInstantOpenFees]) {
+        fetchOpenEstimatePrice.mockClear();
+        await expect(
+          action(config, {
+            ...params,
+            initialMargin: undefined,
+            estimatedOpenPrice: undefined,
+            fund: { mode: "full-balance", balance: "20.01" },
+            leverage: 10,
+          }),
+        ).rejects.toMatchObject({ code: "QUOTE_CONSTRAINT_VIOLATED" });
+        expect(fetchOpenEstimatePrice.mock.calls.map(([, p]) => p.quantity)).toEqual(["1.9"]);
+      }
+    },
+  );
+
   it("stops a quantity-dependent fill cycle without preparing an unconfirmed lot", async () => {
     fetchOpenEstimatePrice.mockResolvedValueOnce("100").mockResolvedValueOnce("101").mockResolvedValue("100");
     await expect(
