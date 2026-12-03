@@ -1,4 +1,4 @@
-import { toDecimal } from "@symmio/utils/decimal";
+import { RoundingMode, toDecimal } from "@symmio/utils/decimal";
 import { formatUnits, parseUnits, type PublicClient } from "viem";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SymmioSupportedChainId } from "../../../core/chains/supported-chains";
@@ -149,8 +149,57 @@ describe("automatic balance funding", () => {
     },
   );
 
-  it("stops a quantity-dependent fill cycle without preparing an unconfirmed lot", async () => {
-    fetchOpenEstimatePrice.mockResolvedValueOnce("100").mockResolvedValueOnce("101").mockResolvedValue("100");
+  it("funds a cycling fill at the price quoted for the larger lot", async () => {
+    const inputs = {
+      ...params,
+      initialMargin: undefined,
+      fund: { mode: "full-balance" as const, balance: "20.01" },
+      leverage: 10,
+      estimatedOpenPrice: undefined,
+    };
+    for (const action of [prepareInstantOpenParams, getInstantOpenFees]) {
+      fetchOpenEstimatePrice.mockReset().mockResolvedValueOnce("100").mockResolvedValueOnce("101");
+      const result = await action(config, inputs);
+      const [first, second, ...rest] = fetchOpenEstimatePrice.mock.calls.map(([, input]) => input.quantity);
+      expect(rest).toEqual([]);
+      // The larger second lot quotes the fill that funds the first lot again, so it bounds that lot's fill.
+      expect(toDecimal(second).gt(first)).toBe(true);
+      expect(result.estimatedOpenPrice).toBe("101");
+      const quantity = "order" in result ? formatUnits(result.order.quantity, 18) : result.quantity;
+      expect(toDecimal(quantity).eq(first)).toBe(true);
+    }
+  });
+
+  it("funds an unsettled fill at the latest qualifying price when fills worsen between requests", async () => {
+    const inputs = {
+      ...params,
+      initialMargin: undefined,
+      fund: { mode: "full-balance" as const, balance: "20.01" },
+      leverage: 10,
+      estimatedOpenPrice: undefined,
+    };
+    const replies = ["100.00", "100.20", "100.50", "100.45"];
+    for (const action of [prepareInstantOpenParams, getInstantOpenFees]) {
+      fetchOpenEstimatePrice.mockReset();
+      for (const reply of replies) fetchOpenEstimatePrice.mockResolvedValueOnce(reply);
+      const result = await action(config, inputs);
+      const requested = fetchOpenEstimatePrice.mock.calls.map(([, input]) => input.quantity);
+      expect(requested).toHaveLength(4);
+      // Replies 2 and 3 both price a larger lot than they fund. Reply 2 funds the lot that reply 3
+      // then quotes at a worse fill, so only the latest qualifying reply bounds the signed lot.
+      expect(result.estimatedOpenPrice).toBe("100.50");
+      const quantity = "order" in result ? formatUnits(result.order.quantity, 18) : result.quantity;
+      expect(toDecimal(quantity).eq(requested[3]!)).toBe(true);
+      expect(toDecimal(replies[3]).lte(result.estimatedOpenPrice!)).toBe(true);
+    }
+  });
+
+  it("rejects an unsettled fill when no quote priced a larger lot than it funds", async () => {
+    fetchOpenEstimatePrice
+      .mockResolvedValueOnce("100.9")
+      .mockResolvedValueOnce("100.6")
+      .mockResolvedValueOnce("100.3")
+      .mockResolvedValueOnce("100");
     await expect(
       prepareInstantOpenParams(config, {
         ...params,
@@ -160,9 +209,35 @@ describe("automatic balance funding", () => {
         estimatedOpenPrice: undefined,
       }),
     ).rejects.toMatchObject({ code: "OPEN_ESTIMATE_SIZE_UNSTABLE" });
-    const requested = fetchOpenEstimatePrice.mock.calls.map(([, input]) => input.quantity);
-    expect(new Set(requested).size).toBe(requested.length);
-    expect(requested.length).toBeLessThanOrEqual(4);
+    const requested = fetchOpenEstimatePrice.mock.calls.map(([, input]) => toDecimal(input.quantity));
+    expect(requested).toHaveLength(4);
+    expect(requested.every((quantity, index) => index === 0 || quantity.gt(requested[index - 1]!))).toBe(true);
+  });
+
+  it("never funds a lot against a fill better than its own on a size-dependent price curve", async () => {
+    // LONG fills worsen with size and round up to the price tick, as a book walk would.
+    function fill(quantity: string) {
+      return toDecimal(100).times(toDecimal(quantity).times("0.004").plus(1)).toFixed(2, RoundingMode.ROUND_UP);
+    }
+    let fallbacks = 0;
+    for (let cents = 1500; cents <= 3000; cents += 37) {
+      const balance = toDecimal(cents).div(100).toFixed(2);
+      fetchOpenEstimatePrice.mockReset().mockImplementation(async (_, { quantity }) => fill(quantity));
+      const prepared = await prepareInstantOpenParams(config, {
+        ...params,
+        initialMargin: undefined,
+        fund: { mode: "full-balance", balance },
+        leverage: 10,
+        slippage: 5,
+        estimatedOpenPrice: undefined,
+      });
+      const quantity = formatUnits(prepared.order.quantity, 18);
+      const requested = fetchOpenEstimatePrice.mock.calls.map(([, input]) => input.quantity);
+      if (!toDecimal(requested.at(-1)).eq(quantity)) fallbacks++;
+      expect(toDecimal(prepared.estimatedOpenPrice).gte(fill(quantity))).toBe(true);
+      expect(prepared.margin!.amount).toBeLessThanOrEqual(parseUnits(balance, 18));
+    }
+    expect(fallbacks).toBeGreaterThan(0);
   });
 
   it("retains a funded quantity refusal without probing progressively smaller orders", async () => {
