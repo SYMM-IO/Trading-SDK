@@ -192,4 +192,14 @@ describe("listMarket", () => {
     ).rejects.toMatchObject({ kind: "validation", code: "LIST_MARKET_INVALID_INPUT" });
     expect(listMarketV2MarketListMarketPost).not.toHaveBeenCalled();
   });
+
+  it("throws LIST_MARKET_INVALID_INPUT before any request for a deposit chain passed as a string", async () => {
+    const { config } = mockConfig();
+
+    await expect(
+      // @ts-expect-error A plain-JavaScript caller can pass "8453".
+      listMarket(config, { ...PARAMETERS, depositChain: "8453" }),
+    ).rejects.toMatchObject({ kind: "validation", code: "LIST_MARKET_INVALID_INPUT" });
+    expect(listMarketV2MarketListMarketPost).not.toHaveBeenCalled();
+  });
 });

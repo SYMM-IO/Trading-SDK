@@ -92,7 +92,13 @@ export function useListMarket(parameters: UseListMarketParameters = {}): UseList
         throw normalizeSymmError(err);
       }
     },
-    onSuccess: (_data, variables) => {
+    // Pin the deployment when the mutation starts: if the wallet switches network
+    // while the request is in flight, a re-render would otherwise resolve a
+    // different chain in `onSuccess` than the one the listing was sent to.
+    onMutate: (variables): ListMutationStart => ({
+      configKey: config.getChainConfigKey(variables.chainId ?? chainId),
+    }),
+    onSuccess: (_data, variables, started) => {
       // A listing joins the catalog and the caller's "Your Pools" and uses a
       // weekly slot; a relist also moves the market off DELISTED. Invalidate each
       // by key tag so every mounted view refetches, whatever its parameters.
@@ -108,7 +114,7 @@ export function useListMarket(parameters: UseListMarketParameters = {}): UseList
       // rejected market by retrying that market's listing, so a tag-wide refresh
       // would act on unrelated markets.
       const market: ListedMarket = {
-        configKey: config.getChainConfigKey(variables.chainId ?? chainId),
+        configKey: started.configKey,
         tokenContractAddress: variables.tokenContractAddress,
         depositChain: variables.depositChain,
       };
@@ -120,6 +126,11 @@ export function useListMarket(parameters: UseListMarketParameters = {}): UseList
       });
     },
   }) as UseListMarketReturnType;
+}
+
+/** What `onMutate` pins when a listing starts: the deployment it is sent to. */
+interface ListMutationStart {
+  configKey: string;
 }
 
 /** The market a listing just created or relisted: deployment, token and deposit chain. */

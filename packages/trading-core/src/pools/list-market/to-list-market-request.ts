@@ -63,7 +63,8 @@ const CEXS: Record<ListMarketCex, KnowCEXs> = {
  *
  * Use it to narrow a plain number — a chain picked from `getListingConfig`'s
  * deposit chains, or an app's own chain id — before calling {@link listMarket}.
- * `ListingDepositChainId.HYPER_EVM` (`999`) is not accepted.
+ * `ListingDepositChainId.HYPER_EVM` (`999`) is not accepted, and neither is a
+ * chain id passed as a string (`"8453"`).
  *
  * @param chainId - A deposit chain id.
  * @returns `true` when `listMarket` accepts it.
@@ -76,7 +77,9 @@ const CEXS: Record<ListMarketCex, KnowCEXs> = {
  * ```
  */
 export function isListMarketDepositChain(chainId: number): chainId is ListMarketDepositChain {
-  return Object.hasOwn(DEPOSIT_CHAINS, chainId);
+  // `Object.hasOwn` turns the key into a string, so check the type first: a
+  // string `"8453"` from untyped code is not a chain id.
+  return typeof chainId === "number" && Object.hasOwn(DEPOSIT_CHAINS, chainId);
 }
 
 /**
@@ -84,8 +87,15 @@ export function isListMarketDepositChain(chainId: number): chainId is ListMarket
  * inside the table; this stops an untyped value (plain JavaScript, a cast, data
  * from elsewhere) before a request with a missing or `null` field goes out.
  */
-function toWire<Key extends PropertyKey, Wire>(table: Record<Key, Wire>, value: Key, field: string): Wire {
-  if (!Object.hasOwn(table, value)) {
+function toWire<Key extends PropertyKey, Wire>(
+  table: Record<Key, Wire>,
+  value: Key,
+  field: string,
+  type: "number" | "string",
+): Wire {
+  // Check the type first: `Object.hasOwn` turns the key into a string, so a
+  // string `"8453"` would otherwise match the number 8453.
+  if (typeof value !== type || !Object.hasOwn(table, value)) {
     throw new SymmError(
       "validation",
       "LIST_MARKET_INVALID_INPUT",
@@ -115,7 +125,7 @@ export function toListMarketRequest(parameters: ListMarketParameters): AddMarket
     token_contract_address: parameters.tokenContractAddress,
     buy_back_ratio: parameters.buyBackRatio,
     max_leverage: parameters.maxLeverage,
-    deposit_chain: toWire(DEPOSIT_CHAINS, parameters.depositChain, "depositChain"),
+    deposit_chain: toWire(DEPOSIT_CHAINS, parameters.depositChain, "depositChain", "number"),
   };
 
   if (parameters.isTax !== undefined) {
@@ -126,14 +136,14 @@ export function toListMarketRequest(parameters: ListMarketParameters): AddMarket
   }
   if (parameters.additionalChains !== undefined) {
     body.additional_chains = parameters.additionalChains.map((chain) =>
-      toWire(ADDITIONAL_CHAINS, chain, "additionalChains entry"),
+      toWire(ADDITIONAL_CHAINS, chain, "additionalChains entry", "number"),
     );
   }
   if (parameters.poolAddress !== undefined) {
     body.pool_address = parameters.poolAddress;
   }
   if (parameters.cexList !== undefined) {
-    body.cex_list = parameters.cexList.map((cex) => toWire(CEXS, cex, "cexList entry"));
+    body.cex_list = parameters.cexList.map((cex) => toWire(CEXS, cex, "cexList entry", "string"));
   }
 
   return body;

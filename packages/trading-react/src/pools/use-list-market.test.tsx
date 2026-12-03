@@ -7,16 +7,20 @@ import {
   type ListingMarketConfig,
 } from "@symmio/trading-core";
 import { act, waitFor } from "@testing-library/react";
-import { arbitrum } from "viem/chains";
+import { arbitrum, base } from "viem/chains";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SymmioRequestError } from "../errors/symmio-request-error";
 import { createMockSymmioConfig, createTestQueryClient, renderHookWithProviders } from "../test/test-utils";
 
-const { listMarketMutationOptions, depositQueryFn, marketConfigQueryFn } = vi.hoisted(() => ({
+const { listMarketMutationOptions, depositQueryFn, marketConfigQueryFn, connected } = vi.hoisted(() => ({
   listMarketMutationOptions: vi.fn(),
   depositQueryFn: vi.fn(),
   marketConfigQueryFn: vi.fn(),
+  // The wallet's network, which a test can switch mid-flight (Arbitrum by default).
+  connected: { chainId: 42161 },
 }));
+
+vi.mock("../provider/use-symmio-chain-id", () => ({ useSymmioChainId: () => connected.chainId }));
 
 vi.mock("@symmio/trading-core", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@symmio/trading-core")>();
@@ -96,6 +100,55 @@ describe("useListMarket", () => {
     listMarketMutationOptions.mockReset();
     depositQueryFn.mockReset();
     marketConfigQueryFn.mockReset();
+    connected.chainId = arbitrum.id;
+  });
+
+  it("refreshes the deployment the listing was sent to, even when the wallet switches network meanwhile", async () => {
+    const { config } = createMockSymmioConfig();
+    let finishListing: (pool: CreatedPool) => void = () => {};
+    mockMutationFn(
+      vi.fn(
+        () =>
+          new Promise<CreatedPool>((resolve) => {
+            finishListing = resolve;
+          }),
+      ),
+    );
+    depositQueryFn.mockRejectedValueOnce(new Error("Market delisted")).mockResolvedValue(DEPOSIT);
+
+    // One client for the whole test: without it, each re-render builds a new cache.
+    const queryClient = createTestQueryClient();
+    const { result, rerender } = renderHookWithProviders(
+      () => ({
+        list: useListMarket({ config }),
+        // The Arbitrum deposit panel stays mounted while the wallet moves.
+        deposit: useDepositAddress({
+          config,
+          chainId: arbitrum.id,
+          accessToken: VARIABLES.accessToken,
+          tokenContractAddress: VARIABLES.tokenContractAddress,
+          depositChain: VARIABLES.depositChain,
+        }),
+      }),
+      { queryClient },
+    );
+    await waitFor(() => expect(result.current.deposit.isError).toBe(true));
+
+    let listing: Promise<unknown> = Promise.resolve();
+    act(() => {
+      listing = result.current.list.mutateAsync(VARIABLES);
+    });
+    await waitFor(() => expect(result.current.list.isPending).toBe(true));
+    connected.chainId = base.id;
+    rerender();
+
+    await act(async () => {
+      finishListing(POOL);
+      await listing;
+    });
+
+    await waitFor(() => expect(result.current.deposit.data?.depositAddress).toBe("0xDepositWallet"));
+    expect(depositQueryFn).toHaveBeenCalledTimes(2);
   });
 
   it("forwards every variable, defaults chainId to the connected chain, and returns the pool", async () => {

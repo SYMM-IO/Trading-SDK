@@ -119,6 +119,22 @@ describe("toListMarketRequest", () => {
     expect(cex.message).toContain("constructor");
   });
 
+  it("does not accept a chain id passed as a string", () => {
+    // @ts-expect-error A plain-JavaScript caller can pass "8453"; it is not a chain id.
+    expect(isListMarketDepositChain("8453")).toBe(false);
+
+    const depositChain = thrownSymmError(() =>
+      // @ts-expect-error A plain-JavaScript caller can pass "8453".
+      toListMarketRequest({ ...REQUIRED, depositChain: "8453" }),
+    );
+    expect(depositChain.code).toBe("LIST_MARKET_INVALID_INPUT");
+    expect(depositChain.message).toContain("depositChain 8453");
+
+    // @ts-expect-error A plain-JavaScript caller can pass "56".
+    const chain = thrownSymmError(() => toListMarketRequest({ ...REQUIRED, additionalChains: ["56"] }));
+    expect(chain.code).toBe("LIST_MARKET_INVALID_INPUT");
+  });
+
   it("sends a defined `isTax: false` as `is_tax: false`", () => {
     const body = toListMarketRequest({ ...REQUIRED, isTax: false });
 

@@ -217,7 +217,7 @@ if (isListMarketDepositChain(chainId)) {
 ```
 
 Returns `true` when `chainId` is a deposit chain the service accepts for a listing, and narrows it to
-`ListMarketDepositChain`. `ListingDepositChainId.HYPER_EVM` (`999`) returns `false`. Use it wherever a deposit chain
+`ListMarketDepositChain`. `ListingDepositChainId.HYPER_EVM` (`999`) and a chain id passed as a string (`"8453"`) return `false`. Use it wherever a deposit chain
 reaches `listMarket` as a plain `number`.
 
 ## Throws
