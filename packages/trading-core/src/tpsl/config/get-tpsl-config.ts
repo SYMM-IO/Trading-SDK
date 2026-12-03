@@ -11,6 +11,12 @@ export type GetTpSlConfigParameters = Compute<ChainIdParameter>;
 /** Return type of {@link getTpSlConfig}. */
 export type GetTpSlConfigReturnType = TpSlConfig;
 
+function priceFloor(value: unknown): number {
+  const numeric = typeof value === "number" || (typeof value === "string" && value.trim() !== "") ? Number(value) : NaN;
+  if (!Number.isFinite(numeric) || numeric < 0) throw new Error("Invalid conditional-order price floor");
+  return numeric;
+}
+
 /**
  * Fetch the handler's `/configs/` rules: `MinPriceDistancePercent` and
  * `MinProfitStopLossSpreadPercent`. Camel-cased on the SDK boundary.
@@ -26,8 +32,8 @@ export async function getTpSlConfig(config: Config, parameters: GetTpSlConfigPar
       headers: { "App-Name": tpsl.appName, Accept: "application/json" },
     });
     return {
-      minPriceDistancePercent: Number(response.data.MinPriceDistancePercent),
-      minProfitStopLossSpreadPercent: Number(response.data.MinProfitStopLossSpreadPercent),
+      minPriceDistancePercent: priceFloor(response.data.MinPriceDistancePercent),
+      minProfitStopLossSpreadPercent: priceFloor(response.data.MinProfitStopLossSpreadPercent),
     };
   } catch (err) {
     return rethrowTpSlError(err, { code: "FETCH_TPSL_CONFIG_FAILED", baseURL: tpsl.url });

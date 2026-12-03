@@ -13,7 +13,7 @@ export interface ValidateTpSlInputs {
   takeProfitPrice?: string;
   /** SL trigger price (decimal string). Omit when only setting a TP. */
   stopLossPrice?: string;
-  /** Reference price for distance/spread rules (decimal string). */
+  /** Reference price for direction and minimum distance (decimal string). */
   openPrice: string;
   positionType: PositionType;
   /** Market price precision — only used to render the "should be above/below X" hint. */
@@ -26,12 +26,10 @@ export interface ValidateTpSlInputs {
 
 /**
  * Validate a candidate TP/SL pair against the handler's published rules.
- * Mirrors the reference frontend's `validateTpSlValues`:
  *
  * 1. Sign rule (TP above/below open per side; SL the opposite).
- * 2. `minPriceDistancePercent` — |target − open| / open × 100 must clear the floor.
- * 3. `minProfitStopLossSpreadPercent` — when both sides set, the absolute spread
- *    as a percent of open must clear the floor.
+ * 2. `minPriceDistancePercent` — |target − open| / open × 100 must meet the floor.
+ * 3. `minProfitStopLossSpreadPercent` — |TP − SL| / min(TP, SL) × 100 must meet the floor.
  *
  * Returns `{ ok: true }` when every supplied side passes. Otherwise carries
  * per-side error strings so the UI can render them inline. The SDK does NOT
@@ -45,6 +43,10 @@ export function validateTpSl(inputs: ValidateTpSlInputs): TpSlValidation {
   const isShort = positionType === PositionType.SHORT;
   const open = toDecimal(openPrice);
   const sideLabel = isOpenPosition ? "current price" : "open price";
+  if (open.isZero() && (takeProfitPrice || stopLossPrice)) {
+    const error = `A positive ${sideLabel} is required`;
+    return { ok: false, tpError: takeProfitPrice ? error : undefined, slError: stopLossPrice ? error : undefined };
+  }
 
   if (takeProfitPrice && takeProfitPrice.length > 0) {
     const tp = toDecimal(takeProfitPrice);
@@ -85,8 +87,8 @@ export function validateTpSl(inputs: ValidateTpSlInputs): TpSlValidation {
   if (takeProfitPrice && stopLossPrice && !tpError && !slError) {
     const tp = toDecimal(takeProfitPrice);
     const sl = toDecimal(stopLossPrice);
-    const spreadPercent = tp.minus(sl).abs().div(open).times(100).toNumber();
-    if (spreadPercent < config.minProfitStopLossSpreadPercent) {
+    const smaller = tp.lt(sl) ? tp : sl;
+    if (smaller.isZero() || tp.minus(sl).abs().times(100).lt(smaller.times(config.minProfitStopLossSpreadPercent))) {
       tpError = "Take Profit and Stop Loss prices should be further apart";
       slError = "Take Profit and Stop Loss prices should be further apart";
     }
@@ -105,11 +107,10 @@ function minPriceDistance(
 ): { error: boolean; validPrice: ReturnType<typeof toDecimal> } {
   const target = toDecimal(targetPrice);
   const open = toDecimal(openPrice);
-  const distancePercent = target.minus(open).div(open).times(100).abs().toNumber();
-  if (distancePercent < config.minPriceDistancePercent) {
-    const validPrice = negative
-      ? open.minus(open.times(config.minPriceDistancePercent / 100))
-      : open.plus(open.times(config.minPriceDistancePercent / 100));
+  const minimum = open.times(config.minPriceDistancePercent);
+  if (target.minus(open).abs().times(100).lt(minimum)) {
+    const distance = minimum.div(100);
+    const validPrice = negative ? open.minus(distance) : open.plus(distance);
     return { error: true, validPrice };
   }
   return { error: false, validPrice: target };

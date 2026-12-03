@@ -79,7 +79,7 @@ describe("validateTpSl", () => {
   });
 
   it("enforces the min TP↔SL spread when both sides are set", () => {
-    // TP 101, SL 99 → spread = |101-99|/100 * 100 = 2 %. Config floor is 2 → passes.
+    // TP 101, SL 99 → spread = |101-99|/99 * 100, just above the 2% floor.
     expect(
       validateTpSl({
         ...BASE,
@@ -101,6 +101,32 @@ describe("validateTpSl", () => {
       expect(res.tpError).toContain("further apart");
       expect(res.slError).toContain("further apart");
     }
+  });
+
+  it.each([
+    { positionType: PositionType.LONG, takeProfitPrice: "105", stopLossPrice: "100" },
+    { positionType: PositionType.SHORT, takeProfitPrice: "100", stopLossPrice: "105" },
+  ])("accepts a pair exactly 5% apart relative to its smaller trigger ($positionType)", (pair) => {
+    const config = { minPriceDistancePercent: 1, minProfitStopLossSpreadPercent: 5 };
+    expect(validateTpSl({ ...BASE, ...pair, openPrice: "102.5", config })).toEqual({ ok: true });
+    const below = pair.positionType === PositionType.LONG ? { takeProfitPrice: "104.99" } : { stopLossPrice: "104.99" };
+    expect(validateTpSl({ ...BASE, ...pair, ...below, openPrice: "102.5", config })).toMatchObject({
+      ok: false,
+      tpError: expect.stringContaining("further apart"),
+      slError: expect.stringContaining("further apart"),
+    });
+  });
+
+  it("keeps a sub-tick shortfall below the distance floor even if it rounds to 1 in binary floating point", () => {
+    expect(validateTpSl({ ...BASE, takeProfitPrice: "100.999999999999999999" })).toMatchObject({ ok: false });
+    expect(validateTpSl({ ...BASE, takeProfitPrice: "101" })).toEqual({ ok: true });
+    expect(validateTpSl({ ...BASE, openPrice: "1.1", takeProfitPrice: "1.111" })).toEqual({ ok: true });
+  });
+
+  it("rejects a zero reference for a supplied leg and a pair whose smaller trigger is zero", () => {
+    const config = { minPriceDistancePercent: 0, minProfitStopLossSpreadPercent: 0 };
+    expect(validateTpSl({ ...BASE, openPrice: "0", takeProfitPrice: "1", config })).toMatchObject({ ok: false });
+    expect(validateTpSl({ ...BASE, takeProfitPrice: "101", stopLossPrice: "0", config })).toMatchObject({ ok: false });
   });
 
   it("returns ok:true when both sides are omitted", () => {
