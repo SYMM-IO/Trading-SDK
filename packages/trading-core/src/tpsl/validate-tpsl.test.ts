@@ -123,6 +123,44 @@ describe("validateTpSl", () => {
     expect(validateTpSl({ ...BASE, openPrice: "1.1", takeProfitPrice: "1.111" })).toEqual({ ok: true });
   });
 
+  it.each([
+    { positionType: PositionType.LONG, takeProfitPrice: "101000" },
+    { positionType: PositionType.SHORT, stopLossPrice: "101000" },
+  ])("holds the upper 1% boundary at 18-decimal precision ($positionType)", (leg) => {
+    expect(validateTpSl({ ...BASE, ...leg, openPrice: "100000.000000000000000001" }).ok).toBe(false);
+    expect(validateTpSl({ ...BASE, ...leg, openPrice: "1e5" }).ok).toBe(true);
+  });
+
+  it.each([
+    { positionType: PositionType.SHORT, takeProfitPrice: "99000" },
+    { positionType: PositionType.LONG, stopLossPrice: "99000" },
+  ])("holds the lower 1% boundary at 18-decimal precision ($positionType)", (leg) => {
+    expect(validateTpSl({ ...BASE, ...leg, openPrice: "99999.999999999999999999" }).ok).toBe(false);
+    expect(validateTpSl({ ...BASE, ...leg, openPrice: "1e5" }).ok).toBe(true);
+  });
+
+  it.each([PositionType.LONG, PositionType.SHORT])("keeps every digit at the 5% pair boundary (%s)", (side) => {
+    const upper = "105000";
+    for (const [lower, ok] of [
+      ["100000.000000000000000001", false],
+      ["1e5", true],
+    ] as const) {
+      const pair =
+        side === PositionType.LONG
+          ? { takeProfitPrice: upper, stopLossPrice: lower }
+          : { takeProfitPrice: lower, stopLossPrice: upper };
+      expect(
+        validateTpSl({
+          ...BASE,
+          ...pair,
+          positionType: side,
+          openPrice: "102500",
+          config: { minPriceDistancePercent: 1, minProfitStopLossSpreadPercent: 5 },
+        }).ok,
+      ).toBe(ok);
+    }
+  });
+
   it("rejects a zero reference for a supplied leg and a pair whose smaller trigger is zero", () => {
     const config = { minPriceDistancePercent: 0, minProfitStopLossSpreadPercent: 0 };
     expect(validateTpSl({ ...BASE, openPrice: "0", takeProfitPrice: "1", config })).toMatchObject({ ok: false });

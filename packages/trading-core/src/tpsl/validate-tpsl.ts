@@ -41,45 +41,57 @@ export function validateTpSl(inputs: ValidateTpSlInputs): TpSlValidation {
   let slError: string | undefined;
 
   const isShort = positionType === PositionType.SHORT;
-  const open = toDecimal(openPrice);
+  const open = parsePrice(openPrice);
   const sideLabel = isOpenPosition ? "current price" : "open price";
-  if (open.isZero() && (takeProfitPrice || stopLossPrice)) {
+  if (!open || open.lte(0)) {
+    if (!takeProfitPrice && !stopLossPrice) return { ok: true };
     const error = `A positive ${sideLabel} is required`;
     return { ok: false, tpError: takeProfitPrice ? error : undefined, slError: stopLossPrice ? error : undefined };
   }
 
+  if (
+    !Number.isFinite(config.minPriceDistancePercent) ||
+    config.minPriceDistancePercent < 0 ||
+    !Number.isFinite(config.minProfitStopLossSpreadPercent) ||
+    config.minProfitStopLossSpreadPercent < 0
+  ) {
+    if (!takeProfitPrice && !stopLossPrice) return { ok: true };
+    const error = "Invalid conditional-order price floor";
+    return { ok: false, tpError: takeProfitPrice ? error : undefined, slError: stopLossPrice ? error : undefined };
+  }
+
   if (takeProfitPrice && takeProfitPrice.length > 0) {
-    const tp = toDecimal(takeProfitPrice);
-    if (tp.lt(0)) {
+    const tp = parsePrice(takeProfitPrice);
+    if (!tp || tp.lt(0)) {
       tpError = "Price must be greater than 0";
     } else if (isShort && tp.gt(open)) {
       tpError = `Price must be below ${sideLabel}`;
     } else if (!isShort && tp.lt(open)) {
       tpError = `Price must be above ${sideLabel}`;
     } else {
-      const min = minPriceDistance(takeProfitPrice, openPrice, config, isShort);
-      if (min.error) {
+      const limit = thresholdPrice(open, config.minPriceDistancePercent, isShort);
+      if (isShort ? tp.gt(limit) : tp.lt(limit)) {
         tpError = isShort
-          ? `Take Profit price should be below ${min.validPrice.toFixed(pricePrecision)}`
-          : `Take Profit price should be above ${min.validPrice.toFixed(pricePrecision)}`;
+          ? `Take Profit price should be below ${limit.toFixed(pricePrecision)}`
+          : `Take Profit price should be above ${limit.toFixed(pricePrecision)}`;
       }
     }
   }
 
   if (stopLossPrice && stopLossPrice.length > 0) {
-    const sl = toDecimal(stopLossPrice);
-    if (sl.lt(0)) {
+    const sl = parsePrice(stopLossPrice);
+    if (!sl || sl.lt(0)) {
       slError = "Price must be greater than 0";
     } else if (isShort && sl.lt(open)) {
       slError = `Price must be above ${sideLabel}`;
     } else if (!isShort && sl.gt(open)) {
       slError = `Price must be below ${sideLabel}`;
     } else {
-      const min = minPriceDistance(stopLossPrice, openPrice, config, !isShort);
-      if (min.error) {
+      const limit = thresholdPrice(open, config.minPriceDistancePercent, !isShort);
+      if (!isShort ? sl.gt(limit) : sl.lt(limit)) {
         slError = isShort
-          ? `Stop Loss price should be above ${min.validPrice.toFixed(pricePrecision)}`
-          : `Stop Loss price should be below ${min.validPrice.toFixed(pricePrecision)}`;
+          ? `Stop Loss price should be above ${limit.toFixed(pricePrecision)}`
+          : `Stop Loss price should be below ${limit.toFixed(pricePrecision)}`;
       }
     }
   }
@@ -88,7 +100,8 @@ export function validateTpSl(inputs: ValidateTpSlInputs): TpSlValidation {
     const tp = toDecimal(takeProfitPrice);
     const sl = toDecimal(stopLossPrice);
     const smaller = tp.lt(sl) ? tp : sl;
-    if (smaller.isZero() || tp.minus(sl).abs().times(100).lt(smaller.times(config.minProfitStopLossSpreadPercent))) {
+    const larger = tp.lt(sl) ? sl : tp;
+    if (smaller.isZero() || larger.lt(thresholdPrice(smaller, config.minProfitStopLossSpreadPercent, false))) {
       tpError = "Take Profit and Stop Loss prices should be further apart";
       slError = "Take Profit and Stop Loss prices should be further apart";
     }
@@ -98,20 +111,26 @@ export function validateTpSl(inputs: ValidateTpSlInputs): TpSlValidation {
   return { ok: true };
 }
 
-/** `|target − open| / open × 100` vs `config.minPriceDistancePercent`. */
-function minPriceDistance(
-  targetPrice: string,
-  openPrice: string,
-  config: TpSlConfig,
-  negative: boolean,
-): { error: boolean; validPrice: ReturnType<typeof toDecimal> } {
-  const target = toDecimal(targetPrice);
-  const open = toDecimal(openPrice);
-  const minimum = open.times(config.minPriceDistancePercent);
-  if (target.minus(open).abs().times(100).lt(minimum)) {
-    const distance = minimum.div(100);
-    const validPrice = negative ? open.minus(distance) : open.plus(distance);
-    return { error: true, validPrice };
+function parsePrice(value: string) {
+  try {
+    const price = toDecimal(value);
+    return price.isFinite() ? price : undefined;
+  } catch {
+    return undefined;
   }
-  return { error: false, validPrice: target };
+}
+
+/** Compute base × (1 ± percent / 100) exactly, independently of the host's Decimal precision. */
+function thresholdPrice(base: ReturnType<typeof toDecimal>, percent: number, below: boolean) {
+  const floor = toDecimal(percent);
+  const decimalPlaces = floor.decimalPlaces();
+  const hundred = 10n ** BigInt(decimalPlaces + 2);
+  const units = BigInt(floor.toFixed().replace(".", ""));
+  const factor = below ? hundred - units : hundred + units;
+
+  // Keep the exponent separate so even a scientific-notation price never needs zero padding.
+  const [mantissa, exponent] = base.toExponential().split("e");
+  const coefficient = BigInt(mantissa!.replace(".", ""));
+  const scale = Number(exponent) - (base.precision() - 1) - decimalPlaces - 2;
+  return toDecimal(`${coefficient * factor}e${scale}`);
 }
