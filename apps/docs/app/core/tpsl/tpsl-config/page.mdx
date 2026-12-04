@@ -9,9 +9,11 @@ The handler `/configs/` payload — the rules a TP/SL request must satisfy. Retu
     Minimum `|target − open| / open × 100` the handler accepts (percent).
   </Property>
   <Property name="minProfitStopLossSpreadPercent" type="number">
-    Minimum TP↔SL spread as a percent of the open price.
+    Minimum TP↔SL spread as a percent of the smaller trigger price.
   </Property>
 </Properties>
+
+Both floors must be finite and nonnegative. An explicit zero disables that floor. Decimal strings may use scientific notation. A missing or malformed floor, or a nonzero string too small to represent as a number, makes the configuration read fail.
 
 ## Related
 

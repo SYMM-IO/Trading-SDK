@@ -5,8 +5,8 @@ Validate a candidate TP/SL pair against the handler's published rules. Pure and 
 Checks, in order:
 
 1. **Sign rule** — TP above/below the reference price per side; SL the opposite.
-2. **`minPriceDistancePercent`** — `|target − open| / open × 100` must clear the floor.
-3. **`minProfitStopLossSpreadPercent`** — when both sides are set, the absolute TP↔SL spread as a percent of the reference price must clear the floor.
+2. **`minPriceDistancePercent`** — `|target − open| / open × 100` must meet the minimum. A supplied leg requires a nonzero reference price.
+3. **`minProfitStopLossSpreadPercent`** — when both sides are set, `|TP − SL| / min(TP, SL) × 100` must meet the minimum. The smaller trigger must be nonzero. For example, triggers of 100 and 105 meet a 5% minimum.
 
 ```ts
 import { validateTpSl } from "@symmio/trading-core";
@@ -30,7 +30,7 @@ A single [`ValidateTpSlInputs`](/core/tpsl/validate-tpsl-inputs) object:
 
 <Properties>
   <Property name="openPrice" type="string" required>
-    Reference price the distance/spread rules are measured against (decimal string).
+    Reference price for direction and minimum distance (decimal string).
   </Property>
   <Property name="positionType" type="PositionType" required>
     Quote direction (LONG / SHORT).

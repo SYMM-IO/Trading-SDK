@@ -614,7 +614,8 @@ export function SetTpSlStep({
   const submitTp = tpDirty && tpPrice.length > 0;
   const submitSl = slDirty && slPrice.length > 0;
   const hasAnyDirty = submitTp || submitSl;
-  const canSubmit = hasAnyDirty && validation.ok && validSlippage && !mutation.isPending;
+  const canSubmit =
+    hasAnyDirty && !!tpslConfig.data && !tpslConfig.isError && validation.ok && validSlippage && !mutation.isPending;
 
   async function handleSubmit() {
     if (!canSubmit) return;
@@ -780,6 +781,25 @@ export function SetTpSlStep({
         />
         <span className="text-muted-foreground text-[0.7rem]">Default 90% for lowcaps.</span>
       </div>
+
+      {tpslConfig.isError ? (
+        <div role="alert" className="flex items-center gap-2 text-sm">
+          TP/SL pricing rules are unavailable.
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={tpslConfig.isFetching}
+            onClick={() => void tpslConfig.refetch()}
+          >
+            Retry pricing rules
+          </Button>
+        </div>
+      ) : !tpslConfig.data ? (
+        <span role="status" className="text-muted-foreground text-sm">
+          Loading TP/SL pricing rules…
+        </span>
+      ) : null}
 
       <Button
         type="button"
