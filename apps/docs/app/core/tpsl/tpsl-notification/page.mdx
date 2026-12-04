@@ -2,6 +2,8 @@
 
 The normalized TP/SL notification the SDK delivers to consumers. Produced by [`parseTpSlFrame`](/core/tpsl/parse-tpsl-frame) and delivered by [`watchTpSlNotifications`](/core/tpsl/watch-tpsl-notifications). camelCase, with `quoteId` resolved to the on-chain id when the quote has anchored (else the temp id). The original wire frame is preserved on `raw`.
 
+After the handler exhausts its close retries, an alert arrives with `state: "close"`, `successful: false`, and the handler error fields. A successful close report carries fill details.
+
 The pair `(primaryIdentifier, secondaryIdentifier)` is the temp ↔ on-chain link: a frame that carries both nonzero is the one that reveals the pairing.
 
 ## Fields

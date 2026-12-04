@@ -1,6 +1,6 @@
 # RawTpSlNotification
 
-The raw wire shape of one report frame from the TP/SL notifications WebSocket, after the enigma envelope is unwrapped. Retained on [`TpSlNotification`](/core/tpsl/tpsl-notification)`.raw` for advanced use; the runtime only trusts the outer envelope and walks the `data` payload through its union type.
+The raw wire shape of a report or alert frame from the TP/SL notifications WebSocket, after the enigma envelope is unwrapped. Retained on [`TpSlNotification`](/core/tpsl/tpsl-notification)`.raw` for advanced use; the runtime only trusts the outer envelope and walks the `data` payload through its union type.
 
 ## Fields
 
@@ -17,8 +17,8 @@ The raw wire shape of one report frame from the TP/SL notifications WebSocket, a
   <Property name="address" type="string" optional>
     SubAccount address the frame belongs to.
   </Property>
-  <Property name="type" type='"report" | "alarm"' optional>
-    Frame kind. Only `report` frames are parsed.
+  <Property name="type" type='"report" | "alarm" | "alert"' optional>
+    Frame kind. Reports and terminal TP/SL close-failure alerts are parsed.
   </Property>
   <Property name="timestamp" type="number" optional>
     Frame timestamp (seconds).
