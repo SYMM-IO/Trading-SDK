@@ -65,6 +65,19 @@ describe("getTpSlConfig", () => {
     },
   );
 
+  it.each(["MinPriceDistancePercent", "MinProfitStopLossSpreadPercent"])(
+    "checks decimal notation and underflow in %s",
+    async (key) => {
+      const get = vi.spyOn(axios, "get");
+      for (const floor of ["0x0", "0b10", "0o10", "1e-999", "-1e-999"]) {
+        get.mockResolvedValue(
+          okResponse({ MinPriceDistancePercent: 0, MinProfitStopLossSpreadPercent: 0, [key]: floor }),
+        );
+        await expect(getTpSlConfig(config)).rejects.toMatchObject({ code: "FETCH_TPSL_CONFIG_FAILED" });
+      }
+    },
+  );
+
   it("preserves an explicit zero and numeric decimal strings from the wire", async () => {
     vi.spyOn(axios, "get").mockResolvedValue(
       okResponse({ MinPriceDistancePercent: 0, MinProfitStopLossSpreadPercent: "4e-7" }),

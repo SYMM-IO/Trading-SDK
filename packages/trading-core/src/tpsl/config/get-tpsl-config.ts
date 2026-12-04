@@ -12,9 +12,16 @@ export type GetTpSlConfigParameters = Compute<ChainIdParameter>;
 export type GetTpSlConfigReturnType = TpSlConfig;
 
 function priceFloor(value: unknown): number {
-  const numeric = typeof value === "number" || (typeof value === "string" && value.trim() !== "") ? Number(value) : NaN;
-  if (!Number.isFinite(numeric) || numeric < 0) throw new Error("Invalid conditional-order price floor");
-  return numeric;
+  if (typeof value === "number" && Number.isFinite(value) && value >= 0) return value;
+  if (typeof value === "string") {
+    const text = value.trim();
+    const decimal = /^[+-]?(\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.exec(text);
+    const numeric = Number(text);
+    if (decimal && Number.isFinite(numeric) && numeric >= 0 && (numeric !== 0 || !/[1-9]/.test(decimal[1]!))) {
+      return numeric;
+    }
+  }
+  throw new Error("Invalid conditional-order price floor");
 }
 
 /**
