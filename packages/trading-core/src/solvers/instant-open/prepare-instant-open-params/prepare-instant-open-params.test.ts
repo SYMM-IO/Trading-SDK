@@ -554,6 +554,12 @@ describe("prepareInstantOpenParams", () => {
   });
 
   describe("slippage bounds", () => {
+    it("asks the open estimate at the user's slippage, which the estimate raises to its 50% floor", async () => {
+      await prepareInstantOpenParams(config, { ...PARAMS, slippage: 60 });
+
+      expect(fetchOpenEstimatePrice).toHaveBeenCalledWith(config, expect.objectContaining({ slippage: 60 }));
+    });
+
     it("signs a LONG open past 100% above mark", async () => {
       const result = await prepareInstantOpenParams(config, { ...PARAMS, slippage: 150 });
 

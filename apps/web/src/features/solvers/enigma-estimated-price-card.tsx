@@ -16,14 +16,17 @@ import { useSolverKindActive } from "./solver-target";
  * Solvers-page card for `GET /estimated-price` — simulate an open/close and get
  * the price the solver would fill it at (read-only, no order placed). Wire the
  * SDK's `useEstimatedPrice`
- * (side + entry + quantity + the slippage-adjusted request price) and show the
- * returned price plus the signed price impact vs that request price via
- * `calculatePriceImpact`. No wallet or subaccount needed — it's a pure read.
+ * (side + entry + quantity + the mark price, plus an optional tolerance that the
+ * SDK raises to 50%) and show the returned price plus the signed price impact vs
+ * the mark via `calculatePriceImpact`. No wallet or subaccount needed — it's a
+ * pure read.
  */
 export function EnigmaEstimatedPriceCard() {
   const [symbolId, setSymbolId] = useState("1");
   const [quantity, setQuantity] = useState("1000");
-  const [price, setPrice] = useState("");
+  const [markPrice, setMarkPrice] = useState("");
+  // Percent; the SDK raises anything below 50 to 50. Empty = the SDK default.
+  const [tolerance, setTolerance] = useState("50");
   const [side, setSide] = useState<PositionType>(PositionType.LONG);
   const [entry, setEntry] = useState<EstimatedPriceEntry>("open");
   const active = useSolverKindActive("enigma");
@@ -34,9 +37,10 @@ export function EnigmaEstimatedPriceCard() {
     quantity,
     positionType: side,
     entry,
-    price,
+    markPrice,
+    tolerance: tolerance.trim() === "" ? undefined : Number(tolerance),
     query: {
-      enabled: active && Number.isFinite(parsedSymbolId) && quantity.trim().length > 0 && price.trim().length > 0,
+      enabled: active && Number.isFinite(parsedSymbolId) && quantity.trim().length > 0 && markPrice.trim().length > 0,
     },
   });
 
@@ -54,7 +58,7 @@ export function EnigmaEstimatedPriceCard() {
       : undefined;
   const impact =
     estimated && estimated !== "0"
-      ? calculatePriceImpact({ estimatedPrice: estimated, referencePrice: price })
+      ? calculatePriceImpact({ estimatedPrice: estimated, referencePrice: markPrice })
       : undefined;
 
   return (
@@ -62,13 +66,14 @@ export function EnigmaEstimatedPriceCard() {
       testId="method-getEstimatedPrice"
       name="getEstimatedPrice"
       mutability="view"
-      description="Simulate an open or close using the shadow-inclusive execution price. The optional no-shadow price is diagnostic only. Shadow gap is measured relative to that no-shadow price; price impact is relative to your request price."
+      description="Simulate an open or close using the shadow-inclusive execution price. The optional no-shadow price is diagnostic only. Shadow gap is measured relative to that no-shadow price; price impact is relative to the mark. The SDK builds the solver's price limit from the mark and the tolerance (minimum 50%), so a wider tolerance only turns a refusal into an answer."
       wide
     >
       <div className="grid grid-cols-2 gap-3">
         <LabeledInput label="Symbol id" value={symbolId} onChange={setSymbolId} placeholder="1" />
         <LabeledInput label="Quantity" value={quantity} onChange={setQuantity} placeholder="1000" />
-        <LabeledInput label="Request price (slippage-adjusted)" value={price} onChange={setPrice} placeholder="0.09" />
+        <LabeledInput label="Mark price" value={markPrice} onChange={setMarkPrice} placeholder="0.09" />
+        <LabeledInput label="Tolerance %" value={tolerance} onChange={setTolerance} placeholder="50" />
         <div className="flex flex-col gap-1.5">
           <span className="text-muted-foreground text-xs font-medium">Side · entry</span>
           <div className="flex gap-1.5">

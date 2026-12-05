@@ -395,16 +395,19 @@ export function ClosePositionStep({
         />
       ) : null}
 
-      <EstimatedPricePreview
-        symbolId={Number(position.symbolId)}
-        quantity={validQuantity !== undefined ? String(validQuantity) : undefined}
-        positionType={position.positionType}
-        entry="close"
-        requestPrice={previewClosePrice ?? undefined}
-        markPrice={cachedMarkPrice !== undefined ? String(cachedMarkPrice) : undefined}
-        pricePrecision={Number(market?.pricePrecision ?? 2)}
-        idPrefix={idPrefix}
-      />
+      {/* The estimate simulates an immediate fill; a resting limit close has none to show. */}
+      {!isLimit ? (
+        <EstimatedPricePreview
+          symbolId={Number(position.symbolId)}
+          quantity={validQuantity !== undefined ? String(validQuantity) : undefined}
+          positionType={position.positionType}
+          entry="close"
+          tolerance={validSlippage}
+          markPrice={cachedMarkPrice !== undefined ? String(cachedMarkPrice) : undefined}
+          pricePrecision={Number(market?.pricePrecision ?? 2)}
+          idPrefix={idPrefix}
+        />
+      ) : null}
 
       {violations.length > 0 ? <ViolationsPanel violations={violations} idPrefix={idPrefix} /> : null}
 

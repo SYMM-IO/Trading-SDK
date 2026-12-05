@@ -3,11 +3,9 @@
 import {
   calculateTradeParams,
   decimalPriceToWei,
-  PositionType,
   type ConfigParameter,
   type GetInstantOpenFeesParameters,
 } from "@symmio/trading-core";
-import { Decimal } from "decimal.js";
 import { useMemo } from "react";
 import { useEstimatedPrice } from "../estimated-price/use-estimated-price";
 import { useFeeForUser } from "../fees/use-fee-for-user";
@@ -179,8 +177,9 @@ export function useInstantOpenInputs(
   });
   const markPrice = parameters.markPrice ?? priceQuery.markPrice ?? undefined;
 
-  // Lowcap dry-run estimate: mark-sized quantity, wide fixed request bound so the
-  // solver's price gate never rejects the question. Debounced internally.
+  // Lowcap dry-run estimate: mark-sized quantity, asked at the user's slippage
+  // (raised to 50% by the SDK) so the solver answers for every fill the order
+  // would accept. Debounced internally.
   const estimateQuantity = useMemo(() => {
     if (!enabled || !isLowcap || markPrice === undefined) return "";
     if (pricePrecision === undefined || quantityPrecision === undefined) return "";
@@ -197,9 +196,6 @@ export function useInstantOpenInputs(
     return sized?.quantity ?? "";
   }, [enabled, isLowcap, markPrice, pricePrecision, quantityPrecision, positionType, sizingInput, leverage]);
   const validMarkPrice = markPrice !== undefined && (decimalPriceToWei(markPrice) ?? 0n) > 0n;
-  const estimateRequestPrice = validMarkPrice
-    ? new Decimal(markPrice).mul(positionType === PositionType.SHORT ? "0.5" : "1.5").toString()
-    : "";
   const openFunding =
     canSizeFullBalance &&
     markPrice !== undefined &&
@@ -250,7 +246,10 @@ export function useInstantOpenInputs(
     quantity: estimateQuantity,
     positionType,
     entry: "open",
-    price: estimateRequestPrice,
+    // The SDK builds the solver's price limit from the mark: the user's
+    // slippage, raised to 50% — the same request preparation makes.
+    markPrice: validMarkPrice ? markPrice : "",
+    tolerance: parameters.slippage,
     query: {
       enabled:
         ownsSharedReads &&

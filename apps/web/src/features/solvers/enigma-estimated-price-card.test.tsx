@@ -1,5 +1,5 @@
 import type { GetEstimatedPriceReturnType } from "@symmio/trading-core";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { EnigmaEstimatedPriceCard } from "./enigma-estimated-price-card";
@@ -8,10 +8,14 @@ const mock = vi.hoisted(() => ({
   data: undefined as GetEstimatedPriceReturnType | undefined,
   isFetching: false,
   isDebouncing: false,
+  calls: [] as unknown[],
 }));
 vi.mock("@symmio/trading-react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@symmio/trading-react")>()),
-  useEstimatedPrice: () => ({ ...mock }),
+  useEstimatedPrice: (parameters: unknown) => {
+    mock.calls.push(parameters);
+    return { data: mock.data, isFetching: mock.isFetching, isDebouncing: mock.isDebouncing };
+  },
 }));
 vi.mock("./solver-target", () => ({ useSolverKindActive: () => true }));
 vi.mock("../inspector/method-card", () => ({
@@ -22,8 +26,18 @@ beforeEach(() => {
   mock.data = { estimatedPrice: "110", estimatedPriceWithoutShadow: "100" };
   mock.isFetching = false;
   mock.isDebouncing = false;
+  mock.calls = [];
 });
 afterEach(cleanup);
+
+test("inspector asks with the mark and a tolerance, not a raw request price", () => {
+  render(<EnigmaEstimatedPriceCard />);
+  fireEvent.change(screen.getByPlaceholderText("0.09"), { target: { value: "2" } });
+
+  const parameters = mock.calls.at(-1);
+  expect(parameters).toMatchObject({ markPrice: "2", tolerance: 50 });
+  expect(parameters).not.toHaveProperty("price");
+});
 
 test("inspector shows the primary price, optional no-shadow price and their relative gap", () => {
   render(<EnigmaEstimatedPriceCard />);

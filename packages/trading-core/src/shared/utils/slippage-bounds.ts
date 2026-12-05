@@ -97,10 +97,21 @@ export function assertValidSlippage(
 }
 
 /** The price limit before rounding: `reference × (1 ± slippage/100)`. */
-function toUnroundedBoundPrice(parameters: BoundPriceParameters) {
+function toUnroundedBoundPrice(parameters: Omit<BoundPriceParameters, "pricePrecision">) {
   const shift = toDecimal(parameters.slippage).div(100);
   const factor = isBuySideLimit(parameters) ? toDecimal(1).plus(shift) : toDecimal(1).minus(shift);
   return toDecimal(parameters.reference).times(factor);
+}
+
+/**
+ * The price limit `reference × (1 ± slippage/100)` without rounding to a market
+ * precision, as a plain decimal string (never exponent notation, even for a
+ * tiny price). For a limit that only gates a read, such as the estimate request.
+ *
+ * Does not validate.
+ */
+export function toExactBoundPrice(parameters: Omit<BoundPriceParameters, "pricePrecision">): string {
+  return toUnroundedBoundPrice(parameters).toFixed();
 }
 
 /**

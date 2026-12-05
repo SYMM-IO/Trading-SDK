@@ -818,3 +818,26 @@ describe("automatic balance previews", () => {
     expect(result.current.estimatedOpenPriceWithoutShadow).toBeUndefined();
   });
 });
+
+describe("open estimate request", () => {
+  beforeEach(() => {
+    solverInfo.mockReset().mockReturnValue({});
+    prepare.mockReset().mockResolvedValue(PREPARED);
+    fees.mockReset().mockResolvedValue(FEES);
+    lockedParams.mockReset().mockReturnValue({ data: { cva: "7", lf: "3", partyAmm: "90", partyBmm: "0" } });
+    estimate.mockReset().mockReturnValue({
+      data: { estimatedPrice: "100.5" },
+      isFetched: true,
+      isFetching: false,
+      isDebouncing: false,
+    });
+  });
+
+  it("asks at the mark with the user's slippage as the tolerance, not a raw request price", () => {
+    const config = createPreviewConfig();
+    renderHookWithProviders(() => usePrepareInstantOpenParams({ ...params, slippage: 60, config }));
+
+    expect(estimate).toHaveBeenCalledWith(expect.objectContaining({ markPrice: "100", tolerance: 60, entry: "open" }));
+    expect(estimate.mock.lastCall?.[0]).not.toHaveProperty("price");
+  });
+});

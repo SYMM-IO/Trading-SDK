@@ -1413,6 +1413,7 @@ export {
  * extrapolates a per-epoch rate over a day window (linear, non-compounded).
  */
 export {
+  ESTIMATED_PRICE_MIN_TOLERANCE,
   calculatePriceImpact,
   getEstimatedPrice,
   getEstimatedPriceQueryKey,

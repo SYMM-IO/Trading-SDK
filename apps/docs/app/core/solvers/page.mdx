@@ -390,7 +390,7 @@ A long open at 100% or more is allowed — the contract has no cap — but it le
 
 ### `getEstimatedPrice`
 
-Ask the solver what price an open or close would actually **fill at** — a read-only simulation of the trade (`GET /estimated-price`; nothing is submitted) → `{ estimatedPrice, estimatedPriceWithoutShadow? }`. Pass the order `quantity`, the side, whether it's an `"open"` or `"close"`, and the **slippage-adjusted request price** the caller computed (`calculateTradeParams().requestedOpenPrice` for an open, `calculateClosePrice()` for a close) — **not** the raw mark. `position_type` is sent as `"long"` / `"short"`.
+Ask the solver what price an open or close would actually **fill at** — a read-only simulation of the trade (`GET /estimated-price`; nothing is submitted) → `{ estimatedPrice, estimatedPriceWithoutShadow? }`. Pass the order `quantity`, the side, whether it's an `"open"` or `"close"`, and the current **`markPrice`**. `position_type` is sent as `"long"` / `"short"`.
 
 ```ts
 import { getEstimatedPrice, PositionType } from "@symmio/trading-core";
@@ -400,9 +400,27 @@ const { estimatedPrice, estimatedPriceWithoutShadow } = await getEstimatedPrice(
   quantity: "1000",
   positionType: PositionType.LONG,
   entry: "open",
-  price: requestPrice,
+  markPrice, // the live mark — the SDK builds the solver's price limit
+  tolerance: 80, // optional; default and minimum 50
 });
 ```
+
+**The price limit.** The solver reads the request price only as a limit: if the fill would be worse, it refuses to answer (error `3401`); otherwise it returns the same price however loose the limit is. So the SDK builds that limit from the mark: `markPrice` moved by `tolerance` percent in the direction the order trades — the same side rule as [`isValidSlippage`](#isvalidslippage):
+
+| Order                  | Limit sent to the solver          | Allowed `tolerance`  |
+| ---------------------- | --------------------------------- | -------------------- |
+| Long open, short close | `markPrice × (1 + tolerance/100)` | any finite value ≥ 0 |
+| Short open, long close | `markPrice × (1 − tolerance/100)` | ≥ 0 and below 100    |
+
+`tolerance` defaults to `ESTIMATED_PRICE_MIN_TOLERANCE` (`50`), which is also its **minimum**: a lower value is raised to 50. That is safe because the limit only decides answer vs refusal — raising it can turn a refusal into an answer but never changes a returned price. Raise it past 50 to get an answer for a fill further from the mark. To check a fill against the user's own slippage, compare `estimatedPrice` with the mark using [`calculatePriceImpact`](#calculatepriceimpact) — the instant-open flow does exactly this and raises `SLIPPAGE_EXCEEDED`. The request price is not rounded to the market's precision and is never written in exponent notation.
+
+An unusable input is rejected before any request: `INVALID_MARK_PRICE` when `markPrice` is not a positive decimal, `INVALID_TOLERANCE` when `tolerance` is negative, not finite, or 100 or more on a short open / long close.
+
+<Callout type="info">
+  **`price` is deprecated.** Passing a raw `price` instead of `markPrice` still works — it is sent to the solver
+  unchanged, with no floor and no validation — but prefer `markPrice` (+ `tolerance`). The raw form goes away in the
+  next major release.
+</Callout>
 
 `estimatedPrice` maps to the solver's shadow-inclusive `price`. Use it for every execution-price display and trading calculation, including price impact, slippage, PnL, fees, margin and submission. Its existing missing-price sentinel remains `"0"`.
 
@@ -410,7 +428,7 @@ const { estimatedPrice, estimatedPriceWithoutShadow } = await getEstimatedPrice(
 
 The SDK inspector shows both prices and the signed percentage gap `(estimatedPrice − estimatedPriceWithoutShadow) / estimatedPriceWithoutShadow × 100` when both values are valid. A consumer's warning threshold, copy and presentation remain frontend policy.
 
-`getEstimatedPriceQueryOptions` / `getEstimatedPriceQueryKey` ship alongside for TanStack; the React layer wraps them as [`useEstimatedPrice`](/react/solvers#useestimatedprice).
+`getEstimatedPriceQueryOptions` / `getEstimatedPriceQueryKey` ship alongside for TanStack; the React layer wraps them as [`useEstimatedPrice`](/react/solvers#useestimatedprice). The query is disabled until `quantity` and `markPrice` are non-empty. The key stores the **effective** tolerance, so inputs that send the same limit share one cache entry — a tolerance of 5, 20 or none all key as 50.
 
 Imperative calls accept an optional `signal: AbortSignal`, for example
 `signal: AbortSignal.timeout(60_000)`. Cancellation stops the underlying HTTP

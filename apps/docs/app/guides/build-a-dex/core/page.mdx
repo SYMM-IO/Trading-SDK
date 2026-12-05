@@ -1047,7 +1047,8 @@ const { estimatedPrice } = await getEstimatedPrice(config, {
   quantity, // string
   positionType: PositionType.LONG,
   entry, // EstimatedPriceEntry
-  price, // string mark price
+  markPrice, // string — the SDK builds the solver's price limit from it
+  tolerance: slippage, // optional; raised to 50
 });
 
 const impact = calculatePriceImpact(/* … */);

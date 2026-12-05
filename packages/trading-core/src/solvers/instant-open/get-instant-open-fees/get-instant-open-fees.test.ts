@@ -178,6 +178,12 @@ describe("getInstantOpenFees", () => {
     expect(resolveMarket).not.toHaveBeenCalled();
   });
 
+  it("asks the open estimate at the user's slippage", async () => {
+    await getInstantOpenFees(config, { ...PARAMS, slippage: 60 });
+
+    expect(fetchOpenEstimatePrice).toHaveBeenCalledWith(config, expect.objectContaining({ slippage: 60 }));
+  });
+
   it("previews a LONG past 100% at its requested price", async () => {
     const fees = await getInstantOpenFees(config, { ...PARAMS, slippage: 150 });
 

@@ -723,32 +723,31 @@ function OpenPositionForm({ subAccount, sessionKey, solverId, timelockContext, i
         />
       )}
 
-      <EstimatedPricePreview
-        symbolId={selectedMarket ? Number(selectedMarket.symbolId ?? 0) : undefined}
-        solverId={resolvedSolverId}
-        quantity={tradeParams?.quantity}
-        positionType={positionTypeForSide}
-        entry="open"
-        preparedEstimate={
-          !isLimit
-            ? {
-                price: prepareQuery.estimatedOpenPrice,
-                priceWithoutShadow: prepareQuery.estimatedOpenPriceWithoutShadow,
-                status: prepareQuery.isReady ? prepareQuery.data?.openEstimateStatus : undefined,
-              }
-            : undefined
-        }
-        requestPrice={tradeParams?.requestedOpenPrice}
-        markPrice={
-          !isLimit && prepareQuery.isReady && prepareQuery.data?.markPrice !== undefined
-            ? formatUnits(prepareQuery.data.markPrice, 18)
-            : cachedMarkPrice !== undefined
-              ? String(cachedMarkPrice)
-              : undefined
-        }
-        pricePrecision={Number(selectedMarket?.pricePrecision ?? 2)}
-        idPrefix={idPrefix}
-      />
+      {/* The estimate simulates an immediate fill; a resting limit order has none to show. */}
+      {!isLimit ? (
+        <EstimatedPricePreview
+          symbolId={selectedMarket ? Number(selectedMarket.symbolId ?? 0) : undefined}
+          solverId={resolvedSolverId}
+          quantity={tradeParams?.quantity}
+          positionType={positionTypeForSide}
+          entry="open"
+          preparedEstimate={{
+            price: prepareQuery.estimatedOpenPrice,
+            priceWithoutShadow: prepareQuery.estimatedOpenPriceWithoutShadow,
+            status: prepareQuery.isReady ? prepareQuery.data?.openEstimateStatus : undefined,
+          }}
+          tolerance={validSlippage}
+          markPrice={
+            prepareQuery.isReady && prepareQuery.data?.markPrice !== undefined
+              ? formatUnits(prepareQuery.data.markPrice, 18)
+              : cachedMarkPrice !== undefined
+                ? String(cachedMarkPrice)
+                : undefined
+          }
+          pricePrecision={Number(selectedMarket?.pricePrecision ?? 2)}
+          idPrefix={idPrefix}
+        />
+      ) : null}
 
       {/* SDK fee preview — market orders only; a limit order's fee story is priced at its resting price. */}
       {!isLimit ? (

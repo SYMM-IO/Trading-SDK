@@ -474,7 +474,7 @@ If the application already owns TP/SL optimism and REST reconciliation, use `use
 
 ### Estimated fill price + impact
 
-Preview the price the solver would actually fill at with **[`useEstimatedPrice`](/react/solvers#useestimatedprice)** — pass the **slippage-adjusted request price** (`calculateTradeParams().requestedOpenPrice` for an open, `calculateClosePrice()` for a close), the `quantity`, side, and `entry`. From the returned `estimatedPrice`:
+Preview the price the solver would actually fill at with **[`useEstimatedPrice`](/react/solvers#useestimatedprice)** — pass the live **mark price** (and, optionally, the order's slippage as `tolerance` — the SDK raises it to 50%, so the estimate still answers for a fill beyond the user's slippage), the `quantity`, side, and `entry`. From the returned `estimatedPrice`:
 
 - **Open** — show it in the ticket plus the **price impact** vs mark: `calculatePriceImpact({ estimatedPrice, referencePrice: markPrice })`.
 - **Close** — show the estimated close price and fold it into an **estimated PnL** with the realized-PnL calc: `calculateQuotePnl({ positionType, closedAmount, closedPrice: parseEther(estimatedPrice), openedPrice, leverage })` (get `leverage` from `useQuoteUpnlAndPnl`).
@@ -485,12 +485,13 @@ const est = useEstimatedPrice({
   quantity: tradeParams.quantity,
   positionType,
   entry: "open",
-  price: tradeParams.requestedOpenPrice, // slippage-adjusted, NOT the raw mark
+  markPrice: String(markPrice), // the live mark — the SDK builds the solver's price limit
+  tolerance: slippage, // optional; raised to 50
 }).data?.estimatedPrice;
 const impact = est ? calculatePriceImpact({ estimatedPrice: est, referencePrice: String(markPrice) }) : 0;
 ```
 
-Debounce the `quantity` / `price` inputs so it doesn't refetch on every keystroke.
+`useEstimatedPrice` debounces `quantity`, `markPrice` and `tolerance` itself, so it doesn't refetch on every keystroke.
 
 ### Available margin (the Max chip)
 

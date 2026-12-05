@@ -391,6 +391,9 @@ export async function getInstantOpenFees(
     positionType: parameters.positionType,
     quantity: sized.quantity,
     markPrice,
+    // The estimate is asked at the user's slippage (raised to 50%), so it answers
+    // for every fill the order would accept.
+    slippage: parameters.slippage,
     isLowcap,
     estimatedOpenPrice: parameters.estimatedOpenPrice,
   });
