@@ -18,6 +18,7 @@ import {
   useFundingInfo,
   useEstimatedPrice,
   calculatePriceImpact,
+  isValidSlippage,
   useSolverRevenue,
   useSolverInfo,
   useSolverErrorCodes,
@@ -223,6 +224,16 @@ const hasPools = useSupportsListingService();
 ```
 
 It is `true` when the chain carries a `listing` block, delegating to core's `supportsListingService`. Every request [`useListingMarkets`](/react/pools) issues resolves the backend through `resolveListingService` — the throwing form — which is why a read against a chain without a listing backend surfaces as `LISTING_NOT_CONFIGURED` rather than as a `false`. Today only Arbitrum has it. See [Pools listing service](/core/concepts/solvers-and-chains#pools-listing-service).
+
+## Slippage input
+
+### `isValidSlippage`
+
+Re-exported from core: whether a slippage percent is a usable price limit for an order's side. A long open or short close accepts any value ≥ 0; a short open, long close or long TP/SL needs it below 100. Use it to validate the input as the user types — the rules, and the rounding check the SDK adds before signing, are on the [core reference](/core/solvers#isvalidslippage).
+
+```tsx
+const valid = isValidSlippage(Number(slippage), { positionType, entry: "open" });
+```
 
 ## Trading flows
 

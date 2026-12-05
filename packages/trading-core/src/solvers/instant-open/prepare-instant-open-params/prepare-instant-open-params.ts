@@ -4,16 +4,13 @@ import type { Config } from "../../../core/config";
 import { SymmError } from "../../../shared/errors/symm-error";
 import type { Compute, WriteSolverParameter } from "../../../shared/types/properties";
 import { decimalPriceToWei } from "../../../shared/utils/price";
+import { assertValidSlippage, toCheckedBoundPrice } from "../../../shared/utils/slippage-bounds";
 import type { FeeForUser } from "../../../symmio-contracts/symmio/actions/get-fee-for-user";
 import type { EnigmaSolverInfo } from "../../get-solver-info";
 import type { InstantDelegationPreflightParameter } from "../../shared/instant-delegation-preflight";
 import type { ApiLockedParamsBySymbolIdResponse } from "../../types/generated/enigma-solver";
 import type { InstantOpenParameters } from "../instant-open/types";
-import {
-  assertOpenEstimateWithinSlippage,
-  assertValidSlippage,
-  deriveAutoSlippage,
-} from "../shared/open-estimate-guard";
+import { assertOpenEstimateWithinSlippage, deriveAutoSlippage } from "../shared/open-estimate-guard";
 import { assertUsableOpenReferencePrice } from "../shared/open-price";
 import { resolveInstantOpenSizing, validateInstantOpenBalanceFunding } from "../shared/resolve-instant-open-sizing";
 import { resolveOpenEstimate } from "../shared/resolve-open-estimate";
@@ -218,13 +215,17 @@ export type PrepareInstantOpenParamsReturnType = InstantOpenParameters &
  * @returns Prepared order parameters, the effective funding mode, and estimate metadata.
  *
  * Steps:
- * 1. Validate the user's `slippage` ({@link assertValidSlippage}). On a
- *    lowcap solver it may be omitted and is auto-derived: dry-run the
- *    mark-sized order and set the price bound to the estimated fill plus 4%
- *    headroom ({@link deriveAutoSlippage}). On majors an omitted slippage
- *    throws `SLIPPAGE_REQUIRED`.
+ * 1. Validate the user's `slippage` for the side (`isValidSlippage`: a LONG
+ *    accepts any value ≥ 0, a SHORT needs it below 100). On a lowcap solver it
+ *    may be omitted and is auto-derived: dry-run the mark-sized order and set
+ *    the price bound to the estimated fill plus 4% headroom
+ *    ({@link deriveAutoSlippage}). On majors an omitted slippage throws
+ *    `SLIPPAGE_REQUIRED`.
  * 2. Resolve market metadata, mark price, locked params, and fee rates —
- *    concurrent fetches with caller-supplied fields short-circuiting.
+ *    concurrent fetches with caller-supplied fields short-circuiting. Reject a
+ *    requested price that rounds to 0 at the market's price precision
+ *    (`PRICE_ROUNDS_TO_ZERO`), checked again once auto slippage is derived.
+ *    Limit opens reuse this function with the limit price as the mark.
  * 3. Run {@link calculateTradeParams} to derive `requestedOpenPrice`,
  *    `quantity`, `cva`, `lf`, `partyAmm`, `partyBmm`, `notional`.
  * 4. Dry-run the sized order and reject when the expected fill deviates from
@@ -247,7 +248,7 @@ export type PrepareInstantOpenParamsReturnType = InstantOpenParameters &
  *    is the whole balance instead.
  * 6. Convert all final values to 18-decimal-wei `bigint`.
  *
- * @throws {SymmError} `INVALID_SLIPPAGE` / `SLIPPAGE_REQUIRED` /
+ * @throws {SymmError} `INVALID_SLIPPAGE` / `PRICE_ROUNDS_TO_ZERO` / `SLIPPAGE_REQUIRED` /
  *   `SLIPPAGE_EXCEEDED` / `AMBIGUOUS_FUNDING` / `FULL_BALANCE_UNSUPPORTED` /
  *   `INITIAL_MARGIN_REQUIRED` / `QUOTE_CONSTRAINT_VIOLATED` /
  *   `RESOLVE_MARKET_NOT_FOUND` /
@@ -259,9 +260,11 @@ export async function prepareInstantOpenParams(
   config: Config,
   parameters: PrepareInstantOpenParameters,
 ): Promise<PrepareInstantOpenParamsReturnType> {
-  // Reject a malformed user slippage before any network work. An omitted
-  // slippage is auto-derived from the dry-run estimate after sizing.
-  if (parameters.slippage !== undefined) assertValidSlippage(parameters.slippage);
+  // Reject a user slippage that cannot form this side's price limit before any
+  // network work. An omitted slippage is auto-derived from the dry-run estimate
+  // after sizing.
+  const order = { positionType: parameters.positionType, entry: "open" } as const;
+  if (parameters.slippage !== undefined) assertValidSlippage(parameters.slippage, order);
 
   /**
    * The estimate-driven behaviors — auto slippage, the dry-run gate, solver
@@ -370,6 +373,11 @@ export async function prepareInstantOpenParams(
       : Promise.resolve({ staticSolverFeeOpen: "0", staticSolverFeeClose: "0" }),
   ]);
   assertUsableOpenReferencePrice(markPrice);
+  // A valid slippage can still round the signed price to 0 at the market's
+  // precision, and a mark below one tick rounds to 0 at any slippage. Check the
+  // rounded price before sizing; auto slippage is checked again once derived.
+  const boundPrice = { ...order, reference: markPrice, pricePrecision: market.pricePrecision };
+  toCheckedBoundPrice({ ...boundPrice, slippage: parameters.slippage ?? 0 });
 
   const calculationInput = {
     markPrice,
@@ -423,6 +431,7 @@ export async function prepareInstantOpenParams(
   const expectedFillPrice = estimate.estimatedOpenPrice ?? undefined;
   const slippage =
     parameters.slippage ?? deriveAutoSlippage({ markPrice, expectedFillPrice, positionType: parameters.positionType });
+  if (parameters.slippage === undefined) toCheckedBoundPrice({ ...boundPrice, slippage });
 
   const tradeCalc = calculateTradeParams({ ...calculationInput, slippage });
   if (!tradeCalc || toWeiBigInt(tradeCalc.requestedOpenPrice) <= 0n) {

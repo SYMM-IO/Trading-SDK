@@ -42,7 +42,7 @@ export interface UseAvailableInstantOpenMarginParameters extends ConfigParameter
   symbolId?: bigint | number;
   /** Requested leverage (integer ≥ 1). */
   leverage: number;
-  /** LONG skips the slippage cap; SHORT applies it. */
+  /** Position side. Both sides shave for slippage: a LONG divides by `1 + slippage`, a SHORT caps at `1 − slippage`. */
   positionType: PositionType;
   /** Slippage percent, e.g. `5`. */
   slippage: number;
@@ -76,8 +76,9 @@ export interface UseAvailableInstantOpenMarginReturnType {
  * type:
  *
  * - **VA isolations** (`POSITION` / `MARKET` / `MARKET_DIRECTION`): the
- *   sub-account's available balance shaved for the open fee and — SHORT only — a
- *   worst-case slippage fill (`calculateAvailableInstantOpenMargin` over
+ *   sub-account's available balance shaved for the open fee and the slippage
+ *   limit — a LONG's locks are signed at `mark × (1 + slippage)`, a SHORT's fill
+ *   can grow its locks past `mark × (1 − slippage)` (`calculateAvailableInstantOpenMargin` over
  *   {@link useAccountBalanceOf} + {@link useFeeForUser}). The close fee is
  *   charged at close, so it is not reserved here.
  * - **`CUSTOM` (cross-margin)** — trades execute on the sub-account directly:

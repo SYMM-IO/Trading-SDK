@@ -1,15 +1,26 @@
+import { Callout } from "nextra/components";
+
 # priceSlippageCalculation
 
-Shift a trigger price by `slippage` percent in the direction the conditional order would fill at. Used to derive the `price` field on each [`TpSlConditionalOrderLeg`](/core/tpsl/tpsl-conditional-order-leg) — the handler fills against this wide tolerance. The result is rounded to `pricePrecision` decimals to match the market.
+Shift a trigger price by `slippage` percent in the direction the conditional order would fill at. Used to derive the `price` field on each [`TpSlConditionalOrderLeg`](/core/tpsl/tpsl-conditional-order-leg) — the handler fills against this wide tolerance. A TP/SL leg closes the position, so it follows the close limits:
 
-- **`SHORT`**: shifts up by `1 + slippage / 100`.
-- **`LONG`**: shifts down by `1 − slippage / 100`.
+- **`SHORT`** (buys back): shifts up by `1 + slippage / 100`. Any slippage ≥ 0 is valid, 100 and above included.
+- **`LONG`** (sells): shifts down by `1 − slippage / 100`. Slippage must stay below 100 — at 100 the price would be 0.
+
+The result is rounded **down** to `pricePrecision` decimals, whatever the host app's global Decimal settings.
 
 ```ts
 import { priceSlippageCalculation } from "@symmio/trading-core";
 
 priceSlippageCalculation("100", 90, PositionType.LONG, 4); // "10.0000"
+priceSlippageCalculation("100", 150, PositionType.SHORT, 2); // "250.00"
 ```
+
+<Callout type="warning">
+  A valid slippage can still round the price to 0 at a coarse precision: a LONG trigger of `0.08` at 99.99% is
+  `0.000008`, which is `0.0000` at 4 decimals. Any trigger below one price tick rounds to 0 on either side. The function
+  throws instead of returning 0, so a leg is never signed without a price limit.
+</Callout>
 
 ## Parameters
 
@@ -30,7 +41,14 @@ priceSlippageCalculation("100", 90, PositionType.LONG, 4); // "10.0000"
 
 ## Returns
 
-<Returns type="string">The slippage-shifted price as a decimal string, rounded to `pricePrecision` decimals.</Returns>
+<Returns type="string">
+  The slippage-shifted price as a decimal string, rounded down to `pricePrecision` decimals.
+</Returns>
+
+## Throws
+
+- `INVALID_SLIPPAGE` when the slippage is not a valid close limit for the side: negative, not finite, or 100 or more on a LONG. See [`isValidSlippage`](/core/solvers#isvalidslippage).
+- `PRICE_ROUNDS_TO_ZERO` when the shifted price rounds to 0 at `pricePrecision`.
 
 ## DEFAULT_TPSL_SLIPPAGE_LOWCAPS
 

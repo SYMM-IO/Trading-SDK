@@ -1,5 +1,6 @@
 import { RoundingMode, toDecimal } from "@symmio/utils/decimal";
-import { PositionType } from "./types";
+import { isValidSlippage, toBoundPrice } from "../../../shared/utils/slippage-bounds";
+import type { PositionType } from "./types";
 
 /**
  * Parameters for {@link calculateClosePrice}.
@@ -27,17 +28,30 @@ export interface CalculateClosePriceParameters {
  * `calculateTradeParams` rounding so the contract-side encoding never sees a
  * value with too many fractional digits).
  *
+ * A SHORT close accepts any slippage ≥ 0. A LONG close needs it below 100: at
+ * 100% its price limit is zero, which the contract would accept as "sell at any
+ * price". Even a valid slippage can round to 0 at a coarse precision — mark
+ * `0.08` at 99.99% is `0.000008`, `0.0000` at 4 decimals — so the rounded
+ * result is checked too.
+ *
  * @returns Close price as a decimal string, or `null` when `markPrice` is
- *   zero/NaN.
+ *   zero/NaN, `slippage` is not a valid close limit for the side (see
+ *   `isValidSlippage`), or the price rounds to 0 at `pricePrecision`.
  */
 export function calculateClosePrice(parameters: CalculateClosePriceParameters): string | null {
   const markPriceDec = toDecimal(parameters.markPrice);
   if (markPriceDec.isZero() || markPriceDec.isNaN()) return null;
 
   // LONG close → sell at lower; SHORT close → buy at higher.
-  const signedSlippage = parameters.positionType === PositionType.LONG ? -parameters.slippage : parameters.slippage;
-  const slippageFactor = toDecimal(100 + signedSlippage).div(100);
-  return markPriceDec.times(slippageFactor).toFixed(parameters.pricePrecision, RoundingMode.ROUND_DOWN);
+  const order = { positionType: parameters.positionType, entry: "close" } as const;
+  if (!isValidSlippage(parameters.slippage, order)) return null;
+  const closePrice = toBoundPrice({
+    ...order,
+    reference: parameters.markPrice,
+    slippage: parameters.slippage,
+    pricePrecision: parameters.pricePrecision,
+  });
+  return toDecimal(closePrice).gt(0) ? closePrice : null;
 }
 
 /**

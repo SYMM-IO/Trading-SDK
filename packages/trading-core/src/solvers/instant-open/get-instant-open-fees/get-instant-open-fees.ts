@@ -3,6 +3,7 @@ import type { Address } from "viem";
 import type { Config } from "../../../core/config";
 import { SymmError } from "../../../shared/errors/symm-error";
 import type { Compute, ReadSolverParameter } from "../../../shared/types/properties";
+import { assertValidSlippage, toCheckedBoundPrice } from "../../../shared/utils/slippage-bounds";
 import type { FeeForUser } from "../../../symmio-contracts/symmio/actions/get-fee-for-user";
 import type { EnigmaSolverInfo } from "../../get-solver-info";
 import type { ApiLockedParamsBySymbolIdResponse } from "../../types/generated/enigma-solver";
@@ -14,7 +15,7 @@ import {
   resolveMarkPrice,
   resolveSolverInfo,
 } from "../prepare-instant-open-params/resolvers";
-import { assertValidSlippage, deriveAutoSlippage } from "../shared/open-estimate-guard";
+import { deriveAutoSlippage } from "../shared/open-estimate-guard";
 import { assertUsableOpenReferencePrice } from "../shared/open-price";
 import { resolveInstantOpenSizing, validateInstantOpenBalanceFunding } from "../shared/resolve-instant-open-sizing";
 import { resolveOpenEstimate } from "../shared/resolve-open-estimate";
@@ -213,7 +214,9 @@ export type GetInstantOpenFeesReturnType = EnigmaInstantOpenFees | RasaInstantOp
  *   `FULL_BALANCE_UNSUPPORTED` for a broken funding one-of;
  *   `QUOTE_CONSTRAINT_VIOLATED` when the full-balance sizing violates a
  *   published market constraint;
- *   `INVALID_SLIPPAGE` / `INVALID_TRADE_PARAMETERS` /
+ *   `INVALID_SLIPPAGE` (not a valid open limit for the side — a SHORT needs it
+ *   below 100) / `PRICE_ROUNDS_TO_ZERO` (the requested price rounds to 0 at the
+ *   market's precision) / `INVALID_TRADE_PARAMETERS` /
  *   `RESOLVE_MARKET_NOT_FOUND` / `RESOLVE_MARK_PRICE_NOT_FOUND` for invalid or
  *   unresolvable inputs.
  *
@@ -234,7 +237,8 @@ export async function getInstantOpenFees(
   config: Config,
   parameters: GetInstantOpenFeesParameters,
 ): Promise<GetInstantOpenFeesReturnType> {
-  if (parameters.slippage !== undefined) assertValidSlippage(parameters.slippage);
+  const order = { positionType: parameters.positionType, entry: "open" } as const;
+  if (parameters.slippage !== undefined) assertValidSlippage(parameters.slippage, order);
 
   /** Estimate-driven legs exist only on lowcap (Enigma) solvers — a majors preview is the platform leg only. */
   const isLowcap = config.getSolver({ chainId: parameters.chainId, solverId: parameters.solverId }).id === "enigma";
@@ -334,6 +338,10 @@ export async function getInstantOpenFees(
       : Promise.resolve({ staticSolverFeeOpen: "0", staticSolverFeeClose: "0" }),
   ]);
   assertUsableOpenReferencePrice(markPrice);
+  // Same rounded-price check as `prepareInstantOpenParams`, so the preview
+  // fails wherever the open would.
+  const boundPrice = { ...order, reference: markPrice, pricePrecision: market.pricePrecision };
+  toCheckedBoundPrice({ ...boundPrice, slippage: parameters.slippage ?? 0 });
 
   const calculationInput = {
     markPrice,
@@ -389,6 +397,7 @@ export async function getInstantOpenFees(
   const expectedFillPrice = estimate.estimatedOpenPrice ?? undefined;
   const slippage =
     parameters.slippage ?? deriveAutoSlippage({ markPrice, expectedFillPrice, positionType: parameters.positionType });
+  if (parameters.slippage === undefined) toCheckedBoundPrice({ ...boundPrice, slippage });
 
   const tradeCalc = calculateTradeParams({ ...calculationInput, slippage });
   if (!tradeCalc || toWeiBigInt(tradeCalc.requestedOpenPrice) <= 0n) {

@@ -7,12 +7,7 @@ const getEstimatedPrice = vi.hoisted(() => vi.fn());
 
 vi.mock("../../estimated-price/get-estimated-price", () => ({ getEstimatedPrice }));
 
-import {
-  assertOpenEstimateWithinSlippage,
-  assertValidSlippage,
-  deriveAutoSlippage,
-  fetchOpenEstimatePrice,
-} from "./open-estimate-guard";
+import { assertOpenEstimateWithinSlippage, deriveAutoSlippage, fetchOpenEstimatePrice } from "./open-estimate-guard";
 
 const config = {} as Config;
 
@@ -24,16 +19,6 @@ const PARAMS = {
   markPrice: "100",
   slippage: 5,
 };
-
-describe("assertValidSlippage", () => {
-  it.each([0, 1, 5, 99.9])("accepts %s", (slippage) => {
-    expect(() => assertValidSlippage(slippage)).not.toThrow();
-  });
-
-  it.each([Number.NaN, Number.POSITIVE_INFINITY, -1, 100, 150])("rejects %s with INVALID_SLIPPAGE", (slippage) => {
-    expect(() => assertValidSlippage(slippage)).toThrow(/Invalid slippage/);
-  });
-});
 
 describe("assertOpenEstimateWithinSlippage", () => {
   beforeEach(() => {

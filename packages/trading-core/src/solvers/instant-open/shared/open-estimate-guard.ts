@@ -23,24 +23,6 @@ const BAND_EPSILON = 1e-9;
 const OPEN_ESTIMATE_REQUEST_TOLERANCE = 0.5;
 
 /**
- * Validate a user-supplied slippage percent before any network work.
- *
- * Accepts a finite number in `[0, 100)` — `0` is a legal "no tolerance"
- * choice; `100`+ would zero or invert a SHORT's price bound.
- *
- * @throws {SymmError} `INVALID_SLIPPAGE` when out of range.
- */
-export function assertValidSlippage(slippage: number): void {
-  if (typeof slippage !== "number" || !Number.isFinite(slippage) || slippage < 0 || slippage >= 100) {
-    throw new SymmError(
-      "validation",
-      "INVALID_SLIPPAGE",
-      `Invalid slippage "${String(slippage)}": expected a finite percent in [0, 100), e.g. 1 for 1%.`,
-    );
-  }
-}
-
-/**
  * Headroom applied on top of the estimated fill price when deriving an
  * automatic slippage ({@link deriveAutoSlippage}): the price bound is
  * `estimate × (1 ± 4%)`, covering drift between the solver's estimate and the
@@ -118,7 +100,7 @@ export async function fetchOpenEstimatePrice(
  * ({@link AUTO_SLIPPAGE_ESTIMATE_MARGIN}) — `estimate × 1.04` for a LONG,
  * `estimate × 0.96` for a SHORT — re-expressed as a percent deviation from the
  * mark price (the basis `calculateTradeParams` applies slippage to). Clamped to
- * `[0, 99]` so the result always passes {@link assertValidSlippage}. Falls back
+ * `[0, 99]` so the result is a valid open slippage on either side. Falls back
  * to a flat {@link AUTO_SLIPPAGE_FALLBACK_PERCENT}% when no usable estimate or
  * mark exists.
  */

@@ -57,8 +57,8 @@ Pure resolver. Takes the minimal UI-shaped inputs (wallet, market, side, margin,
 
 **Steps (in order)**:
 
-1. Validate the user's `slippage` — a non-finite value or one outside `[0, 100)` throws `INVALID_SLIPPAGE` before any network work. On a **lowcap (Enigma)** solver `slippage` may be omitted and is auto-derived: the SDK dry-runs the mark-sized order and sets the price bound to the estimated fill price plus 4% headroom (flat 4% off mark when the estimate is unavailable). On majors an omitted `slippage` throws `SLIPPAGE_REQUIRED` — the estimate-driven behavior in steps 4–5 is lowcap-only, and a majors prepare is unchanged from the classic flow (locks + platform fee, no estimate fetch).
-2. Resolve market metadata, mark price, locked params, and fee rates — fetched concurrently, with any caller-supplied field short-circuiting its fetch.
+1. Validate the user's `slippage` for the side before any network work — see [`isValidSlippage`](/core/solvers#isvalidslippage). A LONG's price limit is `mark × (1 + slippage/100)`, so any finite slippage ≥ 0 works, 100 and above included; a SHORT's is `mark × (1 − slippage/100)`, so its slippage must stay below 100. Anything else throws `INVALID_SLIPPAGE`. On a **lowcap (Enigma)** solver `slippage` may be omitted and is auto-derived: the SDK dry-runs the mark-sized order and sets the price bound to the estimated fill price plus 4% headroom (flat 4% off mark when the estimate is unavailable). On majors an omitted `slippage` throws `SLIPPAGE_REQUIRED` — the estimate-driven behavior in steps 4–5 is lowcap-only, and a majors prepare is unchanged from the classic flow (locks + platform fee, no estimate fetch).
+2. Resolve market metadata, mark price, locked params, and fee rates — fetched concurrently, with any caller-supplied field short-circuiting its fetch. Then check the requested price after rounding to the market's `pricePrecision`: a valid slippage can still round it to 0 (a SHORT at mark `0.08` and 99.99% is `0.000008`, `0.0000` at 4 decimals), and a mark below one price tick rounds to 0 on either side. That throws `PRICE_ROUNDS_TO_ZERO` before the estimate is fetched; an auto-derived slippage is checked again once derived. Limit opens run this same function with the limit price as the mark.
 3. Run `calculateTradeParams` to derive `requestedOpenPrice`, the mark-sized `quantity` (`initialMargin × leverage / markPrice`), `cva`, `lf`, `partyAmm`, `partyBmm`, `notional`.
 4. Dry-run the sized order via `GET /estimated-price`: when the expected fill deviates from mark beyond the slippage tolerance (`|estimated − mark| / mark > slippage/100`), the call rejects with `SLIPPAGE_EXCEEDED`. Technical unavailability permits the [reference-price fallback](#unavailable-estimate-fallback); a solver refusal or cancellation propagates. Pass a pre-fetched `estimatedOpenPrice` to skip the round-trip, or `null` when an estimate was already attempted but unavailable. The request has no added timeout.
 5. Derive the `addMargin` amount via `calculateMargin`: `locks + platformOpenFee + openSolverFee + staticSolverFeeOpen + expectedSettlementLoss` — the **open-side legs only**. Close fees are **not** funded here; the contract charges them at close from the position (see [Fees at close](/core/solvers/instant-close#fees-at-close)). Lowcap only — the open funds the solver's open fee (`hedgerFeeOpen × leveraged notional`), its flat static **open** fee (a USD amount from [`getSolverInfo`](/core/solvers#getsolverinfo), size-independent) and the open-price settlement (side-aware `max(0, adverse fill − mark) × quantity` vs the dry-run estimate) from the **VA balance**, so the SubAccount → VA transfer must fund every open-side leg. A lowcap **SHORT** additionally funds its locks at `mark × 1.01` (`SHORT_FUNDING_BUFFER_PERCENT`) — the request price is a contract floor, so a fill above it rescales the signed locks up and the prefund needs that headroom. On majors the margin stays `locks + platformFee` at the classic basis.
@@ -310,6 +310,8 @@ Preparation, all fee-result variants, and `instantOpenAuto` return this metadata
 
 ### Errors
 
+- `INVALID_SLIPPAGE` — the slippage is negative, not finite, or 100 or more on a SHORT. Thrown before any network work.
+- `PRICE_ROUNDS_TO_ZERO` — the requested price rounds to 0 at the market's `pricePrecision` (a SHORT slippage too close to 100%, or a mark — or limit price — below one price tick). Thrown before the estimate is fetched.
 - `OPEN_PRICE_UNAVAILABLE` — reference price is malformed, non-finite, nonpositive or unusable in contract units.
 - `OPEN_ESTIMATE_REJECTED` — solver refused the estimate; fallback is prohibited.
 - `ESTIMATED_PRICE_CANCELLED` — open estimate was cancelled; fallback is prohibited.
@@ -571,7 +573,7 @@ The reconciler and notification handlers use this to link temp ↔ on-chain rows
 
 ## `calculateAvailableInstantOpenMargin`
 
-Pure function — the maximum **initial margin** an instant open can spend, shaving the raw available balance for the **open fee** (on the leveraged notional) and, for SHORT, a worst-case slippage fill. The close fee is **not** shaved — the contract charges it at close from the position (see [Fees at close](/core/solvers/instant-close#fees-at-close)), not at open. All BigInt; clamps to `0n`; returns 18-decimal wei. This estimates initial-margin capacity.
+Pure function — the maximum **initial margin** an instant open can spend, shaving the raw available balance for the **open fee** (on the leveraged notional) and for the **slippage limit** on both sides. The close fee is **not** shaved — the contract charges it at close from the position (see [Fees at close](/core/solvers/instant-close#fees-at-close)), not at open. All BigInt; clamps to `0n`; returns 18-decimal wei. This estimates initial-margin capacity.
 
 ```ts
 import { calculateAvailableInstantOpenMargin, PositionType } from "@symmio/trading-core";
@@ -587,12 +589,15 @@ const max = calculateAvailableInstantOpenMargin({
 
 ```
 available = balance
-          × max(0, 1 − slippageFactor)              // SHORT: slippage, LONG: 0
+          × slippageMultiplier                      // LONG: 1 / (1 + s)   SHORT: max(0, 1 − s)
           × max(0, 1 − leverage × openFee)
 ```
 
 1. **Fee** is charged on the leveraged notional — subtract `leverage × openFee`. Only the open fee is shaved; the close fee is charged at close.
-2. **Slippage (SHORT only)** — quantity is sized off `markPrice × (1 − s)`; a worse fill inflates notional by up to `1 / (1 − s)`, so cap usable balance at `balance × (1 − s)`. LONG sets the request above mark, so fills deflate notional — no cap.
+2. **Slippage, LONG** — the quantity is sized at mark but the locks are signed at the requested price `markPrice × (1 + s)`, and `sendQuote` requires the balance to cover them. So the margin a LONG funds when sending grows by `1 + s` (2.5× at 150% slippage); dividing by `1 + s` keeps it within the balance. A fill below the limit shrinks the locks afterwards, and the excess stays in the VA as free margin.
+3. **Slippage, SHORT** — the request `markPrice × (1 − s)` is a contract floor; a fill above it grows the signed locks by up to `1 / (1 − s)`, so usable balance is capped at `balance × (1 − s)`.
+
+Both shaves assume the market's locked percents sum to 100% of the margin; markets whose percents sum lower leave headroom. A negative `slippageFractionWei` counts as 0.
 
 The `closeFee` parameter is **deprecated**: it is now optional and ignored (kept so existing callers still compile). Pass it or omit it — the shave is the same.
 

@@ -21,14 +21,32 @@ describe("priceSlippageCalculation", () => {
     expect(priceSlippageCalculation("100", 10, PositionType.SHORT, 2)).toBe("110.00");
   });
 
-  it("rounds the result to pricePrecision decimals", () => {
-    // 1.2345 * 0.9 = 1.11105 → 4dp: 1.1111 (Decimal rounds ROUND_HALF_UP by default)
-    const short = priceSlippageCalculation("1.2345", 10, PositionType.SHORT, 4);
-    expect(short.split(".")[1]?.length).toBe(4);
+  it("rounds down to pricePrecision decimals, whatever the global Decimal rounding", () => {
+    // 1.2345 × 1.1 = 1.35795 → 1.3579 (the default half-up global rounding would give 1.3580)
+    expect(priceSlippageCalculation("1.2345", 10, PositionType.SHORT, 4)).toBe("1.3579");
   });
 
-  it("returns 0 when slippage is 100 percent on a LONG", () => {
-    expect(priceSlippageCalculation("42.5", 100, PositionType.LONG, 2)).toBe("0.00");
+  it("lets a SHORT leg shift past 100% above the trigger", () => {
+    expect(priceSlippageCalculation("100", 150, PositionType.SHORT, 2)).toBe("250.00");
+  });
+
+  it("rejects 100 percent on a LONG with INVALID_SLIPPAGE instead of returning 0", () => {
+    expect(() => priceSlippageCalculation("42.5", 100, PositionType.LONG, 2)).toThrow(
+      expect.objectContaining({ code: "INVALID_SLIPPAGE" }),
+    );
+  });
+
+  it("rejects a LONG leg that rounds to 0: trigger 0.08, 99.99%, precision 4", () => {
+    expect(() => priceSlippageCalculation("0.08", 99.99, PositionType.LONG, 4)).toThrow(
+      expect.objectContaining({ code: "PRICE_ROUNDS_TO_ZERO" }),
+    );
+    expect(() => priceSlippageCalculation("0.08", 99.99, PositionType.LONG, 4)).toThrow(/long TP\/SL leg price/);
+  });
+
+  it("rejects a SHORT leg when the trigger is below one price tick", () => {
+    expect(() => priceSlippageCalculation("0.00004", 5, PositionType.SHORT, 4)).toThrow(
+      expect.objectContaining({ code: "PRICE_ROUNDS_TO_ZERO" }),
+    );
   });
 
   it("passes trigger price through untouched when slippage is 0", () => {

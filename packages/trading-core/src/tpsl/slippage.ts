@@ -1,4 +1,4 @@
-import { toDecimal } from "@symmio/utils/decimal";
+import { toCheckedBoundPrice } from "../shared/utils/slippage-bounds";
 import { PositionType } from "../symmio-contracts/symmio/types";
 
 /**
@@ -12,12 +12,19 @@ export const DEFAULT_TPSL_SLIPPAGE_LOWCAPS = 90;
 /**
  * Shift a trigger price by `slippage` percent in the direction the conditional
  * order would fill at. Used to derive the `price` field on each
- * {@link TpSlConditionalOrderLeg}.
+ * {@link TpSlConditionalOrderLeg}. A TP/SL leg closes the position, so it
+ * follows the close limits:
  *
- * - `SHORT`: shifts up by `1 + slippage/100`.
- * - `LONG`:  shifts down by `1 − slippage/100`.
+ * - `SHORT` (buys back): shifts up by `1 + slippage/100` — any slippage ≥ 0.
+ * - `LONG` (sells): shifts down by `1 − slippage/100` — slippage below 100.
  *
- * The result is rounded to `pricePrecision` decimals to match the market.
+ * The result is rounded down to `pricePrecision` decimals, whatever the host
+ * app's global Decimal settings.
+ *
+ * @throws {SymmError} `INVALID_SLIPPAGE` when the slippage is not a valid close
+ *   limit for the side; `PRICE_ROUNDS_TO_ZERO` when the price rounds to 0 at
+ *   `pricePrecision` (e.g. trigger `0.08` at 99.99% with 4 decimals, or a
+ *   trigger below one price tick).
  *
  * @example
  * ```ts
@@ -30,6 +37,12 @@ export function priceSlippageCalculation(
   positionType: PositionType,
   pricePrecision: number,
 ): string {
-  const factor = positionType === PositionType.SHORT ? 1 + slippage / 100 : 1 - slippage / 100;
-  return toDecimal(price).times(factor).toFixed(pricePrecision);
+  return toCheckedBoundPrice({
+    reference: price,
+    slippage,
+    positionType,
+    entry: "close",
+    pricePrecision,
+    label: `${positionType === PositionType.SHORT ? "short" : "long"} TP/SL leg`,
+  });
 }

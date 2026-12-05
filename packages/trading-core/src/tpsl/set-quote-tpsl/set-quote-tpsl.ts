@@ -72,9 +72,10 @@ export interface SetQuoteTpSlReturnType {
  * Submit a TP and/or SL order to the handler.
  *
  * Steps:
- * 1. Resolve the TP/SL handler URL + signing spec for the chain.
- * 2. Round trigger prices and compute slippage-shifted "opened" prices via
- *    {@link priceSlippageCalculation}.
+ * 1. Compute each leg's slippage-shifted price via
+ *    {@link priceSlippageCalculation} — before any network work, so an invalid
+ *    slippage or a price that rounds to 0 fails without a request.
+ * 2. Resolve the TP/SL handler URL + signing spec for the chain.
  * 3. Build a {@link TpSlConditionalOrderMessage} with non-null legs only.
  * 4. Sign it with the session-key wallet client (`config.getWalletClient`).
  * 5. POST `{ typedData, signature, signer }` to the handler.
@@ -84,7 +85,9 @@ export interface SetQuoteTpSlReturnType {
  * notifications do not correlate successive mutations or supply order versions.
  *
  * @throws {SymmError} when the chain has no `tpsl` config, both `tp` and `sl`
- *   are omitted, or signing fails.
+ *   are omitted, or signing fails; `INVALID_SLIPPAGE` when the slippage is not a
+ *   valid close limit for the side (a LONG needs it below 100);
+ *   `PRICE_ROUNDS_TO_ZERO` when a leg's price rounds to 0 at `pricePrecision`.
  * @throws {SymmApiError} when the handler request fails.
  */
 export async function setQuoteTpSl(
@@ -117,35 +120,27 @@ export async function setQuoteTpSl(
   const affiliate = parameters.affiliate ?? chainConfig.addresses.affiliatesAddress;
   const slippage = parameters.slippage ?? DEFAULT_TPSL_SLIPPAGE_LOWCAPS;
 
+  // Price both legs before any network work: an invalid slippage or a price
+  // that rounds to 0 fails here, and the checked price is the one signed.
+  const priceLeg = (side: SetTpSlSide | undefined) =>
+    side && {
+      side,
+      price: priceSlippageCalculation(side.triggerPrice, slippage, parameters.positionType, parameters.pricePrecision),
+    };
+  const tp = priceLeg(parameters.tp);
+  const sl = priceLeg(parameters.sl);
+
   const signingSpec = await getTpSlSigningSpec(config, { chainId: parameters.chainId });
 
-  const tpLeg: TpSlConditionalOrderLeg | null = parameters.tp
-    ? buildConditionalOrderLeg({
-        quantity: parameters.quantity,
-        price: priceSlippageCalculation(
-          parameters.tp.triggerPrice,
-          slippage,
-          parameters.positionType,
-          parameters.pricePrecision,
-        ),
-        conditionalPrice: toDecimal(parameters.tp.triggerPrice).toFixed(parameters.pricePrecision),
-        priceType: parameters.tp.priceType,
-      })
-    : null;
-
-  const slLeg: TpSlConditionalOrderLeg | null = parameters.sl
-    ? buildConditionalOrderLeg({
-        quantity: parameters.quantity,
-        price: priceSlippageCalculation(
-          parameters.sl.triggerPrice,
-          slippage,
-          parameters.positionType,
-          parameters.pricePrecision,
-        ),
-        conditionalPrice: toDecimal(parameters.sl.triggerPrice).toFixed(parameters.pricePrecision),
-        priceType: parameters.sl.priceType,
-      })
-    : null;
+  const toLeg = (leg: { side: SetTpSlSide; price: string }): TpSlConditionalOrderLeg =>
+    buildConditionalOrderLeg({
+      quantity: parameters.quantity,
+      price: leg.price,
+      conditionalPrice: toDecimal(leg.side.triggerPrice).toFixed(parameters.pricePrecision),
+      priceType: leg.side.priceType,
+    });
+  const tpLeg: TpSlConditionalOrderLeg | null = tp ? toLeg(tp) : null;
+  const slLeg: TpSlConditionalOrderLeg | null = sl ? toLeg(sl) : null;
 
   const message = buildConditionalOrderMessage({
     virtualAccount: parameters.virtualAccount,

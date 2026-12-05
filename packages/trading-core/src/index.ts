@@ -1878,6 +1878,7 @@ export { sharePercent } from "./shared/utils/percent";
 export { decimalPriceToWei } from "./shared/utils/price";
 export { filterQueryOptions } from "./shared/utils/query";
 export { shouldSimulateBeforeWrite } from "./shared/utils/simulate-before-write";
+export { isValidSlippage, type IsValidSlippageParameters } from "./shared/utils/slippage-bounds";
 
 /**
  * Errors

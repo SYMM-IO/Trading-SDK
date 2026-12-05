@@ -1,6 +1,7 @@
 import type { Address, Hex } from "viem";
 import type { Config } from "../../../core/config";
 import type { Compute, WriteSolverParameter } from "../../../shared/types/properties";
+import { assertValidSlippage } from "../../../shared/utils/slippage-bounds";
 import type { InstantDelegationPreflightParameter } from "../../shared/instant-delegation-preflight";
 import {
   instantCloseBulk,
@@ -57,6 +58,13 @@ export type InstantCloseBulkAutoParameters = Compute<
  * SDK to fetch market/price metadata. For full control, call
  * `prepareInstantCloseParams` per order + `instantCloseBulk` directly.
  *
+ * Every order's slippage is checked before any order is prepared, so one
+ * invalid slippage fails the batch without network work.
+ *
+ * @throws {SymmError} `INVALID_SLIPPAGE` when an order's slippage is not a valid
+ *   close limit for its side; `PRICE_ROUNDS_TO_ZERO` when an order's close price
+ *   rounds to 0 at its market's precision (nothing is signed).
+ *
  * @example
  * ```ts
  * await instantCloseBulkAuto(config, {
@@ -72,6 +80,10 @@ export async function instantCloseBulkAuto(
   config: Config,
   parameters: InstantCloseBulkAutoParameters,
 ): Promise<InstantCloseBulkReturnType> {
+  for (const intent of parameters.orders) {
+    assertValidSlippage(intent.slippage, { positionType: intent.positionType, entry: "close" });
+  }
+
   const resolved = await Promise.all(
     parameters.orders.map(async (intent): Promise<InstantCloseBulkOrder> => {
       const prepared = await prepareInstantCloseParams(config, {

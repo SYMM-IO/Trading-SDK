@@ -353,6 +353,39 @@ import { getOpenInterestBySymbolId } from "@symmio/trading-core";
 const oi = await getOpenInterestBySymbolId(config, { symbolId: 1n });
 ```
 
+## Slippage
+
+### `isValidSlippage`
+
+Whether a slippage percent is a usable price limit for an order. The limit moves away from the reference price in the direction the order trades. An order that **buys** — a long open, a short close, a short's TP/SL leg — caps the price at `reference × (1 + slippage/100)`, which stays positive for any value. An order that **sells** — a short open, a long close, a long's TP/SL leg — floors it at `reference × (1 − slippage/100)`, which reaches 0 at 100. The reference is the mark for a market order, the trigger for a TP/SL leg.
+
+| Order                               | Price limit               | Valid slippage       |
+| ----------------------------------- | ------------------------- | -------------------- |
+| Long open, short close, short TP/SL | `reference × (1 + s/100)` | any finite value ≥ 0 |
+| Short open, long close, long TP/SL  | `reference × (1 − s/100)` | ≥ 0 and below 100    |
+
+It needs no network or market data, so use it to validate a slippage input as the user types.
+
+```ts
+import { isValidSlippage, PositionType } from "@symmio/trading-core";
+
+isValidSlippage(150, { positionType: PositionType.LONG, entry: "open" }); // true
+isValidSlippage(150, { positionType: PositionType.SHORT, entry: "open" }); // false
+isValidSlippage(100, { positionType: PositionType.LONG, entry: "close" }); // false — a TP/SL leg is a close too
+```
+
+A slippage this returns `false` for makes the actions throw `INVALID_SLIPPAGE` before any network work: [`prepareInstantOpenParams`](/core/solvers/instant-open#prepareinstantopenparams), [`getInstantOpenFees`](/core/solvers/instant-open#fee-preview--getinstantopenfees), [`prepareInstantCloseParams`](/core/solvers/instant-close#prepareinstantcloseparams), `instantCloseBulkAuto`, [`setQuoteTpSl`](/core/tpsl/set-quote-tpsl) and [`priceSlippageCalculation`](/core/tpsl/price-slippage-calculation).
+
+<Callout type="warning">
+  It checks the **percent only**. The signed price is also rounded down to the market's `pricePrecision`, and a valid
+  slippage can still round it to 0: a long close at mark `0.08` and 99.99% is `0.000008`, which is `0.0000` at 4
+  decimals, and a reference below one price tick rounds to 0 on either side. The open, close and TP/SL actions check the
+  rounded price before signing and throw `PRICE_ROUNDS_TO_ZERO`; `calculateTradeParams` and `calculateClosePrice` return
+  `null` for it.
+</Callout>
+
+A long open at 100% or more is allowed — the contract has no cap — but it lets the order fill at twice the mark or worse. At 2x leverage or more, a fill that far from mark can be liquidated immediately, so warn the user before they submit one.
+
 ## Estimated price
 
 ### `getEstimatedPrice`

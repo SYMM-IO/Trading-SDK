@@ -1,3 +1,5 @@
+import { toDecimal } from "@symmio/utils/decimal";
+import { formatUnits } from "viem";
 import { describe, expect, it } from "vitest";
 import {
   calculateAvailableInstantOpenMargin,
@@ -11,9 +13,10 @@ import { PositionType } from "./types";
 const E18 = 10n ** 18n;
 
 /**
- * Fixture: 1000 collateral, 0.1% open fee, 10x, 5% slippage. LONG shaves the
- * open fee only; SHORT also caps at (1 − slippage). The close fee is not shaved
- * — it is charged at close from the position, not reserved from the open budget.
+ * Fixture: 1000 collateral, 0.1% open fee, 10x, 5% slippage. Both sides shave
+ * the open fee; LONG divides by (1 + slippage), SHORT caps at (1 − slippage).
+ * The close fee is not shaved — it is charged at close from the position, not
+ * reserved from the open budget.
  */
 const BASE = {
   balance: 1000n * E18,
@@ -63,6 +66,26 @@ describe("calculateTradeParams", () => {
     const wide = calculateTradeParams({ ...TRADE, slippage: 20, positionType: PositionType.LONG });
 
     expect(tight?.quantity).toBe(wide?.quantity);
+  });
+
+  it("lets a LONG limit go past 100% above mark", () => {
+    expect(calculateTradeParams({ ...TRADE, slippage: 150, positionType: PositionType.LONG })?.requestedOpenPrice).toBe(
+      "250.00",
+    );
+  });
+
+  it("returns null when a SHORT slippage would zero the price limit", () => {
+    expect(calculateTradeParams({ ...TRADE, slippage: 100, positionType: PositionType.SHORT })).toBeNull();
+  });
+
+  it("returns null when the requested price rounds to 0: SHORT at mark 0.08, 99.99%, precision 4", () => {
+    const zeroed = { ...TRADE, markPrice: "0.08", slippage: 99.99, pricePrecision: 4 };
+    expect(calculateTradeParams({ ...zeroed, positionType: PositionType.SHORT })).toBeNull();
+  });
+
+  it("returns null when the mark is below one price tick, even for a LONG", () => {
+    const belowTick = { ...TRADE, markPrice: "0.00004", slippage: 5, pricePrecision: 4 };
+    expect(calculateTradeParams({ ...belowTick, positionType: PositionType.LONG })).toBeNull();
   });
 });
 
@@ -208,9 +231,23 @@ describe("calculateMargin", () => {
 });
 
 describe("calculateAvailableInstantOpenMargin", () => {
-  it("LONG shaves the open fee only, ignores slippage", () => {
-    // feeMultiplier = 1 − 10 × 0.001 = 0.99 ; slippage ignored -> 990
-    expect(calculateAvailableInstantOpenMargin({ ...BASE, positionType: PositionType.LONG })).toBe(990n * E18);
+  it("LONG divides by (1 + slippage) and shaves the open fee", () => {
+    // 1000 / 1.05 × (1 − 10 × 0.001) ≈ 942.857
+    const afterSlippage = (1000n * E18 * E18) / (E18 + 5n * 10n ** 16n);
+    expect(calculateAvailableInstantOpenMargin({ ...BASE, positionType: PositionType.LONG })).toBe(
+      (afterSlippage * (E18 - 10n ** 16n)) / E18,
+    );
+  });
+
+  it("LONG past 100% slippage still funds its signed locks", () => {
+    // 150% → divide by 2.5: 1000 / 2.5 × 0.99 = 396
+    expect(
+      calculateAvailableInstantOpenMargin({
+        ...BASE,
+        slippageFractionWei: 15n * 10n ** 17n,
+        positionType: PositionType.LONG,
+      }),
+    ).toBe(396n * E18);
   });
 
   it("SHORT also applies the slippage cap", () => {
@@ -236,7 +273,6 @@ describe("calculateAvailableInstantOpenMargin", () => {
       closeFee: 50n * E18,
       positionType: PositionType.LONG,
     });
-    expect(withClose).toBe(990n * E18);
     expect(withClose).toBe(calculateAvailableInstantOpenMargin({ ...BASE, positionType: PositionType.LONG }));
   });
 
@@ -250,5 +286,49 @@ describe("calculateAvailableInstantOpenMargin", () => {
         positionType: PositionType.LONG,
       }),
     ).toBe(1000n * E18);
+  });
+
+  it.each([
+    [PositionType.LONG, 5],
+    [PositionType.LONG, 50],
+    [PositionType.LONG, 99],
+    [PositionType.LONG, 150],
+    [PositionType.SHORT, 5],
+    [PositionType.SHORT, 50],
+    [PositionType.SHORT, 99],
+  ])("an order sized at the max funds within the balance (side %s, %s%% slippage)", (positionType, slippage) => {
+    const max = calculateAvailableInstantOpenMargin({
+      ...BASE,
+      slippageFractionWei: BigInt(slippage) * 10n ** 16n,
+      positionType,
+    });
+    // Locked percents sum to 100% — the case the shave is sized for.
+    const percents = { cvaPercent: "10", lfPercent: "10", partyAmmPercent: "80" };
+    const trade = calculateTradeParams({
+      ...percents,
+      markPrice: "100",
+      slippage,
+      positionType,
+      userInput: formatUnits(max, 18),
+      inputField: "PRICE",
+      leverage: BASE.leverage,
+      pricePrecision: 6,
+      quantityPrecision: 6,
+      partyBmmPercent: "0",
+    });
+    expect(trade).not.toBeNull();
+    // On-chain open fee for a MARKET order: quantity × mark × openFee.
+    const platformFee = toDecimal(trade!.quantity).times(100).times("0.001").toString();
+    const margin = calculateMargin({
+      ...percents,
+      positionType,
+      markPrice: "100",
+      quantityBasic: trade!.quantityBasic,
+      cva: trade!.cva,
+      lf: trade!.lf,
+      partyAmm: trade!.partyAmm,
+      platformFee,
+    });
+    expect(toDecimal(margin).lte(1000)).toBe(true);
   });
 });
