@@ -62,8 +62,8 @@ export type InstantCloseBulkAutoParameters = Compute<
  * invalid slippage fails the batch without network work.
  *
  * @throws {SymmError} `INVALID_SLIPPAGE` when an order's slippage is not a valid
- *   close limit for its side; `PRICE_ROUNDS_TO_ZERO` when an order's close price
- *   rounds to 0 at its market's precision (nothing is signed).
+ *   close limit for its side; `PRICE_ROUNDS_TO_ZERO` when an order's mark is
+ *   below one price tick at its market's precision (nothing is signed).
  *
  * @example
  * ```ts

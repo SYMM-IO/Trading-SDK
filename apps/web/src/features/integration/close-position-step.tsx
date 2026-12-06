@@ -149,8 +149,10 @@ export function ClosePositionStep({
     });
   }, [market, cachedMarkPrice, validSlippage, position.positionType]);
 
-  // With a valid slippage and a live mark, a null close price means it rounds
-  // to 0 at the market's price precision. A limit price can round to 0 too.
+  // With a valid slippage and a live mark, a null close price means the mark is
+  // below one price tick, so the close price rounds to 0 at the market's
+  // precision (a long close floor below one tick otherwise signs one tick). A
+  // limit price below one tick rounds to 0 too.
   const closePriceRoundsToZero =
     !isLimit &&
     validSlippage !== undefined &&
@@ -368,7 +370,7 @@ export function ClosePositionStep({
           htmlFor={`${idPrefix}-slippage`}
           hint={
             closePriceRoundsToZero
-              ? "Slippage too high for this market's price precision — the close price rounds to 0."
+              ? "The mark price is below one price tick for this market — the close price rounds to 0."
               : slippageHint({ positionType: position.positionType, entry: "close" })
           }
         >

@@ -97,7 +97,8 @@ export interface CalculateTradeParamsReturnType {
  *
  * Steps:
  * 1. `requestedOpenPrice = markPrice × (1 ± slippage/100)` rounded down to
- *    `pricePrecision` — above mark for a LONG, below for a SHORT.
+ *    `pricePrecision` — above mark for a LONG, below for a SHORT. A SHORT
+ *    floor that falls below one price tick signs one tick instead of 0.
  * 2. `quantityBasic = userInput / markPrice` (when `inputField === "PRICE"`) or
  *    `userInput` (when `inputField === "TOKEN"`) trimmed to `quantityPrecision`.
  *    Sized at the raw mark price, never the slippage-adjusted bound: `V × L` of
@@ -110,8 +111,8 @@ export interface CalculateTradeParamsReturnType {
  *
  * @returns `null` when `markPrice` is zero/NaN, `userInput` is invalid,
  *   `slippage` is not a valid open limit for the side (see `isValidSlippage`: a
- *   SHORT needs it below 100), or `requestedOpenPrice` rounds to 0 at
- *   `pricePrecision`.
+ *   SHORT needs it below 100), or the mark is below one price tick, so
+ *   `requestedOpenPrice` would round to 0 at `pricePrecision`.
  */
 export function calculateTradeParams(
   parameters: CalculateTradeParamsParameters,

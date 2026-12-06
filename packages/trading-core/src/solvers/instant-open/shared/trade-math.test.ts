@@ -78,9 +78,11 @@ describe("calculateTradeParams", () => {
     expect(calculateTradeParams({ ...TRADE, slippage: 100, positionType: PositionType.SHORT })).toBeNull();
   });
 
-  it("returns null when the requested price rounds to 0: SHORT at mark 0.08, 99.99%, precision 4", () => {
-    const zeroed = { ...TRADE, markPrice: "0.08", slippage: 99.99, pricePrecision: 4 };
-    expect(calculateTradeParams({ ...zeroed, positionType: PositionType.SHORT })).toBeNull();
+  it("signs one tick when a SHORT floor falls below it: mark 0.08, 99.99%, precision 4", () => {
+    const belowOneTick = { ...TRADE, markPrice: "0.08", slippage: 99.99, pricePrecision: 4 };
+    expect(calculateTradeParams({ ...belowOneTick, positionType: PositionType.SHORT })?.requestedOpenPrice).toBe(
+      "0.0001",
+    );
   });
 
   it("returns null when the mark is below one price tick, even for a LONG", () => {

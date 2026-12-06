@@ -52,14 +52,15 @@ export type PrepareInstantCloseParameters = Compute<
  *    network work (a LONG close needs it below 100).
  * 2. Resolve market metadata + mark price (caller-supplied values
  *    short-circuit the fetches).
- * 3. Compute the slippage-adjusted close price via {@link calculateClosePrice},
- *    rejecting one that rounds to 0 at the market's price precision.
+ * 3. Compute the slippage-adjusted close price via {@link calculateClosePrice}.
+ *    A LONG close floor below one price tick signs one tick; a mark below one
+ *    tick is rejected, since its price rounds to 0 at the market's precision.
  * 4. Clamp `quantityToClose` to the market's `quantityPrecision`.
  * 5. Convert decimal strings to 18-decimal-wei `bigint`.
  *
  * @throws {SymmError} `INVALID_SLIPPAGE` when the slippage is not a valid close
- *   limit for the side; `PRICE_ROUNDS_TO_ZERO` when the close price rounds to 0
- *   (e.g. mark `0.08` at 99.99% with 4 decimals); `INSTANT_CLOSE_INVALID_PARAMETERS`
+ *   limit for the side; `PRICE_ROUNDS_TO_ZERO` when the mark is below one price
+ *   tick, so the close price rounds to 0; `INSTANT_CLOSE_INVALID_PARAMETERS`
  *   when the mark price is zero/NaN or `quantityToClose` is non-positive.
  */
 export async function prepareInstantCloseParams(

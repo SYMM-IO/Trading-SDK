@@ -567,12 +567,25 @@ describe("prepareInstantOpenParams", () => {
       expect(result.order.price).toBe(161_975_500_000_000_000_000_000n);
     });
 
-    it("rejects a SHORT open whose price rounds to 0 (mark 0.08, 99.99%, precision 4) before the estimate", async () => {
+    it("signs one tick for a SHORT open whose floor falls below it (mark 0.08, 99.99%, precision 4)", async () => {
       resolveMarket.mockResolvedValue({ name: "LOWUSDT", pricePrecision: 4, quantityPrecision: 3 });
       resolveMarkPrice.mockResolvedValue("0.08");
 
+      const result = await prepareInstantOpenParams(config, {
+        ...PARAMS,
+        positionType: PositionType.SHORT,
+        slippage: 99.99,
+      });
+
+      expect(result.order.price).toBe(100_000_000_000_000n); // 0.0001
+    });
+
+    it("rejects a SHORT open when the mark is below one price tick, before the estimate", async () => {
+      resolveMarket.mockResolvedValue({ name: "LOWUSDT", pricePrecision: 4, quantityPrecision: 3 });
+      resolveMarkPrice.mockResolvedValue("0.00004");
+
       await expect(
-        prepareInstantOpenParams(config, { ...PARAMS, positionType: PositionType.SHORT, slippage: 99.99 }),
+        prepareInstantOpenParams(config, { ...PARAMS, positionType: PositionType.SHORT, slippage: 5 }),
       ).rejects.toMatchObject({ code: "PRICE_ROUNDS_TO_ZERO" });
       expect(fetchOpenEstimatePrice).not.toHaveBeenCalled();
     });
@@ -586,15 +599,15 @@ describe("prepareInstantOpenParams", () => {
       });
     });
 
-    it("checks the derived auto slippage's rounded price too", async () => {
+    it("checks the derived auto slippage too", async () => {
       resolveMarket.mockResolvedValue({ name: "LOWUSDT", pricePrecision: 4, quantityPrecision: 3 });
       resolveMarkPrice.mockResolvedValue("0.08");
       fetchOpenEstimatePrice.mockResolvedValue("0.001");
-      deriveAutoSlippage.mockReturnValue(99.99);
+      deriveAutoSlippage.mockReturnValue(100);
 
       await expect(
         prepareInstantOpenParams(config, { ...PARAMS, positionType: PositionType.SHORT, slippage: undefined }),
-      ).rejects.toMatchObject({ code: "PRICE_ROUNDS_TO_ZERO" });
+      ).rejects.toMatchObject({ code: "INVALID_SLIPPAGE" });
     });
   });
 });

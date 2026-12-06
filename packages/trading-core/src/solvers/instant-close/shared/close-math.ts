@@ -30,13 +30,15 @@ export interface CalculateClosePriceParameters {
  *
  * A SHORT close accepts any slippage ≥ 0. A LONG close needs it below 100: at
  * 100% its price limit is zero, which the contract would accept as "sell at any
- * price". Even a valid slippage can round to 0 at a coarse precision — mark
- * `0.08` at 99.99% is `0.000008`, `0.0000` at 4 decimals — so the rounded
- * result is checked too.
+ * price". A valid slippage can still put a LONG close floor below one price
+ * tick — mark `0.08` at 99.99% is `0.000008` — and that floor signs one tick
+ * (`0.0001` at 4 decimals) instead of 0, so the price stays above zero while
+ * the mark is at least one tick.
  *
  * @returns Close price as a decimal string, or `null` when `markPrice` is
  *   zero/NaN, `slippage` is not a valid close limit for the side (see
- *   `isValidSlippage`), or the price rounds to 0 at `pricePrecision`.
+ *   `isValidSlippage`), or the mark is below one price tick, so the price would
+ *   round to 0 at `pricePrecision`.
  */
 export function calculateClosePrice(parameters: CalculateClosePriceParameters): string | null {
   const markPriceDec = toDecimal(parameters.markPrice);

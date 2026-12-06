@@ -17,9 +17,9 @@ priceSlippageCalculation("100", 150, PositionType.SHORT, 2); // "250.00"
 ```
 
 <Callout type="warning">
-  A valid slippage can still round the price to 0 at a coarse precision: a LONG trigger of `0.08` at 99.99% is
-  `0.000008`, which is `0.0000` at 4 decimals. Any trigger below one price tick rounds to 0 on either side. The function
-  throws instead of returning 0, so a leg is never signed without a price limit.
+  A leg is never signed at 0. A LONG leg that falls below one price tick signs one tick: a trigger of `0.000008` at the
+  default 90% is `0.0000008`, which signs `0.000001` at 6 decimals. A trigger below one price tick rounds to 0 on either
+  side, and the function throws instead of returning 0.
 </Callout>
 
 ## Parameters
@@ -48,7 +48,7 @@ priceSlippageCalculation("100", 150, PositionType.SHORT, 2); // "250.00"
 ## Throws
 
 - `INVALID_SLIPPAGE` when the slippage is not a valid close limit for the side: negative, not finite, or 100 or more on a LONG. See [`isValidSlippage`](/core/solvers#isvalidslippage).
-- `PRICE_ROUNDS_TO_ZERO` when the shifted price rounds to 0 at `pricePrecision`.
+- `PRICE_ROUNDS_TO_ZERO` when the trigger is below one price tick, so the shifted price rounds to 0 at `pricePrecision`.
 
 ## DEFAULT_TPSL_SLIPPAGE_LOWCAPS
 

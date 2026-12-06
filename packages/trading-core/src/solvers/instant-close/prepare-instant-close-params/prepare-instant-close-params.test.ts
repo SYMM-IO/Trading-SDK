@@ -98,11 +98,20 @@ describe("prepareInstantCloseParams", () => {
       expect(result.order.closePrice).toBe(161_975_500_000_000_000_000_000n);
     });
 
-    it("rejects a LONG close whose price rounds to 0: mark 0.08, 99.99%, precision 4", async () => {
+    it("signs one tick for a LONG close whose floor falls below it: mark 0.08, 99.99%, precision 4", async () => {
       resolveMarket.mockResolvedValue({ name: "LOWUSDT", pricePrecision: 4, quantityPrecision: 3 });
       resolveMarkPrice.mockResolvedValue("0.08");
 
-      await expect(prepareInstantCloseParams(config, { ...PARAMS, slippage: 99.99 })).rejects.toMatchObject({
+      const result = await prepareInstantCloseParams(config, { ...PARAMS, slippage: 99.99 });
+
+      expect(result.order.closePrice).toBe(100_000_000_000_000n); // 0.0001
+    });
+
+    it("rejects a LONG close when the mark is below one price tick", async () => {
+      resolveMarket.mockResolvedValue({ name: "LOWUSDT", pricePrecision: 4, quantityPrecision: 3 });
+      resolveMarkPrice.mockResolvedValue("0.00004");
+
+      await expect(prepareInstantCloseParams(config, { ...PARAMS, slippage: 99 })).rejects.toMatchObject({
         code: "PRICE_ROUNDS_TO_ZERO",
       });
     });

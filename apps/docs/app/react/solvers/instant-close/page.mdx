@@ -111,7 +111,7 @@ bulk.mutate({
 
 `mutation.data` is `{ count, success: true }` once the solver accepts the batch. A solver rejection fails the whole batch; retry with fewer orders.
 
-Both close hooks reject a slippage the side can't use before any request — a LONG close needs it below 100 (`INVALID_SLIPPAGE`) — and a close price that rounds to 0 at the market's precision (`PRICE_ROUNDS_TO_ZERO`). Validate the input as the user types with [`isValidSlippage`](../#isvalidslippage); the [core close docs](/core/solvers/instant-close#prepareinstantcloseparams) cover the rules.
+Both close hooks reject a slippage the side can't use before any request — a LONG close needs it below 100 (`INVALID_SLIPPAGE`) — and a mark below one price tick, whose close price rounds to 0 at the market's precision (`PRICE_ROUNDS_TO_ZERO`). A LONG close floor that only falls below one tick signs one tick. Validate the input as the user types with [`isValidSlippage`](../#isvalidslippage); the [core close docs](/core/solvers/instant-close#prepareinstantcloseparams) cover the rules.
 
 ## Delegation preflight
 

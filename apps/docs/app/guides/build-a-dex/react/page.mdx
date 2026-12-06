@@ -519,7 +519,7 @@ It applies `available = balance × slippageMultiplier × max(0, 1 − leverage �
 
 Two pure helpers run the same math the solver runs, so you can block a doomed submit. Both are in `@symmio/trading-react`.
 
-- **`calculateTradeParams({ markPrice, slippage, positionType, userInput, inputField, leverage, pricePrecision, quantityPrecision, cvaPercent, lfPercent, partyAmmPercent, partyBmmPercent })`** → `{ quantity, requestedOpenPrice, cva, lf, partyAmm, partyBmm }` as decimal strings, or `null` if an input is missing, the slippage is not valid for the side, or the requested price rounds to 0 at `pricePrecision`. The `*Percent` values come from `useLockedParams`; precisions from the market row.
+- **`calculateTradeParams({ markPrice, slippage, positionType, userInput, inputField, leverage, pricePrecision, quantityPrecision, cvaPercent, lfPercent, partyAmmPercent, partyBmmPercent })`** → `{ quantity, requestedOpenPrice, cva, lf, partyAmm, partyBmm }` as decimal strings, or `null` if an input is missing, the slippage is not valid for the side, or the mark is below one price tick so the requested price rounds to 0 at `pricePrecision` (a SHORT floor that only falls below one tick signs one tick). The `*Percent` values come from `useLockedParams`; precisions from the market row.
 - **`validateInstantOpenAgainstMarket({ market, quantity, markPrice, cva, lf, partyAmm, notionalCap?, positionType? })`** → `{ ok, violations }`. Each violation carries actual-vs-required numbers.
 
 | Constraint                   | Violation `kind`            | Meaning                                                      |

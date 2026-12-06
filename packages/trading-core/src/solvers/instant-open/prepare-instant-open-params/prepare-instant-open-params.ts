@@ -223,8 +223,9 @@ export type PrepareInstantOpenParamsReturnType = InstantOpenParameters &
  *    `SLIPPAGE_REQUIRED`.
  * 2. Resolve market metadata, mark price, locked params, and fee rates —
  *    concurrent fetches with caller-supplied fields short-circuiting. Reject a
- *    requested price that rounds to 0 at the market's price precision
- *    (`PRICE_ROUNDS_TO_ZERO`), checked again once auto slippage is derived.
+ *    mark below one price tick, whose requested price rounds to 0
+ *    (`PRICE_ROUNDS_TO_ZERO`), checked again once auto slippage is derived. A
+ *    SHORT floor that falls below one tick signs one tick instead.
  *    Limit opens reuse this function with the limit price as the mark.
  * 3. Run {@link calculateTradeParams} to derive `requestedOpenPrice`,
  *    `quantity`, `cva`, `lf`, `partyAmm`, `partyBmm`, `notional`.
@@ -373,9 +374,9 @@ export async function prepareInstantOpenParams(
       : Promise.resolve({ staticSolverFeeOpen: "0", staticSolverFeeClose: "0" }),
   ]);
   assertUsableOpenReferencePrice(markPrice);
-  // A valid slippage can still round the signed price to 0 at the market's
-  // precision, and a mark below one tick rounds to 0 at any slippage. Check the
-  // rounded price before sizing; auto slippage is checked again once derived.
+  // A mark below one tick rounds the signed price to 0 at any slippage (a sell
+  // floor below one tick otherwise signs one tick). Check the rounded price
+  // before sizing; auto slippage is checked again once derived.
   const boundPrice = { ...order, reference: markPrice, pricePrecision: market.pricePrecision };
   toCheckedBoundPrice({ ...boundPrice, slippage: parameters.slippage ?? 0 });
 

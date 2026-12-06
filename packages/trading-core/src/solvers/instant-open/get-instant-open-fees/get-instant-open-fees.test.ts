@@ -191,14 +191,23 @@ describe("getInstantOpenFees", () => {
     expect(fees.notional).toBe("500");
   });
 
-  it("throws PRICE_ROUNDS_TO_ZERO for a SHORT at mark 0.08, 99.99%, precision 4", async () => {
+  it("throws PRICE_ROUNDS_TO_ZERO for a SHORT when the mark is below one price tick", async () => {
+    resolveMarket.mockResolvedValue({ name: "TEST", pricePrecision: 4, quantityPrecision: 3 });
+    resolveMarkPrice.mockResolvedValue("0.00004");
+
+    await expect(
+      getInstantOpenFees(config, { ...PARAMS, positionType: PositionType.SHORT, slippage: 5 }),
+    ).rejects.toMatchObject({ code: "PRICE_ROUNDS_TO_ZERO" });
+    expect(fetchOpenEstimatePrice).not.toHaveBeenCalled();
+  });
+
+  it("prices a SHORT whose floor falls below one tick at one tick: mark 0.08, 99.99%, precision 4", async () => {
     resolveMarket.mockResolvedValue({ name: "TEST", pricePrecision: 4, quantityPrecision: 3 });
     resolveMarkPrice.mockResolvedValue("0.08");
 
     await expect(
       getInstantOpenFees(config, { ...PARAMS, positionType: PositionType.SHORT, slippage: 99.99 }),
-    ).rejects.toMatchObject({ code: "PRICE_ROUNDS_TO_ZERO" });
-    expect(fetchOpenEstimatePrice).not.toHaveBeenCalled();
+    ).resolves.toBeDefined();
   });
 
   describe("full-balance funding", () => {

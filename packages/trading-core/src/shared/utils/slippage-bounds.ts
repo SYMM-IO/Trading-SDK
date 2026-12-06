@@ -120,17 +120,28 @@ export function toExactBoundPrice(parameters: Omit<BoundPriceParameters, "priceP
  * `pricePrecision`. Open, close and TP/SL prices all come from here, so the
  * price that is checked is the price that is signed.
  *
+ * A sell-side limit that is above 0 but below one price tick becomes one tick
+ * instead of 0, as long as the reference itself is at least one tick: `0.08`
+ * at 99.99% is `0.000008`, which signs `0.0001` at 4 decimals. One tick is the
+ * lowest price the market can show, so every fill on its price grid still
+ * qualifies, while a 0 floor — "sell at any price" — is never produced. A
+ * reference below one tick still gives 0, on either side.
+ *
  * Does not validate; {@link toCheckedBoundPrice} does.
  */
 export function toBoundPrice(parameters: BoundPriceParameters): string {
-  return toUnroundedBoundPrice(parameters).toFixed(parameters.pricePrecision, RoundingMode.ROUND_DOWN);
+  const exact = toUnroundedBoundPrice(parameters);
+  const rounded = exact.toFixed(parameters.pricePrecision, RoundingMode.ROUND_DOWN);
+  if (isBuySideLimit(parameters) || toDecimal(rounded).gt(0) || !exact.gt(0)) return rounded;
+
+  const tick = toDecimal(10).pow(-parameters.pricePrecision);
+  return toDecimal(parameters.reference).gte(tick) ? tick.toFixed(parameters.pricePrecision) : rounded;
 }
 
 /**
  * {@link toBoundPrice}, after {@link assertValidSlippage}, rejecting a price that
- * rounds to zero. A valid slippage can still produce one: `0.08` at 99.99% is
- * `0.000008`, which rounds to `0.0000` at 4 decimals, and a reference below one
- * price tick rounds to 0 on either side.
+ * rounds to zero. With a valid slippage that happens only when the reference —
+ * the mark, trigger or limit price — is below one price tick, on either side.
  *
  * @throws {SymmError} `INVALID_SLIPPAGE` or `PRICE_ROUNDS_TO_ZERO` (validation).
  */
@@ -139,13 +150,9 @@ export function toCheckedBoundPrice(parameters: BoundPriceParameters): string {
   const price = toBoundPrice(parameters);
   if (toDecimal(price).gt(0)) return price;
 
-  const referenceTicks = toDecimal(parameters.reference).toFixed(parameters.pricePrecision, RoundingMode.ROUND_DOWN);
-  const hint = toDecimal(referenceTicks).gt(0)
-    ? "Lower the slippage."
-    : "The reference price is below one price tick for this market.";
   throw new SymmError(
     "validation",
     "PRICE_ROUNDS_TO_ZERO",
-    `The ${describeOrder(parameters)} price rounds to 0 at this market's ${parameters.pricePrecision}-decimal price precision: ${parameters.reference} with ${parameters.slippage}% slippage gives ${toUnroundedBoundPrice(parameters).toFixed()}. ${hint}`,
+    `The ${describeOrder(parameters)} price rounds to 0 at this market's ${parameters.pricePrecision}-decimal price precision: the reference price ${toDecimal(parameters.reference).toFixed()} is below one price tick.`,
   );
 }

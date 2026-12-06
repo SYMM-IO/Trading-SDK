@@ -19,12 +19,13 @@ export const DEFAULT_TPSL_SLIPPAGE_LOWCAPS = 90;
  * - `LONG` (sells): shifts down by `1 − slippage/100` — slippage below 100.
  *
  * The result is rounded down to `pricePrecision` decimals, whatever the host
- * app's global Decimal settings.
+ * app's global Decimal settings. A `LONG` leg that falls below one price tick
+ * signs one tick instead of 0 — trigger `0.000008` at 90% with 6 decimals is
+ * `0.000001` — as long as the trigger is at least one tick.
  *
  * @throws {SymmError} `INVALID_SLIPPAGE` when the slippage is not a valid close
- *   limit for the side; `PRICE_ROUNDS_TO_ZERO` when the price rounds to 0 at
- *   `pricePrecision` (e.g. trigger `0.08` at 99.99% with 4 decimals, or a
- *   trigger below one price tick).
+ *   limit for the side; `PRICE_ROUNDS_TO_ZERO` when the trigger is below one
+ *   price tick, so the price rounds to 0 at `pricePrecision`.
  *
  * @example
  * ```ts

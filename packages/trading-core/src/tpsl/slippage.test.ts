@@ -36,11 +36,17 @@ describe("priceSlippageCalculation", () => {
     );
   });
 
-  it("rejects a LONG leg that rounds to 0: trigger 0.08, 99.99%, precision 4", () => {
-    expect(() => priceSlippageCalculation("0.08", 99.99, PositionType.LONG, 4)).toThrow(
+  it("signs one tick for a LONG leg that falls below it", () => {
+    expect(priceSlippageCalculation("0.08", 99.99, PositionType.LONG, 4)).toBe("0.0001");
+    // The default 90% on an 8-tick trigger: 0.0000008 → 0.000001.
+    expect(priceSlippageCalculation("0.000008", 90, PositionType.LONG, 6)).toBe("0.000001");
+  });
+
+  it("rejects a LONG leg when the trigger is below one price tick", () => {
+    expect(() => priceSlippageCalculation("0.00004", 90, PositionType.LONG, 4)).toThrow(
       expect.objectContaining({ code: "PRICE_ROUNDS_TO_ZERO" }),
     );
-    expect(() => priceSlippageCalculation("0.08", 99.99, PositionType.LONG, 4)).toThrow(/long TP\/SL leg price/);
+    expect(() => priceSlippageCalculation("0.00004", 90, PositionType.LONG, 4)).toThrow(/long TP\/SL leg price/);
   });
 
   it("rejects a SHORT leg when the trigger is below one price tick", () => {

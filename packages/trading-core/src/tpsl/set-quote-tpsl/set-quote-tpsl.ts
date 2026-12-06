@@ -74,7 +74,7 @@ export interface SetQuoteTpSlReturnType {
  * Steps:
  * 1. Compute each leg's slippage-shifted price via
  *    {@link priceSlippageCalculation} — before any network work, so an invalid
- *    slippage or a price that rounds to 0 fails without a request.
+ *    slippage or a trigger below one price tick fails without a request.
  * 2. Resolve the TP/SL handler URL + signing spec for the chain.
  * 3. Build a {@link TpSlConditionalOrderMessage} with non-null legs only.
  * 4. Sign it with the session-key wallet client (`config.getWalletClient`).
@@ -87,7 +87,8 @@ export interface SetQuoteTpSlReturnType {
  * @throws {SymmError} when the chain has no `tpsl` config, both `tp` and `sl`
  *   are omitted, or signing fails; `INVALID_SLIPPAGE` when the slippage is not a
  *   valid close limit for the side (a LONG needs it below 100);
- *   `PRICE_ROUNDS_TO_ZERO` when a leg's price rounds to 0 at `pricePrecision`.
+ *   `PRICE_ROUNDS_TO_ZERO` when a leg's trigger is below one price tick at
+ *   `pricePrecision`.
  * @throws {SymmApiError} when the handler request fails.
  */
 export async function setQuoteTpSl(
@@ -120,8 +121,8 @@ export async function setQuoteTpSl(
   const affiliate = parameters.affiliate ?? chainConfig.addresses.affiliatesAddress;
   const slippage = parameters.slippage ?? DEFAULT_TPSL_SLIPPAGE_LOWCAPS;
 
-  // Price both legs before any network work: an invalid slippage or a price
-  // that rounds to 0 fails here, and the checked price is the one signed.
+  // Price both legs before any network work: an invalid slippage or a trigger
+  // below one tick fails here, and the checked price is the one signed.
   const priceLeg = (side: SetTpSlSide | undefined) =>
     side && {
       side,

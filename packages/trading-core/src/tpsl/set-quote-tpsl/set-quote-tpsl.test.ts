@@ -34,7 +34,7 @@ describe("setQuoteTpSl slippage bounds", () => {
     expect(get).not.toHaveBeenCalled();
   });
 
-  it("rejects a LONG leg that rounds to 0 (trigger 0.08, 99.99%, precision 4) before fetching the signing spec", async () => {
+  it("rejects a LONG leg whose trigger is below one price tick before fetching the signing spec", async () => {
     const get = vi.spyOn(axios, "get").mockResolvedValue({ data: spec });
     const post = vi.spyOn(axios, "post");
     const { config, signTypedData } = mockConfig();
@@ -42,8 +42,8 @@ describe("setQuoteTpSl slippage bounds", () => {
       setQuoteTpSl(config, {
         ...parameters,
         pricePrecision: 4,
-        slippage: 99.99,
-        tp: { triggerPrice: "0.08", priceType: "markPrice" },
+        slippage: 90,
+        tp: { triggerPrice: "0.00004", priceType: "markPrice" },
       }),
     ).rejects.toMatchObject({ code: "PRICE_ROUNDS_TO_ZERO" });
     expect(get).not.toHaveBeenCalled();

@@ -377,11 +377,11 @@ isValidSlippage(100, { positionType: PositionType.LONG, entry: "close" }); // fa
 A slippage this returns `false` for makes the actions throw `INVALID_SLIPPAGE` before any network work: [`prepareInstantOpenParams`](/core/solvers/instant-open#prepareinstantopenparams), [`getInstantOpenFees`](/core/solvers/instant-open#fee-preview--getinstantopenfees), [`prepareInstantCloseParams`](/core/solvers/instant-close#prepareinstantcloseparams), `instantCloseBulkAuto`, [`setQuoteTpSl`](/core/tpsl/set-quote-tpsl) and [`priceSlippageCalculation`](/core/tpsl/price-slippage-calculation).
 
 <Callout type="warning">
-  It checks the **percent only**. The signed price is also rounded down to the market's `pricePrecision`, and a valid
-  slippage can still round it to 0: a long close at mark `0.08` and 99.99% is `0.000008`, which is `0.0000` at 4
-  decimals, and a reference below one price tick rounds to 0 on either side. The open, close and TP/SL actions check the
-  rounded price before signing and throw `PRICE_ROUNDS_TO_ZERO`; `calculateTradeParams` and `calculateClosePrice` return
-  `null` for it.
+  It checks the **percent only**. The signed price is also rounded down to the market's `pricePrecision`. An order that
+  sells never signs 0 from rounding: when its limit falls below one price tick it signs one tick — a long close at mark
+  `0.08` and 99.99% is `0.000008`, which signs `0.0001` at 4 decimals. A reference below one price tick still rounds to
+  0 on either side: the open, close and TP/SL actions throw `PRICE_ROUNDS_TO_ZERO` before signing, and
+  `calculateTradeParams` and `calculateClosePrice` return `null`.
 </Callout>
 
 A long open at 100% or more is allowed — the contract has no cap — but it lets the order fill at twice the mark or worse. At 2x leverage or more, a fill that far from mark can be liquidated immediately, so warn the user before they submit one.

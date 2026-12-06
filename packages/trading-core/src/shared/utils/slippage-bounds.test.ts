@@ -76,6 +76,35 @@ describe("toBoundPrice", () => {
       "0.000100000000000000",
     );
   });
+
+  it("signs one tick for a sell-side limit that falls below one tick", () => {
+    // 0.08 × 0.0001 = 0.000008, below the 0.0001 tick at 4 decimals.
+    const at = { reference: "0.08", slippage: 99.99, pricePrecision: 4 };
+    expect(toBoundPrice({ ...at, ...LONG_CLOSE })).toBe("0.0001");
+    expect(toBoundPrice({ ...at, ...SHORT_OPEN })).toBe("0.0001");
+    // A long TP/SL leg at 90% on an 8-tick trigger: 0.0000008 → 0.000001.
+    expect(toBoundPrice({ reference: "0.000008", slippage: 90, pricePrecision: 6, ...LONG_CLOSE })).toBe("0.000001");
+  });
+
+  it("keeps a sell-side limit of one tick or more as rounded down", () => {
+    expect(toBoundPrice({ reference: "0.00001", slippage: 5, pricePrecision: 6, ...LONG_CLOSE })).toBe("0.000009");
+    expect(toBoundPrice({ reference: "0.0000032", slippage: 5, pricePrecision: 6, ...LONG_CLOSE })).toBe("0.000003");
+  });
+
+  it("never signs one tick above the reference", () => {
+    expect(toBoundPrice({ reference: "0.0001", slippage: 99.99, pricePrecision: 4, ...LONG_CLOSE })).toBe("0.0001");
+    expect(toBoundPrice({ reference: "0.00009", slippage: 50, pricePrecision: 4, ...LONG_CLOSE })).toBe("0.0000");
+  });
+
+  it("does not lift a buy-side limit below one tick", () => {
+    expect(toBoundPrice({ reference: "0.00004", slippage: 5, pricePrecision: 4, ...LONG_OPEN })).toBe("0.0000");
+    expect(toBoundPrice({ reference: "0.00004", slippage: 5, pricePrecision: 4, ...SHORT_CLOSE })).toBe("0.0000");
+  });
+
+  it("does not lift a sell-side limit whose exact value is not above zero", () => {
+    expect(toBoundPrice({ reference: "0.08", slippage: 100, pricePrecision: 4, ...LONG_CLOSE })).toBe("0.0000");
+    expect(toBoundPrice({ reference: "0", slippage: 5, pricePrecision: 4, ...SHORT_OPEN })).toBe("0.0000");
+  });
 });
 
 describe("toCheckedBoundPrice", () => {
@@ -83,22 +112,32 @@ describe("toCheckedBoundPrice", () => {
     expect(toCheckedBoundPrice({ reference: "0.08", slippage: 99.8, pricePrecision: 4, ...LONG_CLOSE })).toBe("0.0001");
   });
 
-  it("rejects a sell-side limit that rounds to zero: mark 0.08, 99.99%, precision 4", () => {
-    const run = () => toCheckedBoundPrice({ reference: "0.08", slippage: 99.99, pricePrecision: 4, ...LONG_CLOSE });
-    expect(codeOf(run)).toBe("PRICE_ROUNDS_TO_ZERO");
-    expect(run).toThrow(/long close price rounds to 0 .*4-decimal.*0\.000008\. Lower the slippage\./);
-    expect(
-      codeOf(() => toCheckedBoundPrice({ reference: "0.08", slippage: 99.99, pricePrecision: 4, ...SHORT_OPEN })),
-    ).toBe("PRICE_ROUNDS_TO_ZERO");
+  it("signs one tick for a sell-side limit below one tick: mark 0.08, 99.99%, precision 4", () => {
+    expect(toCheckedBoundPrice({ reference: "0.08", slippage: 99.99, pricePrecision: 4, ...LONG_CLOSE })).toBe(
+      "0.0001",
+    );
+    expect(toCheckedBoundPrice({ reference: "0.08", slippage: 99.99, pricePrecision: 4, ...SHORT_OPEN })).toBe(
+      "0.0001",
+    );
   });
 
-  it("rejects a buy-side limit when the reference is below one price tick", () => {
+  it("rejects any limit when the reference is below one price tick", () => {
     const run = () => toCheckedBoundPrice({ reference: "0.00004", slippage: 5, pricePrecision: 4, ...LONG_OPEN });
     expect(codeOf(run)).toBe("PRICE_ROUNDS_TO_ZERO");
-    expect(run).toThrow(/below one price tick/);
-    expect(
-      codeOf(() => toCheckedBoundPrice({ reference: "0.00004", slippage: 5, pricePrecision: 4, ...SHORT_CLOSE })),
-    ).toBe("PRICE_ROUNDS_TO_ZERO");
+    expect(run).toThrow(
+      /long open price rounds to 0 .*4-decimal.*the reference price 0\.00004 is below one price tick\./,
+    );
+    for (const order of [SHORT_CLOSE, SHORT_OPEN, LONG_CLOSE]) {
+      expect(
+        codeOf(() => toCheckedBoundPrice({ reference: "0.00004", slippage: 5, pricePrecision: 4, ...order })),
+      ).toBe("PRICE_ROUNDS_TO_ZERO");
+    }
+  });
+
+  it("prints a tiny reference in plain decimals, not exponent notation", () => {
+    expect(() =>
+      toCheckedBoundPrice({ reference: String(0.0000004), slippage: 5, pricePrecision: 6, ...LONG_OPEN }),
+    ).toThrow(/the reference price 0\.0000004 is below one price tick/);
   });
 
   it("rejects an invalid slippage before pricing it", () => {
@@ -110,8 +149,8 @@ describe("toCheckedBoundPrice", () => {
   it("names the caller's label in its errors", () => {
     expect(() =>
       toCheckedBoundPrice({
-        reference: "0.08",
-        slippage: 99.99,
+        reference: "0.00004",
+        slippage: 5,
         pricePrecision: 4,
         ...LONG_CLOSE,
         label: "long TP/SL leg",

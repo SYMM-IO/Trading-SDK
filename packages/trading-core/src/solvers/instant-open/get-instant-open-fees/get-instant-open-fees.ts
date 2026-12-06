@@ -215,8 +215,8 @@ export type GetInstantOpenFeesReturnType = EnigmaInstantOpenFees | RasaInstantOp
  *   `QUOTE_CONSTRAINT_VIOLATED` when the full-balance sizing violates a
  *   published market constraint;
  *   `INVALID_SLIPPAGE` (not a valid open limit for the side — a SHORT needs it
- *   below 100) / `PRICE_ROUNDS_TO_ZERO` (the requested price rounds to 0 at the
- *   market's precision) / `INVALID_TRADE_PARAMETERS` /
+ *   below 100) / `PRICE_ROUNDS_TO_ZERO` (the mark is below one price tick, so
+ *   the requested price rounds to 0) / `INVALID_TRADE_PARAMETERS` /
  *   `RESOLVE_MARKET_NOT_FOUND` / `RESOLVE_MARK_PRICE_NOT_FOUND` for invalid or
  *   unresolvable inputs.
  *
