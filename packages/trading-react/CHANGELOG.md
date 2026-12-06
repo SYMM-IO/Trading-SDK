@@ -1,5 +1,32 @@
 # @symmio/trading-react
 
+## 4.11.0
+
+### Minor Changes
+
+- dffb008: `getEstimatedPrice` / `useEstimatedPrice` now take the mark price, and the SDK builds the solver's price limit itself.
+  - Pass `markPrice` and, optionally, `tolerance` (percent). The SDK sends the solver `markPrice × (1 ± tolerance/100)` — above the mark for a long open or short close, below it for a short open or long close. The solver reads that price only as a limit, so a wider one never changes an estimate; it only stops a refusal.
+  - `tolerance` defaults to the new `ESTIMATED_PRICE_MIN_TOLERANCE` (50), which is also its minimum: a lower value is raised to 50. Raise it to get an answer for a fill further from the mark. Short opens and long closes need it below 100.
+  - New errors before any request: `INVALID_MARK_PRICE` and `INVALID_TOLERANCE`.
+  - The request price is sent unrounded and never in exponent notation. A mark below 1e-7 used to go out as e.g. `6e-8`.
+  - The query key stores the effective tolerance, so inputs that send the same limit share one cache entry. `useEstimatedPrice` debounces `markPrice` and `tolerance` along with `quantity`.
+  - Instant open asks for its estimate at the user's slippage, raised to 50%, instead of a fixed 50%. A slippage above 50% therefore no longer has its fill refused at the estimate step. The duplicated 50% bound in the React layer is gone.
+  - The raw `price` parameter still works but is deprecated: it is sent as-is, with no floor and no validation. It will be removed in the next major release.
+
+- f18a473: Slippage bounds now follow the order's side, and a price that rounds to 0 is never signed.
+  - New `isValidSlippage(slippage, { positionType, entry })` (re-exported from `@symmio/trading-react`). An order that buys — a long open, a short close, a short's TP/SL leg — accepts any slippage ≥ 0, including 100 and above. An order that sells — a short open, a long close, a long's TP/SL leg — still needs it below 100, where its price limit reaches 0.
+  - Instant close (`prepareInstantCloseParams`, `instantCloseBulkAuto`) and TP/SL (`setQuoteTpSl`, `priceSlippageCalculation`) now reject an invalid slippage with `INVALID_SLIPPAGE` before any network work. They used to sign a close price of 0 at 100% on a long, which the contract accepts as "sell at any price".
+  - An order that sells never signs 0 from rounding: when its limit is above 0 but below one price tick, it signs one tick, the lowest price the market can show. Mark `0.08` at 99.99% on a long close signs `0.0001` at 4 decimals; it used to sign `0.0000`, and an "any price" close at 99% on a low-priced market keeps working. A long TP/SL leg at the default 90% on a trigger a few ticks above zero signs one tick too.
+  - New `PRICE_ROUNDS_TO_ZERO`: open, close, TP/SL and the limit prepares throw it when the reference price (mark, trigger or limit price) is below one price tick, so the signed price would round to 0 on either side. The open path used to report this as `INVALID_TRADE_PARAMETERS`. `calculateTradeParams` and `calculateClosePrice` return `null` for it, and for an invalid slippage.
+  - `calculateAvailableInstantOpenMargin` (and `useAvailableInstantOpenMargin`) now divides a long's balance by `1 + slippage`. A long's locks are signed at `mark × (1 + slippage)`, so the old maximum overstated what a long could fund once slippage was high.
+  - `priceSlippageCalculation` computes in Decimal and rounds down explicitly. It used to follow the host app's global Decimal rounding (half-up by default), so TP/SL leg prices can move by less than one tick.
+
+### Patch Changes
+
+- Updated dependencies [dffb008]
+- Updated dependencies [f18a473]
+  - @symmio/trading-core@4.9.0
+
 ## 4.10.0
 
 ### Minor Changes
