@@ -13,34 +13,6 @@ import { PositionType } from "./types";
 const BAND_EPSILON = 1e-9;
 
 /**
- * Price bound sent when ASKING the solver for an open estimate — never a
- * trading bound. The solver treats `price` as a hard gate and rejects a bound
- * tighter than its fill instead of answering, while above that threshold the
- * answer does not move. A wide fixed bound keeps the estimate request always
- * answerable and keeps the estimate a pure function of quantity rather than of
- * the user's slippage setting.
- */
-const OPEN_ESTIMATE_REQUEST_TOLERANCE = 0.5;
-
-/**
- * Validate a user-supplied slippage percent before any network work.
- *
- * Accepts a finite number in `[0, 100)` — `0` is a legal "no tolerance"
- * choice; `100`+ would zero or invert a SHORT's price bound.
- *
- * @throws {SymmError} `INVALID_SLIPPAGE` when out of range.
- */
-export function assertValidSlippage(slippage: number): void {
-  if (typeof slippage !== "number" || !Number.isFinite(slippage) || slippage < 0 || slippage >= 100) {
-    throw new SymmError(
-      "validation",
-      "INVALID_SLIPPAGE",
-      `Invalid slippage "${String(slippage)}": expected a finite percent in [0, 100), e.g. 1 for 1%.`,
-    );
-  }
-}
-
-/**
  * Headroom applied on top of the estimated fill price when deriving an
  * automatic slippage ({@link deriveAutoSlippage}): the price bound is
  * `estimate × (1 ± 4%)`, covering drift between the solver's estimate and the
@@ -66,28 +38,29 @@ export interface FetchOpenEstimatePriceParameters {
   quantity: string;
   /** Mark price the order was sized at (decimal string). */
   markPrice: string;
+  /**
+   * The user's slippage percent. The estimate is requested at this tolerance,
+   * raised to `ESTIMATED_PRICE_MIN_TOLERANCE` (50) — so every fill the order
+   * would accept gets an answer. Omitted (auto slippage) asks at 50.
+   */
+  slippage?: number;
 }
 
 /**
  * Fetch the solver's expected fill price for an open, best-effort.
  *
- * Requests with the wide fixed bound ({@link OPEN_ESTIMATE_REQUEST_TOLERANCE})
- * so the solver's price gate never rejects the question. Returns `undefined`
- * for technical unavailability, an unsupported solver, or an unusable price.
- * Solver refusals, cancellation, configuration and unexpected errors propagate.
- * Waits for the response without imposing a timeout.
+ * Asks `getEstimatedPrice` with the mark and the user's slippage as the
+ * tolerance (raised to 50, so the solver's price limit never refuses a fill the
+ * order itself would accept). Returns `undefined` for technical unavailability,
+ * an unsupported solver, or an unusable price. Solver refusals, cancellation,
+ * configuration and unexpected errors propagate. Waits for the response without
+ * imposing a timeout.
  */
 export async function fetchOpenEstimatePrice(
   config: Config,
   parameters: FetchOpenEstimatePriceParameters,
 ): Promise<string | undefined> {
   if (toUsableOpenPrice(parameters.markPrice) === undefined) return undefined;
-  const mark = toDecimal(parameters.markPrice);
-
-  const requestPrice =
-    parameters.positionType === PositionType.SHORT
-      ? mark.times(1 - OPEN_ESTIMATE_REQUEST_TOLERANCE)
-      : mark.times(1 + OPEN_ESTIMATE_REQUEST_TOLERANCE);
 
   let estimatedPrice: string;
   try {
@@ -98,7 +71,8 @@ export async function fetchOpenEstimatePrice(
       quantity: parameters.quantity,
       positionType: parameters.positionType,
       entry: "open",
-      price: requestPrice.toString(),
+      markPrice: parameters.markPrice,
+      tolerance: parameters.slippage,
     }));
   } catch (error) {
     if (
@@ -118,7 +92,7 @@ export async function fetchOpenEstimatePrice(
  * ({@link AUTO_SLIPPAGE_ESTIMATE_MARGIN}) — `estimate × 1.04` for a LONG,
  * `estimate × 0.96` for a SHORT — re-expressed as a percent deviation from the
  * mark price (the basis `calculateTradeParams` applies slippage to). Clamped to
- * `[0, 99]` so the result always passes {@link assertValidSlippage}. Falls back
+ * `[0, 99]` so the result is a valid open slippage on either side. Falls back
  * to a flat {@link AUTO_SLIPPAGE_FALLBACK_PERCENT}% when no usable estimate or
  * mark exists.
  */
@@ -167,8 +141,8 @@ export interface AssertOpenEstimateWithinSlippageParameters extends FetchOpenEst
  * Dry-run the order and reject when the expected fill sits outside the user's
  * slippage tolerance.
  *
- * `expectedFillPrice` comes from `GET /estimated-price` (requested with a wide
- * fixed bound — see {@link OPEN_ESTIMATE_REQUEST_TOLERANCE}); the gate is
+ * `expectedFillPrice` comes from `GET /estimated-price` (requested at the user's
+ * slippage raised to 50% — see {@link fetchOpenEstimatePrice}); the gate is
  *
  * ```text
  * |expectedFillPrice − markPrice| / markPrice > slippage/100 + ε → reject

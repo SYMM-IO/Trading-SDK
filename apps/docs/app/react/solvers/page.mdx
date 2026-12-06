@@ -18,6 +18,7 @@ import {
   useFundingInfo,
   useEstimatedPrice,
   calculatePriceImpact,
+  isValidSlippage,
   useSolverRevenue,
   useSolverInfo,
   useSolverErrorCodes,
@@ -86,7 +87,7 @@ const pct = (btc?.nextFundingRateLong ?? 0) * 100; // long-side funding %
 
 ### `useEstimatedPrice`
 
-Ask the solver what price an open or close would **fill at** — a read-only simulation of the trade → `{ estimatedPrice, estimatedPriceWithoutShadow? }`. Use it to preview the fill price, price impact ([`calculatePriceImpact`](../../core/solvers#calculatepriceimpact)) and — for a close — an estimated PnL, before the user submits. Pass the **slippage-adjusted request price** (what the SDK sends to the solver), **not** the raw mark; `positionType` and `entry` (`"open"` | `"close"`) pick the direction. Disabled until `quantity` and `price` are non-empty. `quantity` and `price` are **debounced internally** (`debounceMs`, default `500`) so typing an amount fires one request once the user settles — pass the raw input, no external debounce needed; set `debounceMs: 0` to disable.
+Ask the solver what price an open or close would **fill at** — a read-only simulation of the trade → `{ estimatedPrice, estimatedPriceWithoutShadow? }`. Use it to preview the fill price, price impact ([`calculatePriceImpact`](../../core/solvers#calculatepriceimpact)) and — for a close — an estimated PnL, before the user submits. Pass the live **`markPrice`**; the SDK builds the solver's price limit from it — `tolerance` percent away from the mark, default and minimum `50` (see [the price limit](/core/solvers#getestimatedprice)). Pass the order's slippage as `tolerance` if you like; anything below 50 is raised to 50, so the estimate still answers for a fill beyond the user's slippage. `positionType` and `entry` (`"open"` | `"close"`) pick the direction. Disabled until `quantity` and `markPrice` are non-empty. `quantity`, `markPrice` and `tolerance` are **debounced internally** (`debounceMs`, default `500`) so typing an amount fires one request once the user settles — pass the raw input, no external debounce needed; set `debounceMs: 0` to disable. The raw `price` form is deprecated.
 
 ```ts
 const { data } = useEstimatedPrice({
@@ -94,7 +95,8 @@ const { data } = useEstimatedPrice({
   quantity: tradeParams.quantity, // leveraged quantity to open / amount to close
   positionType,
   entry: "open",
-  price: tradeParams.requestedOpenPrice, // slippage-adjusted; use calculateClosePrice for a close
+  markPrice: String(markPrice), // the live mark
+  tolerance: slippage, // optional; raised to 50
 });
 const impact = data
   ? calculatePriceImpact({ estimatedPrice: data.estimatedPrice, referencePrice: String(markPrice) })
@@ -103,7 +105,7 @@ const impact = data
 
 `data.estimatedPrice` is the shadow-inclusive execution price and remains the input to trading calculations. The optional `data.estimatedPriceWithoutShadow` is diagnostic only and stays absent for older solvers; see the [core result contract](/core/solvers#getestimatedprice). Both values arrive through the same query, so no second estimate request is needed.
 
-`UseEstimatedPriceReturnType` also includes `isDebouncing`. While it is true, the quantity or price is still waiting for the debounce interval and cached data may describe previous inputs. Wait for both `!isDebouncing` and `!isFetching` before treating an estimate as current for submission.
+`UseEstimatedPriceReturnType` also includes `isDebouncing`. While it is true, the quantity, mark, tolerance or price is still waiting for the debounce interval and cached data may describe previous inputs. Wait for both `!isDebouncing` and `!isFetching` before treating an estimate as current for submission.
 
 TanStack Query owns request cancellation: cancelling the query or removing its
 last observer aborts an in-flight estimate HTTP request. The hook accepts no
@@ -223,6 +225,16 @@ const hasPools = useSupportsListingService();
 ```
 
 It is `true` when the chain carries a `listing` block, delegating to core's `supportsListingService`. Every request [`useListingMarkets`](/react/pools) issues resolves the backend through `resolveListingService` — the throwing form — which is why a read against a chain without a listing backend surfaces as `LISTING_NOT_CONFIGURED` rather than as a `false`. Today only Arbitrum has it. See [Pools listing service](/core/concepts/solvers-and-chains#pools-listing-service).
+
+## Slippage input
+
+### `isValidSlippage`
+
+Re-exported from core: whether a slippage percent is a usable price limit for an order's side. A long open or short close accepts any value ≥ 0; a short open, long close or long TP/SL needs it below 100. Use it to validate the input as the user types — the rules, and the rounding check the SDK adds before signing, are on the [core reference](/core/solvers#isvalidslippage).
+
+```tsx
+const valid = isValidSlippage(Number(slippage), { positionType, entry: "open" });
+```
 
 ## Trading flows
 

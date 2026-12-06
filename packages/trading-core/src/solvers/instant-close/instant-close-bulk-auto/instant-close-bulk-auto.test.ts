@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { mockConfig } from "../../../shared/test/mock-config";
 import { PositionType } from "../../../symmio-contracts/symmio/types";
 import { instantCloseBulk } from "../instant-close-bulk/instant-close-bulk";
+import { prepareInstantCloseParams } from "../prepare-instant-close-params/prepare-instant-close-params";
 import { instantCloseBulkAuto, type InstantCloseBulkAutoOrder } from "./instant-close-bulk-auto";
 
 vi.mock("../instant-close-bulk/instant-close-bulk", async (importOriginal) => ({
@@ -49,4 +50,20 @@ describe("instantCloseBulkAuto", () => {
       );
     },
   );
+
+  it("rejects the batch before preparing any order when one LONG close slippage is 100%", async () => {
+    const { config } = mockConfig();
+
+    await expect(
+      instantCloseBulkAuto(config, {
+        from: SESSION_KEY,
+        orders: [
+          { ...ORDER, positionType: PositionType.SHORT, slippage: 150 },
+          { ...ORDER, quoteId: 43n, slippage: 100 },
+        ],
+      }),
+    ).rejects.toMatchObject({ code: "INVALID_SLIPPAGE" });
+    expect(prepareInstantCloseParams).not.toHaveBeenCalled();
+    expect(instantCloseBulk).not.toHaveBeenCalled();
+  });
 });

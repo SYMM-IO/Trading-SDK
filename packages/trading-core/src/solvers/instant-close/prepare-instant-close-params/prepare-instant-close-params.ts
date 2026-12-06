@@ -1,7 +1,9 @@
+import { toDecimal } from "@symmio/utils/decimal";
 import type { Address, Hex } from "viem";
 import type { Config } from "../../../core/config";
 import { SymmError } from "../../../shared/errors/symm-error";
 import type { Compute, WriteSolverParameter } from "../../../shared/types/properties";
+import { assertValidSlippage, toCheckedBoundPrice } from "../../../shared/utils/slippage-bounds";
 import { toWeiBigInt } from "../../instant-open/shared/trade-math";
 import type { InstantDelegationPreflightParameter } from "../../shared/instant-delegation-preflight";
 import { resolveMarket, resolveMarkPrice } from "../../shared/resolvers";
@@ -46,19 +48,28 @@ export type PrepareInstantCloseParameters = Compute<
  * a minimal parameter set.
  *
  * Steps:
- * 1. Resolve market metadata + mark price (caller-supplied values
+ * 1. Reject a slippage that cannot form a close limit for the side, before any
+ *    network work (a LONG close needs it below 100).
+ * 2. Resolve market metadata + mark price (caller-supplied values
  *    short-circuit the fetches).
- * 2. Compute the slippage-adjusted close price via {@link calculateClosePrice}.
- * 3. Clamp `quantityToClose` to the market's `quantityPrecision`.
- * 4. Convert decimal strings to 18-decimal-wei `bigint`.
+ * 3. Compute the slippage-adjusted close price via {@link calculateClosePrice}.
+ *    A LONG close floor below one price tick signs one tick; a mark below one
+ *    tick is rejected, since its price rounds to 0 at the market's precision.
+ * 4. Clamp `quantityToClose` to the market's `quantityPrecision`.
+ * 5. Convert decimal strings to 18-decimal-wei `bigint`.
  *
- * @throws {SymmError} `INSTANT_CLOSE_INVALID_PARAMETERS` when the mark price
- *   is zero/NaN or `quantityToClose` is non-positive.
+ * @throws {SymmError} `INVALID_SLIPPAGE` when the slippage is not a valid close
+ *   limit for the side; `PRICE_ROUNDS_TO_ZERO` when the mark is below one price
+ *   tick, so the close price rounds to 0; `INSTANT_CLOSE_INVALID_PARAMETERS`
+ *   when the mark price is zero/NaN or `quantityToClose` is non-positive.
  */
 export async function prepareInstantCloseParams(
   config: Config,
   parameters: PrepareInstantCloseParameters,
 ): Promise<InstantCloseParameters> {
+  const order = { positionType: parameters.positionType, entry: "close" } as const;
+  assertValidSlippage(parameters.slippage, order);
+
   const market = await resolveMarket(config, {
     chainId: parameters.chainId,
     solverId: parameters.solverId,
@@ -73,6 +84,17 @@ export async function prepareInstantCloseParams(
     marketName: market.name,
     markPrice: parameters.markPrice,
   });
+
+  // A valid slippage can still round the signed close price to 0 at the
+  // market's precision. Reject that here; an unusable mark keeps its own error.
+  if (toDecimal(markPrice).gt(0)) {
+    toCheckedBoundPrice({
+      ...order,
+      reference: markPrice,
+      slippage: parameters.slippage,
+      pricePrecision: market.pricePrecision,
+    });
+  }
 
   const closePrice = calculateClosePrice({
     markPrice,

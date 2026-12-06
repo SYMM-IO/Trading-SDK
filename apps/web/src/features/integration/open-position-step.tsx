@@ -4,6 +4,7 @@ import { Field } from "@/components/field";
 import { ResultError, ResultNote, ResultSuccess } from "@/components/result";
 import { useTimelockContext } from "@/features/timelock/use-timelock-context";
 import { formatUsd, WEI_DECIMALS } from "@/lib/format";
+import { parseSlippage, slippageHint } from "@/lib/slippage";
 import type { FullBalanceFunding, MarketNotionalCap, SolverId } from "@symmio/trading-core";
 import {
   calculateTradeParams,
@@ -140,13 +141,14 @@ function OpenPositionForm({ subAccount, sessionKey, solverId, timelockContext, i
     [marketId, markets],
   );
   const maxLeverage = getMaxLeverage(selectedMarket);
+  const positionTypeForSide = side === "long" ? PositionType.LONG : PositionType.SHORT;
   const validInitialMargin = parsePositiveNumber(initialMargin);
-  const validSlippage = parsePositiveNumber(slippage);
+  // A short's price limit reaches 0 at 100% slippage; a long's has no upper bound.
+  const validSlippage = parseSlippage(slippage, { positionType: positionTypeForSide, entry: "open" });
   const validLimitPrice = parsePositiveNumber(limitPrice);
   // Market needs a valid slippage; limit needs a valid resting price instead.
   const inputsReady = isLimit ? validLimitPrice !== undefined : validSlippage !== undefined;
   const marketName = selectedMarket?.name;
-  const positionTypeForSide = side === "long" ? PositionType.LONG : PositionType.SHORT;
 
   /** Keep `leverage` (and its inline draft) within the selected market's max. */
   useEffect(() => {
@@ -317,6 +319,16 @@ function OpenPositionForm({ subAccount, sessionKey, solverId, timelockContext, i
     leverage,
     positionTypeForSide,
   ]);
+
+  // With every input present, a null limit quote means the limit price rounds
+  // to 0 at the market's price precision (below one price tick).
+  const limitPriceRoundsToZero =
+    isLimit &&
+    validLimitPrice !== undefined &&
+    selectedMarket !== undefined &&
+    lockedParamsQuery.data !== undefined &&
+    validInitialMargin !== undefined &&
+    limitTradeParams === null;
 
   const tradeParams = isLimit ? limitTradeParams : marketTradeParams;
 
@@ -627,7 +639,11 @@ function OpenPositionForm({ subAccount, sessionKey, solverId, timelockContext, i
                 Mark
               </button>
             }
-            hint="Resting price — the order fills at this price or better."
+            hint={
+              limitPriceRoundsToZero
+                ? "This price rounds to 0 at the market's price precision — enter at least one price tick."
+                : "Resting price — the order fills at this price or better."
+            }
           >
             <Input
               id={`${idPrefix}-limit-price`}
@@ -635,7 +651,7 @@ function OpenPositionForm({ subAccount, sessionKey, solverId, timelockContext, i
               onChange={(event) => setLimitPrice(event.target.value.replace(/[^\d.]/g, ""))}
               placeholder="0.00"
               inputMode="decimal"
-              aria-invalid={limitPrice.length > 0 && validLimitPrice === undefined}
+              aria-invalid={(limitPrice.length > 0 && validLimitPrice === undefined) || limitPriceRoundsToZero}
               data-testid={`${idPrefix}-limit-price`}
             />
           </Field>
@@ -645,7 +661,11 @@ function OpenPositionForm({ subAccount, sessionKey, solverId, timelockContext, i
           <Field
             label="slippage (%)"
             htmlFor={`${idPrefix}-slippage`}
-            hint="Percent tolerance — must be greater than 0."
+            hint={
+              validSlippage !== undefined && validSlippage >= 100
+                ? "At 100% or more this order can fill at twice the mark price or worse — at 2x leverage or more, a fill that far can be liquidated immediately."
+                : slippageHint({ positionType: positionTypeForSide, entry: "open" })
+            }
           >
             <Input
               id={`${idPrefix}-slippage`}
@@ -703,32 +723,31 @@ function OpenPositionForm({ subAccount, sessionKey, solverId, timelockContext, i
         />
       )}
 
-      <EstimatedPricePreview
-        symbolId={selectedMarket ? Number(selectedMarket.symbolId ?? 0) : undefined}
-        solverId={resolvedSolverId}
-        quantity={tradeParams?.quantity}
-        positionType={positionTypeForSide}
-        entry="open"
-        preparedEstimate={
-          !isLimit
-            ? {
-                price: prepareQuery.estimatedOpenPrice,
-                priceWithoutShadow: prepareQuery.estimatedOpenPriceWithoutShadow,
-                status: prepareQuery.isReady ? prepareQuery.data?.openEstimateStatus : undefined,
-              }
-            : undefined
-        }
-        requestPrice={tradeParams?.requestedOpenPrice}
-        markPrice={
-          !isLimit && prepareQuery.isReady && prepareQuery.data?.markPrice !== undefined
-            ? formatUnits(prepareQuery.data.markPrice, 18)
-            : cachedMarkPrice !== undefined
-              ? String(cachedMarkPrice)
-              : undefined
-        }
-        pricePrecision={Number(selectedMarket?.pricePrecision ?? 2)}
-        idPrefix={idPrefix}
-      />
+      {/* The estimate simulates an immediate fill; a resting limit order has none to show. */}
+      {!isLimit ? (
+        <EstimatedPricePreview
+          symbolId={selectedMarket ? Number(selectedMarket.symbolId ?? 0) : undefined}
+          solverId={resolvedSolverId}
+          quantity={tradeParams?.quantity}
+          positionType={positionTypeForSide}
+          entry="open"
+          preparedEstimate={{
+            price: prepareQuery.estimatedOpenPrice,
+            priceWithoutShadow: prepareQuery.estimatedOpenPriceWithoutShadow,
+            status: prepareQuery.isReady ? prepareQuery.data?.openEstimateStatus : undefined,
+          }}
+          tolerance={validSlippage}
+          markPrice={
+            prepareQuery.isReady && prepareQuery.data?.markPrice !== undefined
+              ? formatUnits(prepareQuery.data.markPrice, 18)
+              : cachedMarkPrice !== undefined
+                ? String(cachedMarkPrice)
+                : undefined
+          }
+          pricePrecision={Number(selectedMarket?.pricePrecision ?? 2)}
+          idPrefix={idPrefix}
+        />
+      ) : null}
 
       {/* SDK fee preview — market orders only; a limit order's fee story is priced at its resting price. */}
       {!isLimit ? (

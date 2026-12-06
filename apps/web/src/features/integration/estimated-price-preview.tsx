@@ -21,9 +21,12 @@ interface Props {
   quantity: string | undefined;
   positionType: PositionType;
   entry: EstimatedPriceEntry;
-  /** Slippage-adjusted request price sent to the solver (decimal string). */
-  requestPrice: string | undefined;
-  /** Reference (mark) price the price impact is measured against (decimal string). */
+  /**
+   * The order's slippage percent, sent as the estimate's `tolerance`. The SDK raises
+   * it to 50, so the estimate answers even for a fill beyond the user's slippage.
+   */
+  tolerance: number | undefined;
+  /** Mark price (decimal string): the SDK builds the solver's price limit from it, and price impact is measured against it. */
   markPrice: string | undefined;
   /** The market's `price_precision` — decimals the estimate is shown at. */
   pricePrecision: number;
@@ -35,7 +38,7 @@ interface Props {
 /**
  * Solver-estimated fill price for the current open/close inputs, plus the price
  * impact of that fill versus the mark. Wraps `useEstimatedPrice` (disabled until
- * quantity + request price are set) and `calculatePriceImpact`
+ * quantity + mark price are set) and `calculatePriceImpact`
  * (`(estimated − mark) / mark`). Once inputs are set the row is always shown — a
  * spinner fills the value slot until the solver responds. Open preparation can
  * supply its paired estimate instead, disabling the independent read and exposing
@@ -47,7 +50,7 @@ export function EstimatedPricePreview({
   quantity,
   positionType,
   entry,
-  requestPrice,
+  tolerance,
   markPrice,
   pricePrecision,
   preparedEstimate,
@@ -57,19 +60,20 @@ export function EstimatedPricePreview({
   // Some solvers (e.g. Base's) have no /estimated-price endpoint — never call it
   // and render nothing rather than an eternal spinner.
   const supported = supportsEstimatedPrice(config, { solverId });
-  const enabled = supported && symbolId !== undefined && Boolean(quantity) && Boolean(requestPrice);
+  const enabled = supported && symbolId !== undefined && Boolean(quantity) && Number(markPrice) > 0;
   const query = useEstimatedPrice({
     symbolId: symbolId ?? 0,
     solverId,
     quantity: quantity ?? "",
     positionType,
     entry,
-    price: requestPrice ?? "",
+    markPrice: markPrice ?? "",
+    tolerance,
     query: { enabled: enabled && preparedEstimate === undefined },
   });
 
   // Hidden while the solver lacks the endpoint, or until the caller has a
-  // quantity and a request price.
+  // quantity and a mark price.
   if (!enabled) return null;
 
   const isUpdating =

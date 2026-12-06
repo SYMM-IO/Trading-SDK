@@ -70,6 +70,7 @@ export {
   isGaslessIdempotencyConflictError,
   isGaslessRequestTerminal,
   isUnsubmittedTimelockWalletRejection,
+  isValidSlippage,
   isolationTypeForSide,
   parseGaslessErrorDetail,
   supportsEstimatedPrice,

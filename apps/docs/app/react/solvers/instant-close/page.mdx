@@ -111,6 +111,8 @@ bulk.mutate({
 
 `mutation.data` is `{ count, success: true }` once the solver accepts the batch. A solver rejection fails the whole batch; retry with fewer orders.
 
+Both close hooks reject a slippage the side can't use before any request — a LONG close needs it below 100 (`INVALID_SLIPPAGE`) — and a mark below one price tick, whose close price rounds to 0 at the market's precision (`PRICE_ROUNDS_TO_ZERO`). A LONG close floor that only falls below one tick signs one tick. Validate the input as the user types with [`isValidSlippage`](../#isvalidslippage); the [core close docs](/core/solvers/instant-close#prepareinstantcloseparams) cover the rules.
+
 ## Delegation preflight
 
 Every close hook — `useInstantCloseAuto`, `useLimitCloseAuto`, `useInstantClose`, the bulk pair, and [`useCloseQuoteGroup`](../../quotes#useclosequotegroup) — checks before signing that the key holds the `requestToClosePosition` delegation, on the VA's parent sub-account. A key without it fails with a `SymmioRequestError` whose `code` is `INSTANT_SIGNER_NOT_DELEGATED`, before anything is signed or sent (a group close reports it in its summary's `error`). Pass `preflightDelegation: false` when your UI already gates the close on delegation. See [Delegation preflight](../../../core/solvers/instant-close#delegation-preflight).

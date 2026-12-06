@@ -108,6 +108,78 @@ describe("getEstimatedPrice", () => {
     expect(await getEstimatedPrice(config, OPEN_LONG)).toEqual({ estimatedPrice: "0" });
   });
 
+  describe("markPrice + tolerance", () => {
+    const AT_MARK = { symbolId: 1, quantity: "1", entry: "open" as const, markPrice: "100" };
+
+    it("sends the mark moved by the default 50% in the order's direction", async () => {
+      estimatedPriceRequest.mockResolvedValue({ data: { price: "101" } });
+
+      await getEstimatedPrice(config, { ...AT_MARK, positionType: PositionType.LONG });
+      expect(estimatedPriceRequest).toHaveBeenLastCalledWith(
+        expect.objectContaining({ price: "150", position_type: "long", entry: "open" }),
+        expect.anything(),
+      );
+
+      await getEstimatedPrice(config, { ...AT_MARK, positionType: PositionType.SHORT });
+      expect(estimatedPriceRequest).toHaveBeenLastCalledWith(
+        expect.objectContaining({ price: "50" }),
+        expect.anything(),
+      );
+    });
+
+    it("raises a tolerance below 50 and uses a higher one as given", async () => {
+      estimatedPriceRequest.mockResolvedValue({ data: { price: "101" } });
+
+      await getEstimatedPrice(config, { ...AT_MARK, positionType: PositionType.LONG, tolerance: 5 });
+      expect(estimatedPriceRequest).toHaveBeenLastCalledWith(
+        expect.objectContaining({ price: "150" }),
+        expect.anything(),
+      );
+
+      await getEstimatedPrice(config, { ...AT_MARK, positionType: PositionType.SHORT, tolerance: 60 });
+      expect(estimatedPriceRequest).toHaveBeenLastCalledWith(
+        expect.objectContaining({ price: "40" }),
+        expect.anything(),
+      );
+
+      await getEstimatedPrice(config, { ...AT_MARK, positionType: PositionType.LONG, tolerance: 150 });
+      expect(estimatedPriceRequest).toHaveBeenLastCalledWith(
+        expect.objectContaining({ price: "250" }),
+        expect.anything(),
+      );
+    });
+
+    it("prices a close in the close direction: a long close sells below mark", async () => {
+      estimatedPriceRequest.mockResolvedValue({ data: { price: "99" } });
+
+      await getEstimatedPrice(config, { ...AT_MARK, entry: "close", positionType: PositionType.LONG, tolerance: 80 });
+      expect(estimatedPriceRequest).toHaveBeenLastCalledWith(
+        expect.objectContaining({ price: "20", entry: "close" }),
+        expect.anything(),
+      );
+    });
+
+    it("rejects an invalid tolerance or mark before any request", async () => {
+      await expect(
+        getEstimatedPrice(config, { ...AT_MARK, positionType: PositionType.SHORT, tolerance: 100 }),
+      ).rejects.toMatchObject({ code: "INVALID_TOLERANCE" });
+      await expect(
+        getEstimatedPrice(config, { ...AT_MARK, positionType: PositionType.LONG, markPrice: "0" }),
+      ).rejects.toMatchObject({ code: "INVALID_MARK_PRICE" });
+      expect(estimatedPriceRequest).not.toHaveBeenCalled();
+    });
+
+    it("keeps the deprecated raw price unchanged on the wire", async () => {
+      estimatedPriceRequest.mockResolvedValue({ data: { price: "1" } });
+
+      await getEstimatedPrice(config, { ...OPEN_LONG, price: "1.01" });
+      expect(estimatedPriceRequest).toHaveBeenLastCalledWith(
+        expect.objectContaining({ price: "1.01" }),
+        expect.anything(),
+      );
+    });
+  });
+
   it("throws a SymmError for an unsupported chain", async () => {
     await expect(getEstimatedPrice(config, { ...OPEN_LONG, chainId: 1 })).rejects.toBeInstanceOf(SymmError);
   });

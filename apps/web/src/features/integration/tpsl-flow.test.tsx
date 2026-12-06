@@ -133,3 +133,13 @@ test("delete waits while a submit is in flight", async () => {
   await waitFor(() => expect(screen.getByTestId("tpsl-status")).toBeDefined());
   expect((screen.getByTestId("tpsl-delete-take_profit") as HTMLButtonElement).disabled).toBe(false);
 });
+
+test("a long position's TP/SL slippage must stay below 100", () => {
+  mount();
+  const slippage = document.getElementById("tpsl-slippage") as HTMLInputElement;
+  fireEvent.change(slippage, { target: { value: "100" } });
+  expect(slippage.getAttribute("aria-invalid")).toBe("true");
+  fireEvent.change(slippage, { target: { value: "99" } });
+  expect(slippage.getAttribute("aria-invalid")).toBe("false");
+  expect(screen.getByText(/Below 100 for a long/)).toBeDefined();
+});
