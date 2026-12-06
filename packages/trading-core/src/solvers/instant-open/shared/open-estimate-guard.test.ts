@@ -7,12 +7,7 @@ const getEstimatedPrice = vi.hoisted(() => vi.fn());
 
 vi.mock("../../estimated-price/get-estimated-price", () => ({ getEstimatedPrice }));
 
-import {
-  assertOpenEstimateWithinSlippage,
-  assertValidSlippage,
-  deriveAutoSlippage,
-  fetchOpenEstimatePrice,
-} from "./open-estimate-guard";
+import { assertOpenEstimateWithinSlippage, deriveAutoSlippage, fetchOpenEstimatePrice } from "./open-estimate-guard";
 
 const config = {} as Config;
 
@@ -24,16 +19,6 @@ const PARAMS = {
   markPrice: "100",
   slippage: 5,
 };
-
-describe("assertValidSlippage", () => {
-  it.each([0, 1, 5, 99.9])("accepts %s", (slippage) => {
-    expect(() => assertValidSlippage(slippage)).not.toThrow();
-  });
-
-  it.each([Number.NaN, Number.POSITIVE_INFINITY, -1, 100, 150])("rejects %s with INVALID_SLIPPAGE", (slippage) => {
-    expect(() => assertValidSlippage(slippage)).toThrow(/Invalid slippage/);
-  });
-});
 
 describe("assertOpenEstimateWithinSlippage", () => {
   beforeEach(() => {
@@ -64,17 +49,21 @@ describe("assertOpenEstimateWithinSlippage", () => {
     await expect(assertOpenEstimateWithinSlippage(config, PARAMS)).rejects.toThrow(/slippage tolerance/);
   });
 
-  it("asks with a wide fixed request bound, not the user's slippage (LONG above, SHORT below mark)", async () => {
+  it("asks at the mark with the user's slippage as the tolerance, on either side", async () => {
     getEstimatedPrice.mockResolvedValue({ estimatedPrice: "100" });
 
     await assertOpenEstimateWithinSlippage(config, PARAMS);
     expect(getEstimatedPrice).toHaveBeenLastCalledWith(
       config,
-      expect.objectContaining({ price: "150", entry: "open" }),
+      expect.objectContaining({ markPrice: "100", tolerance: 5, entry: "open", positionType: PositionType.LONG }),
     );
+    expect(getEstimatedPrice.mock.lastCall?.[1]).not.toHaveProperty("price");
 
-    await assertOpenEstimateWithinSlippage(config, { ...PARAMS, positionType: PositionType.SHORT });
-    expect(getEstimatedPrice).toHaveBeenLastCalledWith(config, expect.objectContaining({ price: "50" }));
+    await assertOpenEstimateWithinSlippage(config, { ...PARAMS, positionType: PositionType.SHORT, slippage: 60 });
+    expect(getEstimatedPrice).toHaveBeenLastCalledWith(
+      config,
+      expect.objectContaining({ markPrice: "100", tolerance: 60, positionType: PositionType.SHORT }),
+    );
   });
 
   it("skips the gate when the estimate request fails", async () => {
@@ -107,11 +96,24 @@ describe("fetchOpenEstimatePrice", () => {
     getEstimatedPrice.mockReset();
   });
 
-  it("returns the solver's estimate, requested with the wide fixed bound", async () => {
+  it("returns the solver's estimate, requested at the mark with the slippage tolerance", async () => {
     getEstimatedPrice.mockResolvedValue({ estimatedPrice: "101.5" });
 
     await expect(fetchOpenEstimatePrice(config, PARAMS)).resolves.toBe("101.5");
-    expect(getEstimatedPrice).toHaveBeenCalledWith(config, expect.objectContaining({ price: "150", entry: "open" }));
+    expect(getEstimatedPrice).toHaveBeenCalledWith(
+      config,
+      expect.objectContaining({ markPrice: "100", tolerance: 5, entry: "open" }),
+    );
+  });
+
+  it("leaves the tolerance to its default when auto slippage has none yet", async () => {
+    getEstimatedPrice.mockResolvedValue({ estimatedPrice: "101.5" });
+
+    await fetchOpenEstimatePrice(config, { ...PARAMS, slippage: undefined });
+    expect(getEstimatedPrice).toHaveBeenCalledWith(
+      config,
+      expect.objectContaining({ markPrice: "100", tolerance: undefined }),
+    );
   });
 
   it("returns undefined on a request failure", async () => {

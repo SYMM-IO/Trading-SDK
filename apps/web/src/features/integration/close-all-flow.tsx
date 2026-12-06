@@ -2,6 +2,7 @@
 
 import { ResultError, ResultNote } from "@/components/result";
 import { useSessionKey } from "@/features/session-keys/use-session-key";
+import { parseSlippage } from "@/lib/slippage";
 import {
   getPartyAOpenPositionsQueryOptions,
   NotificationType,
@@ -195,7 +196,17 @@ export function CloseAllFlow({ owner, subAccount, subAccountName, onSelectSubAcc
 
   const hasSelection = selected.size > 0;
   const slippageNumber = Number(slippage);
-  const validSlippage = Number.isFinite(slippageNumber) && slippageNumber > 0;
+  // One slippage applies to every selected position: a long close sells, so
+  // its price limit reaches 0 at 100%; a short close has no upper bound.
+  const validSlippage = useMemo(
+    () =>
+      Number.isFinite(slippageNumber) &&
+      slippageNumber > 0 &&
+      rows
+        .filter((row) => selected.has(rowKey(row)))
+        .every((row) => parseSlippage(slippage, { positionType: row.positionType, entry: "close" }) !== undefined),
+    [rows, selected, slippage, slippageNumber],
+  );
   const canSubmit =
     hasSelection && validSlippage && !mutation.isPending && delegationActive && sessionKey !== undefined;
 
@@ -690,6 +701,7 @@ function PickerStep({
           aria-invalid={!slippageValid}
           data-testid="close-all-slippage"
         />
+        <span className="text-muted-foreground text-[0.7rem]">Below 100 when a long is selected.</span>
       </div>
 
       <Button

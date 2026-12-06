@@ -1,4 +1,5 @@
 import { parseEther, RoundingMode, toDecimal } from "@symmio/utils/decimal";
+import { isValidSlippage, toBoundPrice } from "../../../shared/utils/slippage-bounds";
 import { calculateSolverCloseFee } from "../../shared/solver-close-fee";
 import { PositionType } from "./types";
 
@@ -95,7 +96,9 @@ export interface CalculateTradeParamsReturnType {
  * Pure trade-parameters calculator for lowcap MARKET orders.
  *
  * Steps:
- * 1. `requestedOpenPrice = markPrice × (1 ± slippage/100)` trimmed to `pricePrecision`.
+ * 1. `requestedOpenPrice = markPrice × (1 ± slippage/100)` rounded down to
+ *    `pricePrecision` — above mark for a LONG, below for a SHORT. A SHORT
+ *    floor that falls below one price tick signs one tick instead of 0.
  * 2. `quantityBasic = userInput / markPrice` (when `inputField === "PRICE"`) or
  *    `userInput` (when `inputField === "TOKEN"`) trimmed to `quantityPrecision`.
  *    Sized at the raw mark price, never the slippage-adjusted bound: `V × L` of
@@ -106,7 +109,10 @@ export interface CalculateTradeParamsReturnType {
  * 5. `quantity = quantityBasic × leverage` trimmed to `quantityPrecision`.
  * 6. `notional = notionalBasic × leverage`.
  *
- * @returns `null` when `markPrice` is zero/NaN or `userInput` is invalid.
+ * @returns `null` when `markPrice` is zero/NaN, `userInput` is invalid,
+ *   `slippage` is not a valid open limit for the side (see `isValidSlippage`: a
+ *   SHORT needs it below 100), or the mark is below one price tick, so
+ *   `requestedOpenPrice` would round to 0 at `pricePrecision`.
  */
 export function calculateTradeParams(
   parameters: CalculateTradeParamsParameters,
@@ -136,9 +142,10 @@ export function calculateTradeParams(
   }
   if (!markPriceDec.isFinite() || markPriceDec.lte(0) || !userInputDec.isFinite() || userInputDec.lte(0)) return null;
 
-  const signedSlippage = positionType === PositionType.SHORT ? slippage : -slippage;
-  const slippageFactor = toDecimal(100 - signedSlippage).div(100);
-  const requestedOpenPrice = markPriceDec.times(slippageFactor).toFixed(pricePrecision, RoundingMode.ROUND_DOWN);
+  const order = { positionType, entry: "open" } as const;
+  if (!isValidSlippage(slippage, order)) return null;
+  const requestedOpenPrice = toBoundPrice({ ...order, reference: markPrice, slippage, pricePrecision });
+  if (!toDecimal(requestedOpenPrice).gt(0)) return null;
 
   const quantityBasic =
     inputField === "PRICE"
@@ -513,32 +520,38 @@ export interface CalculateAvailableInstantOpenMarginParameters {
    * open fee only. Kept as an optional field so existing callers still compile.
    */
   closeFee?: bigint;
-  /** Slippage as an 18-decimal fraction (5% → `5n * 10n ** 16n`). */
+  /** Slippage as an 18-decimal fraction (5% → `5n * 10n ** 16n`). A negative value counts as 0. */
   slippageFractionWei: bigint;
   /** Requested leverage (integer ≥ 1). */
   leverage: number;
-  /** LONG skips the slippage cap; SHORT applies it. */
+  /** Position side. Both sides shave for slippage, in opposite directions. */
   positionType: PositionType;
 }
 
 /**
  * Maximum initial margin an instant open can spend. Shaves the raw available
- * balance for the **open** fee (charged on the leveraged notional) and — for
- * SHORT only — a worst-case slippage-fill buffer. Pure `bigint`; clamps to `0n`.
+ * balance for the **open** fee (charged on the leveraged notional) and for the
+ * slippage limit. Pure `bigint`; clamps to `0n`.
  *
  * ```text
  * available = balance
- *           × max(0, 1 − slippageFactor)                 // SHORT: slippage, LONG: 0
+ *           × slippageMultiplier          // LONG: 1 / (1 + s)   SHORT: max(0, 1 − s)
  *           × max(0, 1 − leverage × openFee)
  * ```
  *
  * The close fee is **not** shaved: it is charged at close from the position, not
  * reserved from the open budget, so reserving it here would understate the max.
  *
- * A SHORT's `requestOpenPrice = markPrice × (1 − s)` is a contract FLOOR: a fill
- * above it rescales the signed locks by up to `1 / (1 − s)`, so capping usable
- * balance at `balance × (1 − s)` covers that growth. A LONG's request price is a
- * ceiling, so fills can only shrink the locks and need no cap.
+ * A LONG's locks are signed at `requestedOpenPrice = markPrice × (1 + s)` while
+ * its quantity is sized at mark, so the margin it funds when sending grows by
+ * `1 + s` — 2.5× at 150% slippage. Dividing the balance by `1 + s` keeps that
+ * funding within the balance; a fill below the limit shrinks the locks
+ * afterwards and the excess stays in the VA as free margin. A SHORT's
+ * `requestedOpenPrice = markPrice × (1 − s)` is a contract FLOOR: a fill above
+ * it rescales the signed locks by up to `1 / (1 − s)`, so capping usable
+ * balance at `balance × (1 − s)` covers that growth. Both shaves assume the
+ * locked percents sum to 100% of the margin; markets whose percents sum lower
+ * leave headroom.
  *
  * @returns spendable margin in 18-decimal wei.
  * @example
@@ -555,17 +568,17 @@ export interface CalculateAvailableInstantOpenMarginParameters {
 export function calculateAvailableInstantOpenMargin(parameters: CalculateAvailableInstantOpenMarginParameters): bigint {
   const { balance, openFee, slippageFractionWei, leverage, positionType } = parameters;
   const ONE_E18 = 10n ** 18n;
+  const slippage = slippageFractionWei > 0n ? slippageFractionWei : 0n;
 
-  const slippageMultiplier =
+  const afterSlippage =
     positionType === PositionType.SHORT
-      ? slippageFractionWei >= ONE_E18
+      ? slippage >= ONE_E18
         ? 0n
-        : ONE_E18 - slippageFractionWei
-      : ONE_E18;
+        : (balance * (ONE_E18 - slippage)) / ONE_E18
+      : (balance * ONE_E18) / (ONE_E18 + slippage);
 
   const leverageScaled = BigInt(leverage) * openFee;
   const feeMultiplier = leverageScaled >= ONE_E18 ? 0n : ONE_E18 - leverageScaled;
 
-  const afterSlippage = (balance * slippageMultiplier) / ONE_E18;
   return (afterSlippage * feeMultiplier) / ONE_E18;
 }

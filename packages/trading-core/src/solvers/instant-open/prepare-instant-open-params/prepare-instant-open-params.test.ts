@@ -22,10 +22,13 @@ vi.mock("./resolvers", () => ({
   resolveSolverInfo,
 }));
 vi.mock("../shared/open-estimate-guard", () => ({
-  assertValidSlippage,
   assertOpenEstimateWithinSlippage,
   fetchOpenEstimatePrice,
   deriveAutoSlippage,
+}));
+vi.mock("../../../shared/utils/slippage-bounds", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../shared/utils/slippage-bounds")>()),
+  assertValidSlippage,
 }));
 
 import { prepareInstantOpenParams } from "./prepare-instant-open-params";
@@ -209,7 +212,7 @@ describe("prepareInstantOpenParams", () => {
 
     await prepareInstantOpenParams(config, PARAMS);
 
-    expect(assertValidSlippage).toHaveBeenCalledWith(1);
+    expect(assertValidSlippage).toHaveBeenCalledWith(1, { positionType: PARAMS.positionType, entry: "open" });
     // margin 100 × leverage 2 / mark 64790.2 → leveraged quantity 0.002
     expect(assertOpenEstimateWithinSlippage).toHaveBeenCalledWith(
       config,
@@ -353,7 +356,7 @@ describe("prepareInstantOpenParams", () => {
 
     expect(fetchOpenEstimatePrice).toHaveBeenCalledTimes(1);
     expect(deriveAutoSlippage).not.toHaveBeenCalled();
-    expect(assertValidSlippage).toHaveBeenCalledWith(1);
+    expect(assertValidSlippage).toHaveBeenCalledWith(1, { positionType: PARAMS.positionType, entry: "open" });
   });
 
   describe("full-balance funding", () => {
@@ -548,5 +551,63 @@ describe("prepareInstantOpenParams", () => {
     // settlement loss (LONG): (65000 − 64790.2) × 0.002 = 0.4196
     // margin = 65.4381 + 0.1308762 + 0.4196 = 65.9885762
     expect(result.margin?.amount).toBe(65_988_576_200_000_000_000n);
+  });
+
+  describe("slippage bounds", () => {
+    it("asks the open estimate at the user's slippage, which the estimate raises to its 50% floor", async () => {
+      await prepareInstantOpenParams(config, { ...PARAMS, slippage: 60 });
+
+      expect(fetchOpenEstimatePrice).toHaveBeenCalledWith(config, expect.objectContaining({ slippage: 60 }));
+    });
+
+    it("signs a LONG open past 100% above mark", async () => {
+      const result = await prepareInstantOpenParams(config, { ...PARAMS, slippage: 150 });
+
+      // 64790.2 × 2.5 = 161975.5
+      expect(result.order.price).toBe(161_975_500_000_000_000_000_000n);
+    });
+
+    it("signs one tick for a SHORT open whose floor falls below it (mark 0.08, 99.99%, precision 4)", async () => {
+      resolveMarket.mockResolvedValue({ name: "LOWUSDT", pricePrecision: 4, quantityPrecision: 3 });
+      resolveMarkPrice.mockResolvedValue("0.08");
+
+      const result = await prepareInstantOpenParams(config, {
+        ...PARAMS,
+        positionType: PositionType.SHORT,
+        slippage: 99.99,
+      });
+
+      expect(result.order.price).toBe(100_000_000_000_000n); // 0.0001
+    });
+
+    it("rejects a SHORT open when the mark is below one price tick, before the estimate", async () => {
+      resolveMarket.mockResolvedValue({ name: "LOWUSDT", pricePrecision: 4, quantityPrecision: 3 });
+      resolveMarkPrice.mockResolvedValue("0.00004");
+
+      await expect(
+        prepareInstantOpenParams(config, { ...PARAMS, positionType: PositionType.SHORT, slippage: 5 }),
+      ).rejects.toMatchObject({ code: "PRICE_ROUNDS_TO_ZERO" });
+      expect(fetchOpenEstimatePrice).not.toHaveBeenCalled();
+    });
+
+    it("rejects a LONG open when the mark is below one price tick", async () => {
+      resolveMarket.mockResolvedValue({ name: "LOWUSDT", pricePrecision: 4, quantityPrecision: 3 });
+      resolveMarkPrice.mockResolvedValue("0.00004");
+
+      await expect(prepareInstantOpenParams(config, { ...PARAMS, slippage: 5 })).rejects.toMatchObject({
+        code: "PRICE_ROUNDS_TO_ZERO",
+      });
+    });
+
+    it("checks the derived auto slippage too", async () => {
+      resolveMarket.mockResolvedValue({ name: "LOWUSDT", pricePrecision: 4, quantityPrecision: 3 });
+      resolveMarkPrice.mockResolvedValue("0.08");
+      fetchOpenEstimatePrice.mockResolvedValue("0.001");
+      deriveAutoSlippage.mockReturnValue(100);
+
+      await expect(
+        prepareInstantOpenParams(config, { ...PARAMS, positionType: PositionType.SHORT, slippage: undefined }),
+      ).rejects.toMatchObject({ code: "INVALID_SLIPPAGE" });
+    });
   });
 });

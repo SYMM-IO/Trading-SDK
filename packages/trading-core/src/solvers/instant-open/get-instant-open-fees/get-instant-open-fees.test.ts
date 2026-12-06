@@ -171,6 +171,45 @@ describe("getInstantOpenFees", () => {
     expect(resolveMarket).not.toHaveBeenCalled();
   });
 
+  it("throws INVALID_SLIPPAGE for a SHORT at 100% before any fetch", async () => {
+    await expect(
+      getInstantOpenFees(config, { ...PARAMS, positionType: PositionType.SHORT, slippage: 100 }),
+    ).rejects.toMatchObject({ code: "INVALID_SLIPPAGE" });
+    expect(resolveMarket).not.toHaveBeenCalled();
+  });
+
+  it("asks the open estimate at the user's slippage", async () => {
+    await getInstantOpenFees(config, { ...PARAMS, slippage: 60 });
+
+    expect(fetchOpenEstimatePrice).toHaveBeenCalledWith(config, expect.objectContaining({ slippage: 60 }));
+  });
+
+  it("previews a LONG past 100% at its requested price", async () => {
+    const fees = await getInstantOpenFees(config, { ...PARAMS, slippage: 150 });
+
+    // quantity = 100×2/100 = 2; requestedOpenPrice = 250.00; notional = 2 × 250 = 500
+    expect(fees.notional).toBe("500");
+  });
+
+  it("throws PRICE_ROUNDS_TO_ZERO for a SHORT when the mark is below one price tick", async () => {
+    resolveMarket.mockResolvedValue({ name: "TEST", pricePrecision: 4, quantityPrecision: 3 });
+    resolveMarkPrice.mockResolvedValue("0.00004");
+
+    await expect(
+      getInstantOpenFees(config, { ...PARAMS, positionType: PositionType.SHORT, slippage: 5 }),
+    ).rejects.toMatchObject({ code: "PRICE_ROUNDS_TO_ZERO" });
+    expect(fetchOpenEstimatePrice).not.toHaveBeenCalled();
+  });
+
+  it("prices a SHORT whose floor falls below one tick at one tick: mark 0.08, 99.99%, precision 4", async () => {
+    resolveMarket.mockResolvedValue({ name: "TEST", pricePrecision: 4, quantityPrecision: 3 });
+    resolveMarkPrice.mockResolvedValue("0.08");
+
+    await expect(
+      getInstantOpenFees(config, { ...PARAMS, positionType: PositionType.SHORT, slippage: 99.99 }),
+    ).resolves.toBeDefined();
+  });
+
   describe("full-balance funding", () => {
     const FUND_PARAMS = {
       chainId: PARAMS.chainId,

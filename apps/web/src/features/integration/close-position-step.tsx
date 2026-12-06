@@ -2,6 +2,7 @@
 
 import { Field } from "@/components/field";
 import { ResultError, ResultNote, ResultSuccess } from "@/components/result";
+import { parseSlippage, slippageHint } from "@/lib/slippage";
 import type { SolverId } from "@symmio/trading-core";
 import {
   calculateClosePrice,
@@ -115,7 +116,8 @@ export function ClosePositionStep({
   const isLimit = supportsLimit && orderType === "limit";
 
   const validQuantity = parsePositiveNumber(quantity);
-  const validSlippage = parsePositiveNumber(slippage);
+  // A long close sells, so its price limit reaches 0 at 100% slippage; a short close has no upper bound.
+  const validSlippage = parseSlippage(slippage, { positionType: position.positionType, entry: "close" });
   const validLimitPrice = parsePositiveNumber(limitPrice);
 
   const cachedMarkPrice = priceQuery.markPrice ?? undefined;
@@ -146,6 +148,28 @@ export function ClosePositionStep({
       pricePrecision: Number(market.pricePrecision ?? 0),
     });
   }, [market, cachedMarkPrice, validSlippage, position.positionType]);
+
+  // With a valid slippage and a live mark, a null close price means the mark is
+  // below one price tick, so the close price rounds to 0 at the market's
+  // precision (a long close floor below one tick otherwise signs one tick). A
+  // limit price below one tick rounds to 0 too.
+  const closePriceRoundsToZero =
+    !isLimit &&
+    validSlippage !== undefined &&
+    market !== undefined &&
+    cachedMarkPrice !== undefined &&
+    Number(cachedMarkPrice) > 0 &&
+    closePrice === null;
+  const limitPriceRoundsToZero =
+    isLimit &&
+    validLimitPrice !== undefined &&
+    market !== undefined &&
+    calculateClosePrice({
+      markPrice: limitPrice,
+      slippage: 0,
+      positionType: position.positionType,
+      pricePrecision: Number(market.pricePrecision ?? 0),
+    }) === null;
 
   // Price the previews use: the user's resting price for a limit close, else the
   // slippage-adjusted market close price.
@@ -179,7 +203,9 @@ export function ClosePositionStep({
   const mutation = useInstantCloseAuto();
   const limitMutation = useLimitCloseAuto();
   const activeMutation = isLimit ? limitMutation : mutation;
-  const priceReady = isLimit ? validLimitPrice !== undefined : validSlippage !== undefined;
+  const priceReady = isLimit
+    ? validLimitPrice !== undefined && !limitPriceRoundsToZero
+    : validSlippage !== undefined && !closePriceRoundsToZero;
   const canSubmit = Boolean(
     market &&
     marketName &&
@@ -322,7 +348,11 @@ export function ClosePositionStep({
               Mark
             </button>
           }
-          hint="The resting price the close order fills at — no slippage."
+          hint={
+            limitPriceRoundsToZero
+              ? "This price rounds to 0 at the market's price precision — enter at least one price tick."
+              : "The resting price the close order fills at — no slippage."
+          }
         >
           <Input
             id={`${idPrefix}-limit-price`}
@@ -330,12 +360,20 @@ export function ClosePositionStep({
             onChange={(event) => setLimitPrice(event.target.value.replace(/[^\d.]/g, ""))}
             placeholder="0.00"
             inputMode="decimal"
-            aria-invalid={limitPrice.length > 0 && validLimitPrice === undefined}
+            aria-invalid={(limitPrice.length > 0 && validLimitPrice === undefined) || limitPriceRoundsToZero}
             data-testid={`${idPrefix}-limit-price`}
           />
         </Field>
       ) : (
-        <Field label="slippage (%)" htmlFor={`${idPrefix}-slippage`} hint="Percent tolerance — must be greater than 0.">
+        <Field
+          label="slippage (%)"
+          htmlFor={`${idPrefix}-slippage`}
+          hint={
+            closePriceRoundsToZero
+              ? "The mark price is below one price tick for this market — the close price rounds to 0."
+              : slippageHint({ positionType: position.positionType, entry: "close" })
+          }
+        >
           <Input
             id={`${idPrefix}-slippage`}
             value={slippage}
@@ -343,7 +381,7 @@ export function ClosePositionStep({
             placeholder="5"
             inputMode="decimal"
             min={0}
-            aria-invalid={slippage.length > 0 && validSlippage === undefined}
+            aria-invalid={(slippage.length > 0 && validSlippage === undefined) || closePriceRoundsToZero}
             data-testid={`${idPrefix}-slippage`}
           />
         </Field>
@@ -359,16 +397,19 @@ export function ClosePositionStep({
         />
       ) : null}
 
-      <EstimatedPricePreview
-        symbolId={Number(position.symbolId)}
-        quantity={validQuantity !== undefined ? String(validQuantity) : undefined}
-        positionType={position.positionType}
-        entry="close"
-        requestPrice={previewClosePrice ?? undefined}
-        markPrice={cachedMarkPrice !== undefined ? String(cachedMarkPrice) : undefined}
-        pricePrecision={Number(market?.pricePrecision ?? 2)}
-        idPrefix={idPrefix}
-      />
+      {/* The estimate simulates an immediate fill; a resting limit close has none to show. */}
+      {!isLimit ? (
+        <EstimatedPricePreview
+          symbolId={Number(position.symbolId)}
+          quantity={validQuantity !== undefined ? String(validQuantity) : undefined}
+          positionType={position.positionType}
+          entry="close"
+          tolerance={validSlippage}
+          markPrice={cachedMarkPrice !== undefined ? String(cachedMarkPrice) : undefined}
+          pricePrecision={Number(market?.pricePrecision ?? 2)}
+          idPrefix={idPrefix}
+        />
+      ) : null}
 
       {violations.length > 0 ? <ViolationsPanel violations={violations} idPrefix={idPrefix} /> : null}
 

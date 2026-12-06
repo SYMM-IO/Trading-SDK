@@ -157,3 +157,13 @@ test.each(["loading", "failed", "stale after failure"] as const)(
     }
   },
 );
+
+test("a long position's TP/SL slippage must stay below 100", () => {
+  mount();
+  const slippage = document.getElementById("tpsl-slippage") as HTMLInputElement;
+  fireEvent.change(slippage, { target: { value: "100" } });
+  expect(slippage.getAttribute("aria-invalid")).toBe("true");
+  fireEvent.change(slippage, { target: { value: "99" } });
+  expect(slippage.getAttribute("aria-invalid")).toBe("false");
+  expect(screen.getByText(/Below 100 for a long/)).toBeDefined();
+});

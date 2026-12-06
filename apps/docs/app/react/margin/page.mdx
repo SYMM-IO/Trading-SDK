@@ -58,7 +58,7 @@ interface UseAccountMarginRiskReturnType {
 
 ## `useAvailableInstantOpenMargin`
 
-The maximum **initial margin** an instant open can spend for an account on a market — the raw available balance shaved for the **open fee** (on the leveraged notional) and, for SHORT, a worst-case slippage fill. The close fee is **not** shaved — the contract charges it at close from the position (see [Fees at close](../solvers/instant-close#fees-at-close)), not at open. Use this only for an initial-margin input.
+The maximum **initial margin** an instant open can spend for an account on a market — the raw available balance shaved for the **open fee** (on the leveraged notional) and for the **slippage limit** on both sides. The close fee is **not** shaved — the contract charges it at close from the position (see [Fees at close](../solvers/instant-close#fees-at-close)), not at open. Use this only for an initial-margin input.
 
 Under the hood it composes [`useAccountBalanceOf`](../account-layer#useaccountbalanceof) (with `live: true`) + [`useFeeForUser`](../fees#usefeeforuser) and feeds them to the pure core function [`calculateAvailableInstantOpenMargin`](../../core/solvers/instant-open#calculateavailableinstantopenmargin). Because the balance read is live, the result **refetches automatically when an open/close settles on-chain** — the `Max` chip stays fresh with no extra wiring.
 
@@ -85,7 +85,7 @@ const { availableMargin, availableMarginWei } = useAvailableInstantOpenMargin({
 | `account`      | `Address?`          | `undefined`    | SubAccount to spend margin from. Idle until set.      |
 | `symbolId`     | `bigint \| number?` | `undefined`    | Market symbol id, for the fee lookup. Idle until set. |
 | `leverage`     | `number`            | —              | Requested leverage (integer ≥ 1).                     |
-| `positionType` | `PositionType`      | —              | `LONG` skips the slippage cap; `SHORT` applies it.    |
+| `positionType` | `PositionType`      | —              | Side; sets the slippage shave (see below).            |
 | `slippage`     | `number`            | —              | Slippage percent, e.g. `5`.                           |
 | `chainId`      | `number?`           | config default | Optional chain override.                              |
 | `config`       | `Config?`           | provider value | Optional config override.                             |
@@ -108,9 +108,10 @@ interface UseAvailableInstantOpenMarginReturnType {
 ```
 
 <Callout type="info">
-  The shave formula: `available = balance × max(0, 1 − slippageFactor) × max(0, 1 − leverage × openFee)`, where
-  `slippageFactor = slippage` on SHORT and `0` on LONG. Only the open fee is shaved — the close fee is charged at close
-  from the position. See
+  The shave formula: `available = balance × slippageMultiplier × max(0, 1 − leverage × openFee)`, where
+  `slippageMultiplier` is `1 / (1 + slippage)` on LONG — its locks are signed at `mark × (1 + slippage)`, 2.5× at 150% —
+  and `max(0, 1 − slippage)` on SHORT. Only the open fee is shaved — the close fee is charged at close from the
+  position. See
   [`calculateAvailableInstantOpenMargin`](../../core/solvers/instant-open#calculateavailableinstantopenmargin) for the
   framework-agnostic function and the reasoning behind each shave.
 </Callout>

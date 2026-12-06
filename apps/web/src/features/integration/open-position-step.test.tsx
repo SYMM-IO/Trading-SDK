@@ -210,3 +210,18 @@ for (const context of ["wallet", "account", "session", "deployment", "solver", "
     expect(mock.attach).not.toHaveBeenCalled();
   });
 }
+
+test("a long open accepts slippage past 100 with a warning; a short open rejects 100", () => {
+  render(<OpenPositionStep {...props} />);
+  const slippage = screen.getByTestId("instant-open-slippage");
+  fireEvent.change(slippage, { target: { value: "150" } });
+  expect(slippage.getAttribute("aria-invalid")).toBe("false");
+  expect(screen.getByText(/liquidated immediately/)).toBeDefined();
+
+  fireEvent.click(screen.getByTestId("instant-open-side-short"));
+  expect(screen.getByTestId("instant-open-slippage").getAttribute("aria-invalid")).toBe("true");
+  expect(screen.getByText(/greater than 0 and below 100/)).toBeDefined();
+
+  fireEvent.change(screen.getByTestId("instant-open-slippage"), { target: { value: "99" } });
+  expect(screen.getByTestId("instant-open-slippage").getAttribute("aria-invalid")).toBe("false");
+});

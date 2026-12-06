@@ -2,6 +2,7 @@
 
 import { ResultError, ResultNote } from "@/components/result";
 import { useSessionKey } from "@/features/session-keys/use-session-key";
+import { isSlippageBelow100Only, parseSlippage } from "@/lib/slippage";
 import {
   PositionType,
   REQUEST_TO_CLOSE_POSITION_SELECTOR,
@@ -598,7 +599,9 @@ export function SetTpSlStep({
   }, [tpPrice, slPrice, tpslConfig.data, openedPriceDecimal, position.positionType, pricePrecision]);
 
   const slippageNumber = Number(slippage);
-  const validSlippage = Number.isFinite(slippageNumber) && slippageNumber > 0;
+  // A TP/SL leg closes the position: a long's leg sells, so its price limit
+  // reaches 0 at 100% slippage; a short's has no upper bound.
+  const validSlippage = parseSlippage(slippage, { positionType: position.positionType, entry: "close" }) !== undefined;
 
   // Compare current inputs against the last confirmed snapshot per side.
   // A side is "dirty" only when the user actually changed something on it —
@@ -779,7 +782,12 @@ export function SetTpSlStep({
           className="w-24"
           aria-invalid={!validSlippage}
         />
-        <span className="text-muted-foreground text-[0.7rem]">Default 90% for lowcaps.</span>
+        <span className="text-muted-foreground text-[0.7rem]">
+          Default 90% for lowcaps.
+          {isSlippageBelow100Only({ positionType: position.positionType, entry: "close" })
+            ? " Below 100 for a long."
+            : null}
+        </span>
       </div>
 
       {tpslConfig.isError ? (
