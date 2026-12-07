@@ -1,5 +1,16 @@
 # @symmio/trading-core
 
+## 4.10.0
+
+### Minor Changes
+
+- 7e83ea7: Read the Enigma solver's instant-open status by temporary quote ID with `getInstantOpenStatus`.
+
+### Patch Changes
+
+- c43f669: Match conditional-order handler validation for TP/SL price distances and spreads. `validateTpSl` measures the spread relative to the smaller trigger, accepts exact thresholds, and preserves decimal precision near the minimum. The configuration reader rejects missing or invalid floors and accepts explicit zero.
+- 3cfff73: Deliver terminal TP/SL close-failure alerts through the account notification watcher and preserve the handler error and raw frame.
+
 ## 4.9.0
 
 ### Minor Changes
