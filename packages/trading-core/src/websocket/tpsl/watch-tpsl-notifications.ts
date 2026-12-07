@@ -20,7 +20,7 @@ export interface WatchTpSlNotificationsParameters {
   account: Address;
   /** Target chain id. Defaults to the config's `defaultChainId`. */
   chainId?: number;
-  /** Called for every normalized TP/SL report. */
+  /** Called for TP/SL reports and terminal close-failure alerts. */
   onNotification: (notification: TpSlNotification) => void;
   /** Connection status changes. */
   onStatusChange?: (status: SocketStatus) => void;

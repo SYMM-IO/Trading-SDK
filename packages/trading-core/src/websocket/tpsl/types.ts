@@ -1,7 +1,7 @@
 import type { TpSlConditionalOrderType } from "../../tpsl/types";
 
 /**
- * Wire shape of one report frame from the TP/SL notifications WS, after the
+ * Wire shape of a report or alert frame from the TP/SL notifications WS, after the
  * enigma envelope is unwrapped.
  */
 export interface RawTpSlNotification {
@@ -9,7 +9,7 @@ export interface RawTpSlNotification {
   primary_identifier?: number;
   secondary_identifier?: number;
   address?: string;
-  type?: "report" | "alarm";
+  type?: "report" | "alarm" | "alert";
   timestamp?: number;
   data?: RawTpSlNotificationData;
 }

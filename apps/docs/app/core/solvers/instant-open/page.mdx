@@ -561,6 +561,18 @@ const page = await getInstantOpens(config, {
 
 The reconciler ([`reconcileQuotes`](../../quotes#reconcilequotes)) consumes this list, so consumers rarely call it directly. Combine with `resolveQuoteAccounts` to know which predicted VAs to fetch on-chain reads across.
 
+## `getInstantOpenStatus`
+
+Read the Enigma solver's current request state by temporary quote ID. This can distinguish a failed or cancelled open from an open awaiting an on-chain ID. A later chain reconciliation may change `failed` to `completed`. A status read failure rejects with `GET_INSTANT_OPEN_STATUS_FAILED`.
+
+```ts
+import { getInstantOpenStatus } from "@symmio/trading-core";
+
+const state = await getInstantOpenStatus(config, { tempQuoteId: -1001 });
+```
+
+`GetInstantOpenStatusParameters` accepts `tempQuoteId` and optional `chainId`, `solverId`, and `baseUrl`. The return type is `"pending" | "completed" | "failed" | "cancelled" | "expired" | "unknown"`. Unrecognized or missing state values return `unknown`. Use `getInstantOpenStatusQueryOptions(config, options)` or `getInstantOpenStatusQueryKey(options)` for a TanStack Query consumer.
+
 ## `getInstantOpenQuoteId`
 
 Resolve the on-chain `quoteId` for a given `tempQuoteId` — the anchor mapping the solver reveals once the quote lands on-chain.

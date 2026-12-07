@@ -11,6 +11,9 @@ import { SetTpSlStep } from "./tpsl-flow";
 
 const mock = vi.hoisted(() => ({
   record: undefined as TpSlRecord | undefined,
+  config: undefined as { minPriceDistancePercent: number; minProfitStopLossSpreadPercent: number } | undefined,
+  configError: false,
+  refetchConfig: vi.fn(),
   submit: undefined as Promise<unknown> | undefined,
 }));
 vi.mock("@symmio/trading-react", async (importOriginal) => {
@@ -20,7 +23,7 @@ vi.mock("@symmio/trading-react", async (importOriginal) => {
     useMarkets: () => ({ data: [] }),
     usePriceByMarketId: () => ({ markPrice: "10", isLoading: false }),
     useSymmioChainId: () => 42161,
-    useTpSlConfig: () => ({ data: undefined }),
+    useTpSlConfig: () => ({ data: mock.config, isError: mock.configError, refetch: mock.refetchConfig }),
     useQuoteTpSl: () => ({ data: mock.record, isLoading: false, isFetching: false, refetch: async () => {} }),
     useSetQuoteTpSl: () => useMutation({ mutationFn: async () => (await mock.submit, { successful: true }) }),
     useDeleteQuoteTpSl: () => useMutation({ mutationFn: async () => ({ successful: true }) }),
@@ -78,6 +81,9 @@ beforeEach(() => {
   vi.stubGlobal("WebSocket", socket.WebSocket);
   client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
   mock.submit = undefined;
+  mock.config = { minPriceDistancePercent: 1, minProfitStopLossSpreadPercent: 1 };
+  mock.configError = false;
+  mock.refetchConfig.mockClear();
   mock.record = {
     quoteId: position.id,
     tp: "11",
@@ -133,6 +139,24 @@ test("delete waits while a submit is in flight", async () => {
   await waitFor(() => expect(screen.getByTestId("tpsl-status")).toBeDefined());
   expect((screen.getByTestId("tpsl-delete-take_profit") as HTMLButtonElement).disabled).toBe(false);
 });
+
+test.each(["loading", "failed", "stale after failure"] as const)(
+  "blocks writes while pricing rules are %s and keeps cancellation available",
+  (status) => {
+    if (status !== "stale after failure") mock.config = undefined;
+    mock.configError = status !== "loading";
+    mount();
+    fireEvent.change(screen.getAllByPlaceholderText("0.00")[0]!, { target: { value: "12" } });
+    expect((screen.getByTestId("tpsl-submit") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("tpsl-delete-take_profit") as HTMLButtonElement).disabled).toBe(false);
+    if (status === "loading") {
+      expect(screen.getByText("Loading TP/SL pricing rules…")).toBeDefined();
+    } else {
+      fireEvent.click(screen.getByRole("button", { name: "Retry pricing rules" }));
+      expect(mock.refetchConfig).toHaveBeenCalledOnce();
+    }
+  },
+);
 
 test("a long position's TP/SL slippage must stay below 100", () => {
   mount();
