@@ -3,11 +3,9 @@
 import {
   calculateTradeParams,
   decimalPriceToWei,
-  PositionType,
   type ConfigParameter,
   type GetInstantOpenFeesParameters,
 } from "@symmio/trading-core";
-import { Decimal } from "decimal.js";
 import { useMemo } from "react";
 import { useEstimatedPrice } from "../estimated-price/use-estimated-price";
 import { useFeeForUser } from "../fees/use-fee-for-user";
@@ -24,6 +22,7 @@ export function useInstantOpenInputs(
   parameters: GetInstantOpenFeesParameters & ConfigParameter,
   purpose: "prepare" | "fees",
   queryEnabled = true,
+  recoveryInterval?: number,
 ) {
   const config = useSymmioConfig(parameters);
   const contextChainId = useSymmioChainId();
@@ -41,6 +40,28 @@ export function useInstantOpenInputs(
   const isLowcap = config.getSolver({ chainId, solverId }).id === "enigma";
   const validationError = requested ? getInstantOpenFundingError({ ...parameters, isLowcap }) : undefined;
   const enabled = requested && validationError === undefined;
+
+  // A zero interval follows a companion observer of the same draft without starting reads.
+  const ownsSharedReads = recoveryInterval !== 0;
+
+  // A frontend can opt its active draft into recovery. TanStack suspends intervals
+  // in hidden tabs; keep the provider's cooldown on both periodic and focus reads.
+  const recoveryConfigured =
+    recoveryInterval !== undefined && Number.isFinite(recoveryInterval) && recoveryInterval >= 0;
+  const failedReadOptions =
+    recoveryConfigured && recoveryInterval > 0
+      ? {
+          refetchInterval: (query: { state: { status: string; error: unknown } }) => {
+            if (query.state.status !== "error") return false as const;
+            const delay = (query.state.error as { retryAfterMs?: number } | null)?.retryAfterMs ?? 0;
+            return Math.max(recoveryInterval, delay);
+          },
+          refetchOnWindowFocus: false,
+          refetchOnReconnect: false,
+          refetchOnMount: (query: { state: { status: string } }) => query.state.status !== "error",
+          retryOnMount: false,
+        }
+      : {};
 
   // Market metadata — slow-moving; dedupes with any other useMarkets on the page.
   const marketsQuery = useMarkets({
@@ -104,13 +125,16 @@ export function useInstantOpenInputs(
     symbol: marketName ?? "",
     leverage,
     query: {
-      enabled: enabled && needsLockedParams && !locksPrefilled && marketName !== undefined,
+      enabled: ownsSharedReads && enabled && needsLockedParams && !locksPrefilled && marketName !== undefined,
       staleTime: 300_000,
+      // Invalidation can use either observer's options. The recovery interval owns retries for both.
+      ...(recoveryConfigured && { retry: false }),
+      ...failedReadOptions,
     },
   });
   const lockedParamPercent = locksPrefilled
     ? parameters.lockedParamPercent
-    : lockedParamsQuery.data
+    : !lockedParamsQuery.isError && !lockedParamsQuery.isPlaceholderData && lockedParamsQuery.data
       ? {
           // The resolver skips its fetch only when all four fields are present —
           // mirror its `"0"` defaults for fields the solver omits.
@@ -153,8 +177,9 @@ export function useInstantOpenInputs(
   });
   const markPrice = parameters.markPrice ?? priceQuery.markPrice ?? undefined;
 
-  // Lowcap dry-run estimate: mark-sized quantity, wide fixed request bound so the
-  // solver's price gate never rejects the question. Debounced internally.
+  // Lowcap dry-run estimate: mark-sized quantity, asked at the user's slippage
+  // (raised to 50% by the SDK) so the solver answers for every fill the order
+  // would accept. Debounced internally.
   const estimateQuantity = useMemo(() => {
     if (!enabled || !isLowcap || markPrice === undefined) return "";
     if (pricePrecision === undefined || quantityPrecision === undefined) return "";
@@ -171,10 +196,49 @@ export function useInstantOpenInputs(
     return sized?.quantity ?? "";
   }, [enabled, isLowcap, markPrice, pricePrecision, quantityPrecision, positionType, sizingInput, leverage]);
   const validMarkPrice = markPrice !== undefined && (decimalPriceToWei(markPrice) ?? 0n) > 0n;
-  const estimateRequestPrice = validMarkPrice
-    ? new Decimal(markPrice).mul(positionType === PositionType.SHORT ? "0.5" : "1.5").toString()
-    : "";
+  const openFunding =
+    canSizeFullBalance &&
+    markPrice !== undefined &&
+    pricePrecision !== undefined &&
+    quantityPrecision !== undefined &&
+    feeRates &&
+    lockedParamPercent &&
+    constraintsReady &&
+    solverInfoReady &&
+    hedgerFeeOpen !== undefined
+      ? {
+          calculationInput: {
+            markPrice,
+            positionType,
+            userInput: sizingInput,
+            inputField: "PRICE" as const,
+            leverage,
+            pricePrecision,
+            quantityPrecision,
+            cvaPercent: lockedParamPercent.cva,
+            lfPercent: lockedParamPercent.lf,
+            partyAmmPercent: lockedParamPercent.partyAmm,
+            partyBmmPercent: lockedParamPercent.partyBmm,
+          },
+          slippage: parameters.slippage,
+          fund,
+          availableBalance: parameters.availableBalance,
+          feeRates,
+          hedgerFeeOpen,
+          staticSolverFeeOpen: solverInfo?.staticSolverFeeOpen,
+          constraints: {
+            minAcceptablePortionLf,
+            minAcceptableQuoteValue,
+            maxNotionalValue,
+            minNotionalValue,
+            maxQuantity,
+            lotSize,
+          },
+        }
+      : undefined;
   const estimateQuery = useEstimatedPrice({
+    openAccount: subAccountAddress,
+    openFunding,
     config: parameters.config,
     chainId,
     solverId,
@@ -182,11 +246,27 @@ export function useInstantOpenInputs(
     quantity: estimateQuantity,
     positionType,
     entry: "open",
-    price: estimateRequestPrice,
+    // The SDK builds the solver's price limit from the mark: the user's
+    // slippage, raised to 50% — the same request preparation makes.
+    markPrice: validMarkPrice ? markPrice : "",
+    tolerance: parameters.slippage,
     query: {
-      enabled: enabled && isLowcap && parameters.estimatedOpenPrice === undefined && estimateQuantity.length > 0,
+      enabled:
+        ownsSharedReads &&
+        enabled &&
+        isLowcap &&
+        parameters.estimatedOpenPrice === undefined &&
+        estimateQuantity.length > 0 &&
+        (!canSizeFullBalance || openFunding !== undefined),
       staleTime: 30_000,
       retry: false,
+      ...failedReadOptions,
+      ...(failedReadOptions.refetchInterval && {
+        refetchInterval: (query) =>
+          query.state.status === "success" && (decimalPriceToWei(query.state.data?.estimatedPrice ?? "") ?? 0n) <= 0n
+            ? recoveryInterval!
+            : failedReadOptions.refetchInterval!(query),
+      }),
     },
   });
   // undefined = pending, string = available, null = settled but unavailable.
@@ -199,14 +279,15 @@ export function useInstantOpenInputs(
     (markPrice !== undefined && estimateQuantity.length === 0) ||
     (!estimateUpdating && !estimateQuery.isPlaceholderData && (estimateQuery.isFetched || estimateQuery.isError));
   const estimateError =
-    enabled &&
+    (enabled && parameters.estimatedOpenPrice === undefined ? estimateQuery.openRefusal : undefined) ??
+    (enabled &&
     isLowcap &&
     parameters.estimatedOpenPrice === undefined &&
     !estimateUpdating &&
     estimateQuery.isError &&
     estimateQuery.error?.code !== "OPEN_ESTIMATE_UNAVAILABLE"
       ? estimateQuery.error
-      : undefined;
+      : undefined);
   const resolvedEstimate =
     parameters.estimatedOpenPrice !== undefined
       ? parameters.estimatedOpenPrice
@@ -251,7 +332,11 @@ export function useInstantOpenInputs(
     config,
     estimateError,
     estimateErrorUpdatedAt: estimateError ? estimateQuery.errorUpdatedAt : undefined,
-    validationError,
+    validationError:
+      validationError ??
+      (enabled && !lockedParamsReady && lockedParamsQuery.isError ? lockedParamsQuery.error : undefined) ??
+      (enabled && parameters.estimatedOpenPrice === undefined ? estimateQuery.openRefusal : undefined) ??
+      (estimateUpdating ? estimateError : undefined),
     ready,
     refetchEstimatedPrice: estimateQuery.refetch,
     estimatedOpenPriceWithoutShadow,

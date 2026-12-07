@@ -1,5 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { createFakeWebSocket } from "../../shared/test/fake-web-socket";
+import { mockConfig, TEST_USER } from "../../shared/test/mock-config";
 import { parseTpSlFrame } from "./parse-tpsl-frame";
+import { watchTpSlNotifications } from "./watch-tpsl-notifications";
 
 const LIVE_FRAME = {
   app_name: "Arbitrum_COH_Production",
@@ -72,7 +75,7 @@ describe("parseTpSlFrame", () => {
     expect(notification?.details).toBeUndefined();
   });
 
-  it("returns null for non-`report` frames", () => {
+  it("ignores alarm frames", () => {
     expect(parseTpSlFrame({ ...LIVE_FRAME, type: "alarm" })).toBeNull();
   });
 
@@ -86,4 +89,57 @@ describe("parseTpSlFrame", () => {
     expect(parseTpSlFrame(null)).toBeNull();
     expect(parseTpSlFrame(42)).toBeNull();
   });
+});
+
+it("delivers terminal TP/SL close alerts through the subscribed socket and filters unrelated alerts", () => {
+  const socket = createFakeWebSocket();
+  const { config } = mockConfig({ webSocketConstructor: socket.WebSocket });
+  const onNotification = vi.fn();
+  const unwatch = watchTpSlNotifications(config, { account: TEST_USER, onNotification });
+  try {
+    socket.last().simulateOpen();
+    const alert = {
+      ...LIVE_FRAME,
+      address: TEST_USER,
+      type: "alert",
+      data: {
+        ...LIVE_FRAME.data,
+        state: "close",
+        successful: false,
+        error_code: 420,
+        status_code: 400,
+        error_message: "Get error from solver: close refused",
+      },
+    };
+    for (const payload of [
+      { ...alert.data, state: "edit" },
+      { ...alert.data, state: "canceled" },
+      { ...alert.data, successful: true },
+      { ...alert.data, successful: "false" },
+      { ...alert.data, conditional_order_type: "send_quote" },
+      { ...alert.data, conditional_order_type: null },
+    ])
+      socket.last().simulateMessage({ ...alert, data: payload });
+    expect(onNotification).not.toHaveBeenCalled();
+    for (const side of ["stop_loss", "take_profit"]) {
+      const frame = { ...alert, data: { ...alert.data, conditional_order_type: side } };
+      socket.last().simulateMessage(frame);
+      expect(onNotification).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          quoteId: 9565,
+          account: TEST_USER,
+          state: "close",
+          successful: false,
+          conditionalOrderType: side,
+          cohQuoteId: "coh740",
+          errorCode: 420,
+          errorMessage: alert.data.error_message,
+          raw: frame,
+        }),
+      );
+    }
+    expect(onNotification).toHaveBeenCalledTimes(2);
+  } finally {
+    unwatch();
+  }
 });

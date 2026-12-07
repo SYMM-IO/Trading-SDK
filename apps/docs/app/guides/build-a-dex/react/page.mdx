@@ -115,7 +115,7 @@ Nest **`WagmiProvider` → `QueryClientProvider` → `SymmioProvider`**. The SDK
 
 - **`WagmiProvider`** — your `createConfig({ chains, transports, connectors })` from `wagmi`. The host owns connectors and RPCs; the SDK never picks them.
 - **`QueryClientProvider`** — one `new QueryClient()`, held in `useState` so it survives remounts.
-- **`SymmioProvider`** — props are **`symmioConfig`** (required), **`defaultChainId`**, **`getWalletClient`** (plus `children`). `symmioConfig` is the per-chain SYMMIO config, keyed by chain id; each supported chain must have `addresses.affiliatesAddress` **present** (the provider throws only when it is missing — `zeroAddress` works out of the box; a **registered** affiliate earns fees):
+- **`SymmioProvider`** — props are **`symmioConfig`** (required), **`defaultChainId`**, **`chainId`** (pin a single-chain app; see [provider](/react/provider#chainid)), **`getWalletClient`** (plus `children`). `symmioConfig` is the per-chain SYMMIO config, keyed by chain id; each supported chain must have `addresses.affiliatesAddress` **present** (the provider throws only when it is missing — `zeroAddress` works out of the box; a **registered** affiliate earns fees):
 
   ```tsx
   import { SymmioSupportedChainId } from "@symmio/trading-core";
@@ -469,12 +469,12 @@ If the application already owns TP/SL optimism and REST reconciliation, use `use
 - Side toggle is a colored segmented control (Long / Short), not a dropdown.
 - Leverage bounds read from `market.max_leverage`, never a hardcoded value.
 - `useLockedParams({ symbol, leverage })` drives a live "Locks CVA X% + LF Y%" hint.
-- Slippage is a chip row (`0.1 / 0.5 / 1 / 5 / custom`), never a raw number field — default **5%**, since lowcap fills move more than majors do.
+- Slippage is a chip row (`0.1 / 0.5 / 1 / 5 / custom`), never a raw number field — default **5%**, since lowcap fills move more than majors do. Validate the custom value with [`isValidSlippage`](/react/solvers#isvalidslippage): a short needs it below 100, a long has no upper bound — warn on a long at 100% or more, where a fill can land at twice the mark.
 - The submit button is smart-labeled from a single gate (see [the gate ladder](#the-gate-ladder)).
 
 ### Estimated fill price + impact
 
-Preview the price the solver would actually fill at with **[`useEstimatedPrice`](/react/solvers#useestimatedprice)** — pass the **slippage-adjusted request price** (`calculateTradeParams().requestedOpenPrice` for an open, `calculateClosePrice()` for a close), the `quantity`, side, and `entry`. From the returned `estimatedPrice`:
+Preview the price the solver would actually fill at with **[`useEstimatedPrice`](/react/solvers#useestimatedprice)** — pass the live **mark price** (and, optionally, the order's slippage as `tolerance` — the SDK raises it to 50%, so the estimate still answers for a fill beyond the user's slippage), the `quantity`, side, and `entry`. From the returned `estimatedPrice`:
 
 - **Open** — show it in the ticket plus the **price impact** vs mark: `calculatePriceImpact({ estimatedPrice, referencePrice: markPrice })`.
 - **Close** — show the estimated close price and fold it into an **estimated PnL** with the realized-PnL calc: `calculateQuotePnl({ positionType, closedAmount, closedPrice: parseEther(estimatedPrice), openedPrice, leverage })` (get `leverage` from `useQuoteUpnlAndPnl`).
@@ -485,16 +485,17 @@ const est = useEstimatedPrice({
   quantity: tradeParams.quantity,
   positionType,
   entry: "open",
-  price: tradeParams.requestedOpenPrice, // slippage-adjusted, NOT the raw mark
+  markPrice: String(markPrice), // the live mark — the SDK builds the solver's price limit
+  tolerance: slippage, // optional; raised to 50
 }).data?.estimatedPrice;
 const impact = est ? calculatePriceImpact({ estimatedPrice: est, referencePrice: String(markPrice) }) : 0;
 ```
 
-Debounce the `quantity` / `price` inputs so it doesn't refetch on every keystroke.
+`useEstimatedPrice` debounces `quantity`, `markPrice` and `tolerance` itself, so it doesn't refetch on every keystroke.
 
 ### Available margin (the Max chip)
 
-`Max` is not the raw balance — the request must survive the open fee and, for SHORT, a worst-case slippage fill. (The close fee is not shaved — the contract charges it at close from the position, not at open.) The SDK does the shave for you with [`useAvailableInstantOpenMargin`](/react/margin#useavailableinstantopenmargin):
+`Max` is not the raw balance — the request must survive the open fee and the slippage limit on either side. (The close fee is not shaved — the contract charges it at close from the position, not at open.) The SDK does the shave for you with [`useAvailableInstantOpenMargin`](/react/margin#useavailableinstantopenmargin):
 
 ```tsx
 const { availableMargin, availableMarginWei } = useAvailableInstantOpenMargin({
@@ -507,7 +508,7 @@ const { availableMargin, availableMarginWei } = useAvailableInstantOpenMargin({
 // wire `availableMargin` to the Max chip; block submit when the typed margin exceeds it.
 ```
 
-It applies `available = balance × max(0, 1 − slippageFactor) × max(0, 1 − leverage × openFee)` — `slippageFactor = slippage` on SHORT and `0` on LONG (the open fee is charged on the leveraged notional; SHORT also caps for the worst-case fill; the close fee is charged at close, not shaved here). Because it reads the balance with `live: true`, the `Max` **refetches automatically when the open/close settles on-chain** — no manual refresh.
+It applies `available = balance × slippageMultiplier × max(0, 1 − leverage × openFee)` — `slippageMultiplier = 1 / (1 + slippage)` on LONG, whose locks are signed at `mark × (1 + slippage)`, and `max(0, 1 − slippage)` on SHORT, which caps for the worst-case fill (the open fee is charged on the leveraged notional; the close fee is charged at close, not shaved here). Because it reads the balance with `live: true`, the `Max` **refetches automatically when the open/close settles on-chain** — no manual refresh.
 
 <Callout type="info">
   Want to own the pieces? Call the pure `calculateAvailableInstantOpenMargin` from `@symmio/trading-core` with your own
@@ -518,7 +519,7 @@ It applies `available = balance × max(0, 1 − slippageFactor) × max(0, 1 − 
 
 Two pure helpers run the same math the solver runs, so you can block a doomed submit. Both are in `@symmio/trading-react`.
 
-- **`calculateTradeParams({ markPrice, slippage, positionType, userInput, inputField, leverage, pricePrecision, quantityPrecision, cvaPercent, lfPercent, partyAmmPercent, partyBmmPercent })`** → `{ quantity, requestedOpenPrice, cva, lf, partyAmm, partyBmm }` as decimal strings, or `null` if an input is missing. The `*Percent` values come from `useLockedParams`; precisions from the market row.
+- **`calculateTradeParams({ markPrice, slippage, positionType, userInput, inputField, leverage, pricePrecision, quantityPrecision, cvaPercent, lfPercent, partyAmmPercent, partyBmmPercent })`** → `{ quantity, requestedOpenPrice, cva, lf, partyAmm, partyBmm }` as decimal strings, or `null` if an input is missing, the slippage is not valid for the side, or the mark is below one price tick so the requested price rounds to 0 at `pricePrecision` (a SHORT floor that only falls below one tick signs one tick). The `*Percent` values come from `useLockedParams`; precisions from the market row.
 - **`validateInstantOpenAgainstMarket({ market, quantity, markPrice, cva, lf, partyAmm, notionalCap?, positionType? })`** → `{ ok, violations }`. Each violation carries actual-vs-required numbers.
 
 | Constraint                   | Violation `kind`            | Meaning                                                      |
@@ -543,7 +544,7 @@ Pattern: on every input change run `calculateTradeParams` → if non-null run `v
 
 Per-row: **[`useQuoteUpnlAndPnl`](/react/quotes#usequoteupnlandpnl)** → `{ upnl, upnlPercent, markPrice }`; **[`useInstantCloseAuto`](/react/solvers/instant-close#useinstantcloseauto)** to close; **[`useQuotePlatformFee`](/react/quotes#usequoteplatformfee)** for a fee estimate.
 
-The close ticket carries its own **slippage** control — a chip row like the open form (default **5%**). It shaves the request price via `calculateClosePrice({ markPrice, slippage, positionType, pricePrecision })` and is passed straight through to `useInstantCloseAuto`, so surface it to the user rather than hardcoding it.
+The close ticket carries its own **slippage** control — a chip row like the open form (default **5%**). It shaves the request price via `calculateClosePrice({ markPrice, slippage, positionType, pricePrecision })` and is passed straight through to `useInstantCloseAuto`, so surface it to the user rather than hardcoding it. A long close sells, so its slippage must stay below 100 — validate it with [`isValidSlippage`](/react/solvers#isvalidslippage) (`entry: "close"`).
 
 To show what the close will cost, preview the close-fee legs with **[`useInstantCloseFees`](/react/instant-layer#useinstantclosefees)** — `({ subAccountAddress: partyA, market: { id }, quantity, openedAt: quote.createTimestamp })` prices the platform close fee plus, on lowcap, the holding-time solver fee and the flat static leg, all from cached reads.
 

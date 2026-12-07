@@ -66,6 +66,28 @@ describe("getNotionalCapBySymbolId", () => {
     });
   });
 
+  it.each([undefined, null, "", " ", "unknown", "0x10", -1, NaN, Infinity, true])(
+    "marks an unusable directional amount as unavailable (%s)",
+    async (amount) => {
+      getNotionalCapSymbolId.mockResolvedValue({ data: { ...SAMPLE_RESPONSE.data, available_to_long: amount } });
+      expect(await getNotionalCapBySymbolId(config, { symbolId: 132 })).toMatchObject({
+        availableToShort: 800,
+        error: "Directional capacity unavailable",
+      });
+    },
+  );
+
+  it("preserves an explicit zero and a decimal-scientific amount", async () => {
+    getNotionalCapSymbolId.mockResolvedValue({
+      data: { ...SAMPLE_RESPONSE.data, available_to_long: "0", available_to_short: "1.25e-4" },
+    });
+    expect(await getNotionalCapBySymbolId(config, { symbolId: 132 })).toMatchObject({
+      availableToLong: 0,
+      availableToShort: 0.000125,
+      error: null,
+    });
+  });
+
   it("surfaces a solver-reported error string on the result instead of throwing", async () => {
     getNotionalCapSymbolId.mockResolvedValue({ data: { symbol_id: 132, error: "market paused" } });
 

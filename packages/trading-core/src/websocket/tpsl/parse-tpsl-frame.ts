@@ -2,8 +2,7 @@ import type { RawTpSlNotification, TpSlNotification } from "./types";
 
 /**
  * Parse a raw enigma frame into a {@link TpSlNotification}, or `null` when
- * the frame isn't a `report` (control frames, malformed JSON, missing payload,
- * wrong shape).
+ * the frame is neither a report nor a terminal TP/SL close-failure alert.
  *
  * Wire shape (single-wrapped — the `data` field IS the payload, not a nested
  * envelope):
@@ -23,10 +22,17 @@ import type { RawTpSlNotification, TpSlNotification } from "./types";
 export function parseTpSlFrame(data: unknown): TpSlNotification | null {
   const envelope = normalizeEnvelope(data);
   if (!envelope) return null;
-  if (envelope.type && envelope.type !== "report") return null;
 
   const payload = envelope.data;
   if (!payload) return null;
+  if (envelope.type && envelope.type !== "report") {
+    const failedClose =
+      envelope.type === "alert" &&
+      payload.state === "close" &&
+      payload.successful === false &&
+      (payload.conditional_order_type === "take_profit" || payload.conditional_order_type === "stop_loss");
+    if (!failedClose) return null;
+  }
 
   const primary = Number(envelope.primary_identifier ?? 0);
   const secondary = Number(envelope.secondary_identifier ?? 0);

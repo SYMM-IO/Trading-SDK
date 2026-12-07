@@ -75,6 +75,7 @@ export function getUserTransactionsQueryOptions(
         transactionType: options.transactionType,
         transactionStatus: options.transactionStatus,
         tokenAddress: options.tokenAddress,
+        marketChainId: options.marketChainId,
         start: options.start,
         size: options.size,
       }),

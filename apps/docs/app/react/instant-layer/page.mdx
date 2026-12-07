@@ -158,7 +158,7 @@ A typed `initialMargin` above `availableBalance` produces a synchronous `validat
 
 Fee data includes `openEstimateStatus` and the exact nullable `estimatedOpenPrice`. With status `"unavailable"`, settlement is provisioned against the signed slippage bound in both typed-margin and full-balance modes. A technical refetch failure discards the retained estimate; solver refusals and cancellation surface as errors. Requests wait for their response without an added timeout or automatic estimate retry. See [open preview error and fallback handling](/react/solvers/instant-open#useprepareinstantopenparams) for readiness and UI guidance.
 
-There is no fixed estimate polling interval. `refetchEstimatedPrice(options?)` forwards the estimate query's existing refetch function, so the frontend chooses when to refresh. Its promise returns the estimate query result; fee recalculation follows through normal query updates. Use `isReady` before relying on the recalculated fees. The existing `refetch()` recalculates fees from cached inputs. Caller-supplied estimates remain caller-owned and take precedence over fetched data.
+By default there is no fixed estimate polling interval. For a fee preview alongside preparation, set `failedReadRefetchInterval: 0` on fees so both hooks share recovery and refusal state. See [instant-open preview recovery](../solvers/instant-open#useprepareinstantopenparams). `refetchEstimatedPrice(options?)` forwards the estimate query's existing refetch function, so the frontend chooses when to refresh. Its promise returns the estimate query result; fee recalculation follows through normal query updates. Use `isReady` before relying on the recalculated fees. The existing `refetch()` recalculates fees from cached inputs. Caller-supplied estimates remain caller-owned and take precedence over fetched data.
 
 ```tsx
 <button type="button" onClick={() => void refetchEstimatedPrice()}>
@@ -166,7 +166,7 @@ There is no fixed estimate polling interval. `refetchEstimatedPrice(options?)` f
 </button>
 ```
 
-The query is disabled until a funding source exists — a non-empty `initialMargin` or a `fund` with a balance — and the funding value is part of the query key. Pass the raw input so validation stays immediate; estimate requests are debounced internally. Errors are normalized to `SymmioRequestError` (`SLIPPAGE_REQUIRED` on majors without a slippage, `INVALID_SLIPPAGE` on a malformed one, and in full-balance mode `QUOTE_CONSTRAINT_VIOLATED` when the sized quantity violates a published market constraint).
+The query is disabled until a funding source exists — a non-empty `initialMargin` or a `fund` with a balance — and the funding value is part of the query key. Pass the raw input so validation stays immediate; estimate requests are debounced internally. Errors are normalized to `SymmioRequestError` (`SLIPPAGE_REQUIRED` on majors without a slippage, `INVALID_SLIPPAGE` on one the side can't use — a SHORT needs it below 100, see [`isValidSlippage`](../solvers#isvalidslippage) — `PRICE_ROUNDS_TO_ZERO` when the mark is below one price tick, so the requested price rounds to 0 at the market's precision, and in full-balance mode `QUOTE_CONSTRAINT_VIOLATED` when the sized quantity violates a published market constraint).
 
 ### `useInstantCloseFees`
 

@@ -191,7 +191,7 @@ describe("useInstantOpenWithTpSl", () => {
       await result.current.mutateAsync({ ...OPEN_VARS, tpsl: TPSL_BLOCK, tpslQuantityMode: "prepared" });
     });
     expect(prepareInstantOpenParams).toHaveBeenCalledTimes(1);
-    expect(instantOpen).toHaveBeenCalledWith(config, prepared);
+    expect(instantOpen).toHaveBeenCalledWith(config, prepared, undefined);
     expect(automatic).not.toHaveBeenCalled();
     expect(attach).toHaveBeenCalledWith(expect.objectContaining({ quantity: "7.25", quoteId: -1001n }));
     expect(result.current.data?.tpslParameters?.quantity).toBe("7.25");
@@ -333,6 +333,30 @@ describe("useInstantOpenWithTpSl", () => {
       estimatedOpenPrice: null,
     });
     expect(useTpSlStore.getState().get(-1001n)).toBeUndefined();
+  });
+
+  it("propagates a live predicate to the final open transport and never attempts an attachment on cancellation", async () => {
+    const { config } = createMockSymmioConfig();
+    const ordinary = vi.fn();
+    mockOpen(ordinary);
+    const attach = vi.fn();
+    mockTpSl(attach);
+    const beforeOpenSubmit = vi.fn(() => {
+      throw new Error("Mark expired");
+    });
+    prepareInstantOpenParams.mockResolvedValue({ order: { quantity: 1000000000000000000n } });
+    instantOpen.mockImplementationOnce(async (_config, _order, guard) => {
+      guard();
+    });
+    const { result } = renderHookWithProviders(() => useInstantOpenWithTpSl({ config }));
+    await act(async () => {
+      await expect(
+        result.current.mutateAsync({ ...OPEN_VARS, beforeOpenSubmit, tpsl: TPSL_BLOCK }),
+      ).rejects.toMatchObject({ message: "Mark expired" });
+    });
+    expect(beforeOpenSubmit).toHaveBeenCalledOnce();
+    expect(ordinary).not.toHaveBeenCalled();
+    expect(attach).not.toHaveBeenCalled();
   });
 
   it("invalidates the instant-opens feed after the open leg succeeds", async () => {

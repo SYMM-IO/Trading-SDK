@@ -1413,6 +1413,7 @@ export {
  * extrapolates a per-epoch rate over a day window (linear, non-compounded).
  */
 export {
+  ESTIMATED_PRICE_MIN_TOLERANCE,
   calculatePriceImpact,
   getEstimatedPrice,
   getEstimatedPriceQueryKey,
@@ -1878,6 +1879,7 @@ export { sharePercent } from "./shared/utils/percent";
 export { decimalPriceToWei } from "./shared/utils/price";
 export { filterQueryOptions } from "./shared/utils/query";
 export { shouldSimulateBeforeWrite } from "./shared/utils/simulate-before-write";
+export { isValidSlippage, type IsValidSlippageParameters } from "./shared/utils/slippage-bounds";
 
 /**
  * Errors
@@ -1942,6 +1944,9 @@ export {
   getInstantOpenQuoteId,
   getInstantOpenQuoteIdQueryKey,
   getInstantOpenQuoteIdQueryOptions,
+  getInstantOpenStatus,
+  getInstantOpenStatusQueryKey,
+  getInstantOpenStatusQueryOptions,
   getInstantOpens,
   getInstantOpensQueryKey,
   getInstantOpensQueryOptions,
@@ -2002,6 +2007,12 @@ export {
   type GetInstantOpenQuoteIdQueryKey,
   type GetInstantOpenQuoteIdQueryOptions,
   type GetInstantOpenQuoteIdReturnType,
+  type GetInstantOpenStatusData,
+  type GetInstantOpenStatusOptions,
+  type GetInstantOpenStatusParameters,
+  type GetInstantOpenStatusQueryKey,
+  type GetInstantOpenStatusQueryOptions,
+  type GetInstantOpenStatusReturnType,
   type GetInstantOpensData,
   type GetInstantOpensOptions,
   type GetInstantOpensParameters,
@@ -2018,6 +2029,7 @@ export {
   type InstantOpenParameters,
   type InstantOpenResultByKind,
   type InstantOpenReturnType,
+  type InstantOpenSubmitGuard,
   type InstantOperationPayload,
   type NormalizedInstantOpenByKind,
   type OpenEstimateStatus,
@@ -3385,6 +3397,7 @@ export {
   type CheckListingTokenSupportReturnType,
 } from "./pools/token-support";
 export { getPoolTransactionRange } from "./pools/transactions";
+export type { OpenEstimateFunding } from "./solvers/instant-open/shared/funded-open-estimate";
 export { validateInstantOpenBalanceFunding } from "./solvers/instant-open/shared/resolve-instant-open-sizing";
 
 /**

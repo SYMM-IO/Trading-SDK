@@ -9,6 +9,8 @@ import {
   type UserTransaction,
 } from "../types";
 
+const catalogSources = new Set<string>(Object.values(ListingMarketStatus));
+
 /** Pool identity and an optional third-party price, supplied by the consumer. */
 export interface PoolPortfolioPrice {
   tokenContractAddress: string;
@@ -70,6 +72,7 @@ export interface CalculatePoolPortfolioParameters {
  */
 export function calculatePoolPortfolio(input: CalculatePoolPortfolioParameters): PoolPortfolio {
   const gaps = [...(input.gaps ?? [])];
+  const catalogComplete = !gaps.some((gap) => catalogSources.has(gap.source));
   const catalog = [...input.listed, ...input.nonListed];
   const aliases = new Map<string, Set<string>>();
   for (const row of catalog) {
@@ -80,7 +83,7 @@ export function calculatePoolPortfolio(input: CalculatePoolPortfolioParameters):
   }
   function key(address: string, chain: number): string {
     const folded = `${chain}:${address.toLowerCase()}`;
-    return chain === 0 && (aliases.get(folded)?.size ?? 0) > 1 ? `${chain}:${address}` : folded;
+    return chain === 0 && (!catalogComplete || aliases.get(folded)?.size !== 1) ? `${chain}:${address}` : folded;
   }
   const markets = new Map(catalog.map((row) => [key(row.contractAddress, row.chainId), row]));
   const groups = new Map<string, UserTransaction[]>();
@@ -122,9 +125,8 @@ export function calculatePoolPortfolio(input: CalculatePoolPortfolioParameters):
     const profitFailed = positionGaps.some((gap) => gap.source === "profit" && gap.reason === "failed");
     const profit = profitFailed ? null : (source?.profit ?? (noPosition ? emptyPoolProfit() : null));
     const deposited = (profitFailed ? undefined : source?.profit?.userDepositedTokenAmount) ?? market?.userDeposit;
+    // The portfolio has already resolved these rows to this pool, including catalog-backed legacy aliases.
     const position = calculatePoolPosition({
-      tokenContractAddress: identity.address,
-      depositChain: identity.chain,
       detail: source?.detail ?? null,
       profit,
       userSharePercentage: market?.userSharePercentage,
@@ -166,11 +168,7 @@ export function calculatePoolPortfolio(input: CalculatePoolPortfolioParameters):
       weightedApr += units(row.totalUsdc)! * row.apr;
     }
   }
-  const holdingsComplete = !gaps.some(
-    (gap) =>
-      gap.source === "deposits" ||
-      ["listed", "under_review", "rejected", "delisted", "waiting_for_deposit"].includes(gap.source),
-  );
+  const holdingsComplete = catalogComplete && !gaps.some((gap) => gap.source === "deposits");
   const allKnown = holdingsComplete && entries.every((row) => row.balanceUsd != null);
   const sumReward = (field: "claimableReward" | "claimedReward") =>
     holdingsComplete && entries.every((row) => row[field] != null)

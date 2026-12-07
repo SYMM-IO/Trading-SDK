@@ -36,7 +36,7 @@ const props = {
   symbolId: 1,
   quantity: "2",
   positionType: PositionType.LONG,
-  requestPrice: "120",
+  tolerance: 5,
   markPrice: "100",
   pricePrecision: 2,
   idPrefix: "trade",
@@ -96,4 +96,16 @@ test("preview does not display a previous-input estimate while debouncing", () =
   mock.isDebouncing = true;
   render(<EstimatedPricePreview {...props} entry="open" />);
   expect(screen.getByTestId("trade-estimated-price").textContent).not.toContain("110.00");
+});
+
+test("preview asks for the estimate at the mark, with the order's slippage as the tolerance", () => {
+  render(<EstimatedPricePreview {...props} entry="close" />);
+  const parameters = mock.estimate.mock.lastCall?.[0];
+  expect(parameters).toMatchObject({ markPrice: "100", tolerance: 5, entry: "close", query: { enabled: true } });
+  expect(parameters).not.toHaveProperty("price");
+});
+
+test("preview stays hidden until the mark price is known", () => {
+  render(<EstimatedPricePreview {...props} entry="close" markPrice={undefined} />);
+  expect(screen.queryByTestId("trade-estimated-price")).toBeNull();
 });

@@ -3,9 +3,10 @@ import type { Config } from "../../core/config";
 import { SymmApiError, SymmError } from "../../shared/errors/symm-error";
 import type { ChainIdParameter, Compute } from "../../shared/types/properties";
 import { resolveListingService } from "../resolve-listing";
-import type { PoolTransactionStatus, PoolTransactionType, UserTransactionPage } from "../types";
+import type { ListingDepositChainId, PoolTransactionStatus, PoolTransactionType, UserTransactionPage } from "../types";
 import {
   searchUserTransactionsV2MarketUserTransactionsStartSizeGet,
+  type SupportedDepositChains,
   type TransactionType,
   type UserReadableTransactionStatus,
 } from "../types/generated/listing-backend";
@@ -36,6 +37,8 @@ export type GetUserTransactionsParameters = Compute<
     transactionStatus?: PoolTransactionStatus;
     /** Narrow to one pool's token contract address. Omit for every pool. */
     tokenAddress?: string;
+    /** Filter by the pool token chain. Authenticated history supports Solana (0) and excludes HyperEVM (999). */
+    marketChainId?: Exclude<ListingDepositChainId, ListingDepositChainId.HYPER_EVM>;
     /** Row offset. @default 0 */
     start?: number;
     /** Page size. @default 150 */
@@ -52,12 +55,12 @@ export type GetUserTransactionsReturnType = UserTransactionPage;
  *
  * Hits the authed `/v2/market/user-transactions/{start}/{size}` endpoint with the
  * caller's bearer token; it only ever returns transactions the user owns.
- * Optionally narrow by type, status, or pool. Pagination is path-based
+ * Filter by transaction type, status, token address, or market chain. Pagination is path-based
  * (`/{start}/{size}`), and `count` is the total across all pages — so it is what
  * a pager should divide, not `items.length`. Enigma-only.
  *
  * @param config - The SDK config.
- * @param parameters - The bearer token, optional type/status/pool filters, and paging.
+ * @param parameters - The bearer token, optional history filters, and pagination.
  * @returns One {@link UserTransactionPage}.
  * @throws {SymmApiError} `FETCH_USER_TRANSACTIONS_FAILED` when the endpoint request fails, including a `401` on a bad or expired token.
  * @throws {SymmError} `LISTING_NOT_CONFIGURED` when the chain has no listing
@@ -89,6 +92,9 @@ export async function getUserTransactions(
         ...(parameters.transactionStatus === undefined
           ? {}
           : { transaction_status: parameters.transactionStatus as unknown as UserReadableTransactionStatus }),
+        ...(parameters.marketChainId === undefined
+          ? {}
+          : { chain_id: parameters.marketChainId as unknown as SupportedDepositChains }),
         ...(parameters.tokenAddress === undefined ? {} : { token_address: parameters.tokenAddress }),
       },
       { baseURL, headers: { Authorization: `Bearer ${parameters.accessToken}` } },

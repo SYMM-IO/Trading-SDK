@@ -781,6 +781,8 @@ export enum PoolTransactionStatus {
  * are populated only for a refunded row.
  */
 export interface PoolTransaction {
+  /** Whether Listing has recorded LP shares for this deposit. Null for withdrawals; older responses may omit it. */
+  depositFinalized?: boolean | null;
   /** Backend id for the transaction. */
   transactionId: string;
   /** The pool's token contract address (EVM `0x…` or Solana base58) — the pool this row belongs to. */
@@ -834,6 +836,8 @@ export interface PoolTransactionPage {
  * (`tokenAddress`, `chainId`).
  */
 export interface UserTransaction {
+  /** Whether Listing has recorded LP shares for this deposit. Null for withdrawals; older responses may omit it. */
+  depositFinalized?: boolean | null;
   /** Token payout when reported; absence is not a zero payout. */
   tokenAmount?: bigint | null;
   /** USDC payout when reported; absence is not a zero payout. */

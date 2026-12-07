@@ -2,6 +2,7 @@ import { isAxiosError } from "axios";
 import type { Config } from "../../core/config";
 import { SymmApiError, SymmError } from "../../shared/errors/symm-error";
 import type { Compute, ReadSolverParameter } from "../../shared/types/properties";
+import { readWithSolverCooldown } from "../shared/solver-read-cooldown";
 import { getGetLockedParamsSymbol, type ApiLockedParamsBySymbolIdResponse } from "../types/generated/enigma-solver";
 
 /**
@@ -39,7 +40,12 @@ export async function getLockedParams(
   parameters: GetLockedParamsParameters,
 ): Promise<GetLockedParamsReturnType> {
   const solver = config.getSolver({ chainId: parameters.chainId, solverId: parameters.solverId });
-  return fetchLockedParams(solver.url, parameters.symbol, parameters.leverage);
+  const route = `${solver.url}/get_locked_params`;
+  return readWithSolverCooldown(config, route, {
+    code: "FETCH_LOCKED_PARAMS_FAILED",
+    url: `${route}/${encodeURIComponent(parameters.symbol)}`,
+    read: () => fetchLockedParams(solver.url, parameters.symbol, parameters.leverage),
+  });
 }
 
 async function fetchLockedParams(

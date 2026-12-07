@@ -1,6 +1,6 @@
 # setQuoteTpSl
 
-Submit a TP and/or SL order to the handler. Accepts one or both sides in a single call. Internally: resolves the handler URL + [signing spec](/core/tpsl/get-tpsl-signing-spec), rounds trigger prices and derives slippage-shifted fill prices via [`priceSlippageCalculation`](/core/tpsl/price-slippage-calculation), builds a [`TpSlConditionalOrderMessage`](/core/tpsl/tpsl-conditional-order-message) with non-null legs only, signs it with the session-key wallet client, and POSTs `{ typedData, signature, signer }`.
+Submit a TP and/or SL order to the handler. Accepts one or both sides in a single call. Internally: derives each leg's slippage-shifted fill price via [`priceSlippageCalculation`](/core/tpsl/price-slippage-calculation) before any network work (so an invalid slippage or a trigger below one price tick fails without a request), resolves the handler URL + [signing spec](/core/tpsl/get-tpsl-signing-spec), rounds trigger prices, builds a [`TpSlConditionalOrderMessage`](/core/tpsl/tpsl-conditional-order-message) with non-null legs only, signs it with the session-key wallet client, and POSTs `{ typedData, signature, signer }`.
 
 A resolved call establishes submission acceptance, not confirmed creation or editing. Observe current order state through [`searchTpSlOrders`](/core/tpsl/search-tpsl-orders). Notifications from [`watchTpSlNotifications`](/core/tpsl/watch-tpsl-notifications) can prompt reconciliation, but cannot identify which mutation completed or order successive changes.
 
@@ -55,7 +55,8 @@ const { cohQuoteId } = await setQuoteTpSl(config, {
     Affiliate to bind to the order. Defaults to `chainConfig.addresses.affiliatesAddress`.
   </Property>
   <Property name="slippage" type="number" optional>
-    Slippage percent applied when deriving each leg's fill price. Defaults to `DEFAULT_TPSL_SLIPPAGE_LOWCAPS` (`90`).
+    Slippage percent applied when deriving each leg's fill price. Defaults to `DEFAULT_TPSL_SLIPPAGE_LOWCAPS` (`90`). A
+    LONG's legs sell, so its slippage must stay below 100; a SHORT's has no upper bound.
   </Property>
   <Property name="from" type="Address" optional>
     Session-key signer the wallet client resolves for. Defaults to the connected wallet in the React layer.
@@ -83,6 +84,7 @@ At least one of `tp` or `sl` must be provided.
 - `SET_TPSL_INVALID_RESPONSE` when `successful` is missing or is neither boolean `true` nor string `"true"` (explicit `false` / `"false"` instead yields `SET_TPSL_REJECTED`). A malformed response or transport failure may follow an accepted write: reconcile state before considering a retry.
 - Validation errors for zero or unsafe quote IDs and non-positive or unsafe symbol IDs. Negative temporary quote IDs are supported; numeric wire fields must represent the input exactly.
 - `SymmError` when the chain has no `tpsl` config, both `tp` and `sl` are omitted, or signing fails.
+- `INVALID_SLIPPAGE` when the slippage is not a valid close limit for the side (a LONG needs it below 100), and `PRICE_ROUNDS_TO_ZERO` when a leg's trigger is below one price tick at `pricePrecision`. Both are thrown before the signing-spec fetch.
 - `SymmApiError` when the handler request fails.
 
 ## Mutation options

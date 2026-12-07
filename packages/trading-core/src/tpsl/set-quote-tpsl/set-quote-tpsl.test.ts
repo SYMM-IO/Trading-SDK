@@ -23,6 +23,50 @@ const parameters: SetQuoteTpSlParameters = {
   tp: { triggerPrice: "12.345678", priceType: "markPrice" },
 };
 
+describe("setQuoteTpSl slippage bounds", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("rejects a LONG at 100% with INVALID_SLIPPAGE before fetching the signing spec", async () => {
+    const get = vi.spyOn(axios, "get").mockResolvedValue({ data: spec });
+    await expect(setQuoteTpSl(mockConfig().config, { ...parameters, slippage: 100 })).rejects.toMatchObject({
+      code: "INVALID_SLIPPAGE",
+    });
+    expect(get).not.toHaveBeenCalled();
+  });
+
+  it("rejects a LONG leg whose trigger is below one price tick before fetching the signing spec", async () => {
+    const get = vi.spyOn(axios, "get").mockResolvedValue({ data: spec });
+    const post = vi.spyOn(axios, "post");
+    const { config, signTypedData } = mockConfig();
+    await expect(
+      setQuoteTpSl(config, {
+        ...parameters,
+        pricePrecision: 4,
+        slippage: 90,
+        tp: { triggerPrice: "0.00004", priceType: "markPrice" },
+      }),
+    ).rejects.toMatchObject({ code: "PRICE_ROUNDS_TO_ZERO" });
+    expect(get).not.toHaveBeenCalled();
+    expect(signTypedData).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("rejects a SHORT leg whose trigger is below one price tick", async () => {
+    const get = vi.spyOn(axios, "get").mockResolvedValue({ data: spec });
+    await expect(
+      setQuoteTpSl(mockConfig().config, {
+        ...parameters,
+        positionType: PositionType.SHORT,
+        pricePrecision: 4,
+        slippage: 5,
+        tp: undefined,
+        sl: { triggerPrice: "0.00004", priceType: "markPrice" },
+      }),
+    ).rejects.toMatchObject({ code: "PRICE_ROUNDS_TO_ZERO" });
+    expect(get).not.toHaveBeenCalled();
+  });
+});
+
 describe("setQuoteTpSl acceptance", () => {
   afterEach(() => vi.restoreAllMocks());
 

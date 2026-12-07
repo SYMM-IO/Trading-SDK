@@ -1,4 +1,5 @@
 import type { Config } from "../../../core/config";
+import { readFundedOpenEstimate, type OpenEstimateFunding } from "./funded-open-estimate";
 import { fetchOpenEstimatePrice, type FetchOpenEstimatePriceParameters } from "./open-estimate-guard";
 import { assertUsableOpenReferencePrice, toUsableOpenPrice } from "./open-price";
 import type { InstantOpenEstimateMetadata } from "./types";
@@ -12,13 +13,20 @@ import type { InstantOpenEstimateMetadata } from "./types";
  */
 export async function resolveOpenEstimate(
   config: Config,
-  parameters: FetchOpenEstimatePriceParameters & { isLowcap: boolean; estimatedOpenPrice?: string | null },
+  parameters: FetchOpenEstimatePriceParameters & {
+    isLowcap: boolean;
+    estimatedOpenPrice?: string | null;
+    openFunding?: OpenEstimateFunding;
+  },
 ): Promise<InstantOpenEstimateMetadata> {
   assertUsableOpenReferencePrice(parameters.markPrice);
   if (!parameters.isLowcap) return { openEstimateStatus: "unsupported", estimatedOpenPrice: null };
+  const readPrice = (quantity: string) => fetchOpenEstimatePrice(config, { ...parameters, quantity });
   const price = toUsableOpenPrice(
     parameters.estimatedOpenPrice === undefined
-      ? await fetchOpenEstimatePrice(config, parameters)
+      ? parameters.openFunding
+        ? await readFundedOpenEstimate(parameters.openFunding, readPrice, (price) => price)
+        : await readPrice(parameters.quantity)
       : parameters.estimatedOpenPrice,
   );
   return price === undefined

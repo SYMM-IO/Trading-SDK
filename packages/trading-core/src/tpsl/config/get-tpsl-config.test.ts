@@ -55,6 +55,36 @@ describe("getTpSlConfig", () => {
     });
   });
 
+  it.each([undefined, null, false, "", " ", "bad", -1, "Infinity"])(
+    "rejects a malformed price floor (%s) instead of disabling the rule",
+    async (floor) => {
+      vi.spyOn(axios, "get").mockResolvedValue(
+        okResponse({ MinPriceDistancePercent: floor, MinProfitStopLossSpreadPercent: 0 }),
+      );
+      await expect(getTpSlConfig(config)).rejects.toMatchObject({ code: "FETCH_TPSL_CONFIG_FAILED" });
+    },
+  );
+
+  it.each(["MinPriceDistancePercent", "MinProfitStopLossSpreadPercent"])(
+    "checks decimal notation and underflow in %s",
+    async (key) => {
+      const get = vi.spyOn(axios, "get");
+      for (const floor of ["0x0", "0b10", "0o10", "1e-999", "-1e-999"]) {
+        get.mockResolvedValue(
+          okResponse({ MinPriceDistancePercent: 0, MinProfitStopLossSpreadPercent: 0, [key]: floor }),
+        );
+        await expect(getTpSlConfig(config)).rejects.toMatchObject({ code: "FETCH_TPSL_CONFIG_FAILED" });
+      }
+    },
+  );
+
+  it("preserves an explicit zero and numeric decimal strings from the wire", async () => {
+    vi.spyOn(axios, "get").mockResolvedValue(
+      okResponse({ MinPriceDistancePercent: 0, MinProfitStopLossSpreadPercent: "4e-7" }),
+    );
+    expect(await getTpSlConfig(config)).toEqual({ minPriceDistancePercent: 0, minProfitStopLossSpreadPercent: 4e-7 });
+  });
+
   it("wraps HTTP failures as SymmApiError via the SDK error hierarchy", async () => {
     const axiosErr = Object.assign(new AxiosError("boom"), { isAxiosError: true });
     vi.spyOn(axios, "get").mockRejectedValue(axiosErr);

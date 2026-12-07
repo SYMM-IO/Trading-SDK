@@ -4,6 +4,7 @@ import { SymmError } from "../../../../shared/errors/symm-error";
 import { accountLayerAbi } from "../../../../symmio-contracts/abi/v0.8.6/account-layer";
 import { symmioAbi } from "../../../../symmio-contracts/abi/v0.8.6/symmio";
 import { sendInstantOpen } from "../../shared/hedger-api";
+import { runInstantOpenSubmitGuard } from "../run-submit-guard";
 import type { EnigmaInstantOpenResult } from "../types";
 import type { SubmitPreparedInstantOpenParameters } from "./types";
 
@@ -63,6 +64,7 @@ export async function submitPreparedInstantOpen(
         "A signed quote, operation or approval has less than 30 seconds remaining. Reconcile before creating a new intent.",
       );
   }
+  runInstantOpenSubmitGuard(parameters.beforeSubmit);
   const response = await sendInstantOpen(config, {
     chainId: prepared.chainId,
     solverId: prepared.solverId,

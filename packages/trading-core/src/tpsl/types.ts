@@ -69,7 +69,7 @@ export interface QuoteTpSl {
 export interface TpSlConfig {
   /** Minimum |target − open| / open × 100 the handler accepts (percent). */
   minPriceDistancePercent: number;
-  /** Minimum TP↔SL spread as a percent of the open price. */
+  /** Minimum TP↔SL spread as a percent of the smaller trigger price. */
   minProfitStopLossSpreadPercent: number;
 }
 

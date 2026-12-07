@@ -92,10 +92,18 @@ Pure resolver. Takes the minimal UI-shaped inputs (partyA, market, side, quote i
 
 **Steps (in order)**:
 
-1. Resolve market metadata + mark price — caller-supplied values short-circuit the fetches.
-2. Compute the slippage-adjusted close price via `calculateClosePrice`.
-3. Clamp `quantityToClose` to the market's `quantityPrecision`.
-4. Convert decimal strings to 18-decimal-wei `bigint`.
+1. Check the slippage for the side before any network work: a LONG close sells, so its price limit is `mark × (1 − slippage/100)` and the slippage must stay below 100; a SHORT close buys, so any slippage ≥ 0 works. See [`isValidSlippage`](/core/solvers#isvalidslippage).
+2. Resolve market metadata + mark price — caller-supplied values short-circuit the fetches.
+3. Compute the slippage-adjusted close price via `calculateClosePrice`, rounded down to the market's `pricePrecision`. A LONG close floor that falls below one price tick signs one tick; a mark below one tick is rejected.
+4. Clamp `quantityToClose` to the market's `quantityPrecision`.
+5. Convert decimal strings to 18-decimal-wei `bigint`.
+
+<Callout type="info">
+  **A close price of 0 is never signed.** The contract accepts a long close priced at 0 as "sell at any price", so a
+  slippage of 100% is rejected (`INVALID_SLIPPAGE`). A floor that rounding would take to 0 signs one tick instead: mark
+  `0.08` at 99.99% is `0.000008`, which signs `0.0001` at 4 decimals. One tick is the lowest price the market can show,
+  so a long close at 99% or more accepts any fill on the market's price grid.
+</Callout>
 
 <Callout type="warning">
   **Slippage is a required input — source it from the user.** `slippage` is a percent tolerance applied to the mark
@@ -131,7 +139,7 @@ Required = inputs only the caller can know (partyA, quote id, close intent). Opt
 | `positionType`    | `PositionType`           | ✔        | Side of the position being closed (LONG = sell, SHORT = buy).                      |
 | `quoteId`         | `bigint`                 | ✔        | Quote id of the position.                                                          |
 | `quantityToClose` | `string`                 | ✔        | Decimal amount to close (partial or full).                                         |
-| `slippage`        | `number`                 | ✔        | Percent (e.g. `1` for 1%).                                                         |
+| `slippage`        | `number`                 | ✔        | Percent (e.g. `1` for 1%). Below 100 on a LONG close; no upper bound on a SHORT.   |
 | `markPrice`       | `string?`                |          | Pre-fetched mark price (decimal). Omit to fetch via Enigma price service.          |
 | `salt`            | `Hex?`                   |          | Forwarded to `InstantCloseParameters`.                                             |
 | `deadline`        | `bigint?`                |          | Forwarded.                                                                         |
@@ -143,6 +151,8 @@ Required = inputs only the caller can know (partyA, quote id, close intent). Opt
 
 ### Errors
 
+- `INVALID_SLIPPAGE` — the slippage is negative, not finite, or 100 or more on a LONG close. Thrown before any network work.
+- `PRICE_ROUNDS_TO_ZERO` — the mark is below one price tick, so the close price rounds to 0 at the market's `pricePrecision`. Limit closes take the same path, so a limit price below one tick fails the same way.
 - `INSTANT_CLOSE_INVALID_PARAMETERS` — mark price is zero / NaN, or `quantityToClose` is non-positive.
 
 ## `instantClose`
@@ -263,6 +273,8 @@ const { count } = await instantCloseBulkAuto(config, {
 ```
 
 Every order is signed by the same key. It resolves to `{ count, success: true }` once the solver accepts the batch; a solver rejection throws and covers the whole batch, so retry with fewer orders. Each close completes on its own WS `close` notification.
+
+`instantCloseBulkAuto` checks every order's slippage for its side before preparing any of them, so one `INVALID_SLIPPAGE` fails the batch without network work. An order whose mark is below one price tick fails its prepare with `PRICE_ROUNDS_TO_ZERO`, and nothing is signed.
 
 The [delegation preflight](#delegation-preflight) runs once per sub-account, after every order is built and before any is signed: orders on several virtual accounts of one sub-account cost a single check. `preflightDelegation` (default `true`) sits on the batch parameters of both functions.
 

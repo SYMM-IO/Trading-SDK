@@ -1,8 +1,9 @@
 import type { UserTransaction } from "../types";
 /** Internal cumulative history. Amounts are already normalized to 18 decimals. */
-export function sumPoolDepositHistory(deposits: readonly Pick<UserTransaction, "amount" | "status">[]) {
+export function sumPoolDepositHistory(deposits: readonly UserTransaction[], solanaMint?: string) {
   const history = { pending: 0n, transferred: 0n, refund: 0n, rejected: 0n, success: 0n };
-  for (const { amount, status } of deposits) {
+  let awaitingLpCredit = 0n;
+  for (const { amount, status, depositFinalized, tokenAddress } of deposits) {
     switch (status as string) {
       case "waiting":
       case "pending":
@@ -21,8 +22,12 @@ export function sumPoolDepositHistory(deposits: readonly Pick<UserTransaction, "
         break;
       case "success":
         history.success += amount;
+        // Legacy status buckets can use a folded mint. Newly reported LP credit must match the scoped mint exactly.
+        if (depositFinalized === false && (solanaMint === undefined || tokenAddress === solanaMint)) {
+          awaitingLpCredit += amount;
+        }
         break;
     }
   }
-  return history;
+  return { history, awaitingLpCredit };
 }

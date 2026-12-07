@@ -58,6 +58,17 @@ const profit: UserPoolProfit = {
 };
 
 describe("portfolio review regressions", () => {
+  it("retains a successful deposit awaiting LP credit in its portfolio entry", () => {
+    const row = { ...deposit("mint"), depositFinalized: false };
+    const snapshot = { listed: [market()], nonListed: [], deposits: [row], positions: [], reward: null };
+    expect(calculatePoolPortfolio(snapshot).entries[0]?.uncreditedDepositToken).toBe(row.amount);
+    const distinctMints = calculatePoolPortfolio({ ...snapshot, listed: [market("Mint"), market("mint")] });
+    expect(distinctMints.entries.map((entry) => entry.uncreditedDepositToken)).toEqual([0n, row.amount]);
+    expect(
+      calculatePoolPortfolio({ ...snapshot, deposits: [{ ...row, depositFinalized: true }] }).entries[0]
+        ?.uncreditedDepositToken,
+    ).toBe(0n);
+  });
   it("projects catalog-only deposits consistently and preserves actual history precedence", () => {
     const input = {
       listed: [market()],
@@ -188,6 +199,53 @@ describe("portfolio review regressions", () => {
     });
     expect(result.entries).toHaveLength(2);
     expect(result.entries.map((row) => row.rejectedDepositToken)).toEqual([0n, 2n * wei]);
+  });
+  it.each(["empty", "partial"] as const)("reads separate positions with %s Solana catalog data", async (catalog) => {
+    const firstMint = "So11111111111111111111111111111111111111112";
+    const secondMint = "so11111111111111111111111111111111111111112";
+    if (catalog === "partial") {
+      mocks.catalog.mockImplementation(async (_config, params) => {
+        if (params.marketStatus !== ListingMarketStatus.LISTED) return { items: [], total: 0 };
+        if (params.offset === 0) return { items: [market(firstMint)], total: 2 };
+        throw new Error("Second catalog page unavailable");
+      });
+    }
+    const items = [
+      { ...deposit(firstMint, PoolTransactionStatus.SUCCESS, 100n * wei), depositFinalized: false },
+      { ...deposit(secondMint, PoolTransactionStatus.SUCCESS, 9n * wei), depositFinalized: false },
+    ];
+    mocks.deposits.mockResolvedValue({ items, count: items.length });
+    mocks.detail.mockResolvedValue(null);
+    const { config } = mockConfig();
+    const result = await getPoolPortfolio(config, {
+      accessToken: "secret",
+      userAddress: "user",
+      prices: [
+        { tokenContractAddress: firstMint, depositChain: 0, priceUsd: 2 },
+        { tokenContractAddress: secondMint, depositChain: 0, priceUsd: 3 },
+      ],
+    });
+    expect(
+      result.entries.map(({ tokenContractAddress, uncreditedDepositToken, priceUsd }) => [
+        tokenContractAddress,
+        uncreditedDepositToken,
+        priceUsd,
+      ]),
+    ).toEqual([
+      [firstMint, 100n * wei, 2],
+      [secondMint, 9n * wei, 3],
+    ]);
+    if (catalog === "partial") {
+      expect(result.gaps).toContainEqual({ source: ListingMarketStatus.LISTED, reason: "failed" });
+      expect(result.totalDepositedUsd).toBeNull();
+    }
+    for (const tokenContractAddress of [firstMint, secondMint]) {
+      expect(mocks.profit).toHaveBeenCalledWith(config, expect.objectContaining({ tokenContractAddress }));
+      expect(mocks.detail).toHaveBeenCalledWith(
+        config,
+        expect.objectContaining({ tokenContractAddress, depositChain: 0 }),
+      );
+    }
   });
   it("never invents a listed status after a failed lookup", async () => {
     mocks.catalog.mockImplementation(async (_config, params) => {

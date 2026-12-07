@@ -366,11 +366,17 @@ export function sizeFullBalanceInstantOpen(
   });
   if (!ok) {
     const summary = violations.map((violation) => violation.kind).join(", ");
-    throw new SymmError(
-      "validation",
-      "QUOTE_CONSTRAINT_VIOLATED",
-      `sizeFullBalanceInstantOpen: the sized quantity ${trade.quantity} violates market constraints: ${summary}.`,
-    );
+    const message = `sizeFullBalanceInstantOpen: the sized quantity ${trade.quantity} violates market constraints: ${summary}.`;
+    if (
+      violations.every(
+        ({ kind }) =>
+          kind === "NOTIONAL_TOO_LOW" || kind === "QUOTE_VALUE_TOO_LOW" || kind === "QUANTITY_BELOW_LOT_SIZE",
+      )
+    ) {
+      const minimum = minimumOpenEstimateQuantity(calculationInput, probe.requestedOpenPrice, constraints, step);
+      if (minimum !== undefined) throw new FullBalanceBelowMinimumError(message, minimum);
+    }
+    throw new SymmError("validation", "QUOTE_CONSTRAINT_VIOLATED", message);
   }
 
   // Reported costs carry the static open leg the solve carved off the budget:
@@ -383,6 +389,37 @@ export function sizeFullBalanceInstantOpen(
   });
 
   return { trade, costs };
+}
+
+/** A priced order must clear this floor. A dry run may ask for the price at the floor first. */
+export class FullBalanceBelowMinimumError extends SymmError {
+  readonly minimumQuantity: string;
+
+  constructor(message: string, minimumQuantity: string) {
+    super("validation", "QUOTE_CONSTRAINT_VIOLATED", message);
+    this.minimumQuantity = minimumQuantity;
+  }
+}
+
+/** Smallest positive lot satisfying the published order floors, for a price inquiry only. */
+function minimumOpenEstimateQuantity(
+  input: CalculateTradeParamsParameters,
+  requestedOpenPrice: string,
+  market: InstantOpenConstraintFields,
+  step: ReturnType<typeof toDecimal>,
+): string | undefined {
+  const lotTrade = buildTradeFromQuantity(step.toFixed(), input, requestedOpenPrice);
+  const lockedPerLot = toDecimal(lotTrade.cva).plus(lotTrade.lf).plus(lotTrade.partyAmm);
+  let lots = toDecimal(market.minNotionalValue).div(step.times(input.markPrice)).ceil();
+  const minimumLocked = toDecimal(market.minAcceptableQuoteValue);
+  if (minimumLocked.gt(0)) {
+    if (lockedPerLot.lte(0)) return undefined;
+    const lockedLots = minimumLocked.div(lockedPerLot).ceil();
+    if (lockedLots.gt(lots)) lots = lockedLots;
+  }
+  const quantity = step.times(lots.gt(1) ? lots : 1).toFixed();
+  const trade = buildTradeFromQuantity(quantity, input, requestedOpenPrice);
+  return validateInstantOpenAgainstMarket({ market, markPrice: input.markPrice, ...trade }).ok ? quantity : undefined;
 }
 
 /**

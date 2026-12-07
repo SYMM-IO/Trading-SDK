@@ -70,4 +70,54 @@ describe("useEstimatedPrice readiness", () => {
       ),
     );
   });
+
+  it("debounces markPrice and tolerance, and forwards them instead of a raw price", async () => {
+    const { config } = createMockSymmioConfig();
+    const { result, rerender } = renderHookWithProviders(
+      ({ markPrice, tolerance }: { markPrice: string; tolerance?: number }) =>
+        useEstimatedPrice({
+          config,
+          symbolId: 1,
+          quantity: "1",
+          markPrice,
+          tolerance,
+          positionType: PositionType.LONG,
+          entry: "open",
+          debounceMs: 20,
+        }),
+      { initialProps: { markPrice: "100", tolerance: undefined as number | undefined } },
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(estimate).toHaveBeenLastCalledWith(
+      expect.objectContaining({ markPrice: "100", tolerance: undefined }),
+      expect.any(AbortSignal),
+    );
+    expect(estimate.mock.lastCall?.[0]).not.toHaveProperty("price");
+
+    rerender({ markPrice: "101", tolerance: 80 });
+    expect(result.current.isDebouncing).toBe(true);
+    await waitFor(() => expect(result.current.isDebouncing).toBe(false));
+    await waitFor(() =>
+      expect(estimate).toHaveBeenLastCalledWith(
+        expect.objectContaining({ markPrice: "101", tolerance: 80 }),
+        expect.any(AbortSignal),
+      ),
+    );
+  });
+
+  it("stays disabled until the mark price is known", () => {
+    const { config } = createMockSymmioConfig();
+    renderHookWithProviders(() =>
+      useEstimatedPrice({
+        config,
+        symbolId: 1,
+        quantity: "1",
+        markPrice: "",
+        positionType: PositionType.LONG,
+        entry: "open",
+        debounceMs: 0,
+      }),
+    );
+    expect(estimate).not.toHaveBeenCalled();
+  });
 });
