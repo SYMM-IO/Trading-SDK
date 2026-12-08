@@ -1,6 +1,6 @@
 ---
-"@symmio/trading-core": major
-"@symmio/trading-react": major
+"@symmio/trading-core": minor
+"@symmio/trading-react": minor
 ---
 
 BREAKING: pools are now listed through the listing service's `POST /v2/market/list-market` route. The service deprecated `/v2/market/add-market`, so the add-market API is removed, not kept alongside.
