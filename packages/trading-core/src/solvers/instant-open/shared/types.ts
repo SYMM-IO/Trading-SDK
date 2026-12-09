@@ -225,6 +225,15 @@ export interface InstantOpenMarketData {
   maxQuantity?: string;
   /** Pre-fetched minimum tradable increment / lot size (decimal string). Full-balance funding only. */
   lotSize?: string;
+  /**
+   * Pre-fetched market maximum leverage (solver `max_leverage`); `0` ⇒
+   * unpublished. Full-balance funding only: it lets a balance-funded LONG be
+   * sized at the solver's estimated price while the signed
+   * `quantity × limit ÷ locks` stays at or below this value, which is what the
+   * solver and the contract check. When omitted there, resolved from solver
+   * markets; without a published value, the LONG keeps the worst-case size.
+   */
+  maxLeverage?: number;
 }
 
 /**

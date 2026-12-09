@@ -30,6 +30,7 @@ const params = {
     minNotionalValue: "1",
     maxQuantity: "10000",
     lotSize: "0.000001",
+    maxLeverage: 20,
   },
   fund: { mode: "full-balance", balance: "100" },
   leverage: 2,

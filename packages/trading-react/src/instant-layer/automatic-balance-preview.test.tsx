@@ -73,6 +73,7 @@ const params = {
     maxNotionalValue: 0,
     maxQuantity: "0",
     lotSize: "0.01",
+    maxLeverage: 0,
   },
   positionType: PositionType.LONG,
   initialMargin: "100",
@@ -104,8 +105,8 @@ const FEES: GetInstantOpenFeesReturnType = {
   quantity: "1.9",
   openSolverFee: "0.1",
   staticSolverFeeOpen: "0.5",
-  expectedSettlementLoss: "0.95",
-  totalFee: "1.65",
+  expectedSettlementLoss: "0",
+  totalFee: "0.7",
 };
 
 function createPreviewConfig() {

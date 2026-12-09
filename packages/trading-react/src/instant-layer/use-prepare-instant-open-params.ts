@@ -37,8 +37,9 @@ export type UsePrepareInstantOpenParamsReturnType = UseQueryResult<
   /**
    * The dry-run estimate the preview was built with (`null` when unavailable;
    * `undefined` while pending or on a non-lowcap solver). Forward it as
-   * `estimatedOpenPrice` to the submit so its `margin.amount` — whose settlement leg tracks the estimate — matches this
-   * preview bit-for-bit.
+   * `estimatedOpenPrice` to the submit so its quantity and locks — a
+   * balance-funded long is sized at this price — match this preview
+   * bit-for-bit, without a second solver call at click time.
    */
   estimatedOpenPrice: string | null | undefined;
   /**
@@ -75,11 +76,11 @@ export type UsePrepareInstantOpenParamsReturnType = UseQueryResult<
  * prefills, so the query function is pure and does no per-render network. Previous data is kept
  * while inputs move, so a mark-price tick updates the numbers in place.
  *
- * For bit-for-bit parity on `margin.amount`, forward {@link
+ * For bit-for-bit parity, forward {@link
  * UsePrepareInstantOpenParamsReturnType.estimatedOpenPrice} to the submit call
  * (`useInstantOpenAuto` / `useInstantOpenWithTpSl`) as `estimatedOpenPrice`, so
- * both the preview and the send provision settlement at the same estimate. The
- * full-balance sizing decision and quantity also depend on that estimate.
+ * both the preview and the send use the same estimate: the size of a
+ * balance-funded long and the auto-derived slippage depend on it.
  * Gate submission on `isReady` while inputs or the estimate are settling.
  * Display `validationError ?? error`; input errors are synchronous, including offline.
  * A disabled hook or empty input remains idle without input validation.

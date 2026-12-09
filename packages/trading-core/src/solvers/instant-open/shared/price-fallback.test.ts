@@ -35,6 +35,7 @@ const parameters = {
     minNotionalValue: "1",
     maxQuantity: "10000",
     lotSize: "0.000001",
+    maxLeverage: 20,
   },
   initialMargin: "100",
   leverage: 2,
@@ -89,14 +90,8 @@ describe("instant-open price fallback", () => {
           fundingMode: prepared.fundingMode,
         });
         expect(parseUnits(fees.quantity, 18)).toBe(prepared.order.quantity);
-        const delta =
-          positionType === PositionType.LONG
-            ? prepared.order.price - prepared.markPrice!
-            : prepared.markPrice! - prepared.order.price;
-        expect(fees.kind).toBe("enigma");
-        if (fees.kind === "enigma") {
-          expect(parseUnits(fees.expectedSettlementLoss, 18)).toBe((delta * prepared.order.quantity) / 10n ** 18n);
-        }
+        // Nothing is settled at open, with or without a price.
+        expect(fees).toMatchObject({ kind: "enigma", expectedSettlementLoss: "0" });
         expect(prepared.margin!.amount).toBeGreaterThan(parseUnits(fees.totalFee, 18));
         if (fullBalance) expect(formatUnits(prepared.margin!.amount, 18)).toBe("100");
       }
@@ -170,7 +165,7 @@ describe("instant-open price fallback", () => {
     const fees = await getInstantOpenFees(config, parameters);
     expect(prepared.openEstimateStatus).toBe("unavailable");
     expect(prepared.order.price).toBe(parseUnits("101", 18));
-    expect(fees).toMatchObject({ openEstimateStatus: "unavailable", expectedSettlementLoss: "2" });
+    expect(fees).toMatchObject({ openEstimateStatus: "unavailable", expectedSettlementLoss: "0" });
     expect(parseUnits(fees.quantity, 18)).toBe(prepared.order.quantity);
   });
 });

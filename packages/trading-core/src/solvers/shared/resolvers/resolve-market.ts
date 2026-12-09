@@ -51,11 +51,12 @@ export interface ResolveMarketParameters {
   hedgerFeeCloseStandardThreshold?: number;
   /**
    * Also resolve the market's quote-constraint fields (lot size, notional
-   * bounds, quote-value floors). Same short-circuit contract as the other
-   * include flags: pre-filled metadata skips the fetch only when **all six**
-   * constraint fields are pre-filled too. The full-balance open sizing sets
-   * this — the SDK-computed quantity must land on the lot grid and clear the
-   * published floors before it is signed.
+   * bounds, quote-value floors, maximum leverage). Same short-circuit contract
+   * as the other include flags: pre-filled metadata skips the fetch only when
+   * **all seven** constraint fields are pre-filled too. The full-balance open
+   * sizing sets this — the SDK-computed quantity must land on the lot grid and
+   * clear the published floors before it is signed, and a LONG re-sized at the
+   * solver's price stays within the maximum leverage.
    */
   includeQuoteConstraints?: boolean;
   /** Pre-fetched minimum `lf / (cva + lf + partyAmm)` portion (decimal fraction). */
@@ -70,6 +71,8 @@ export interface ResolveMarketParameters {
   maxQuantity?: string;
   /** Pre-fetched minimum tradable increment / lot size (decimal string). */
   lotSize?: string;
+  /** Pre-fetched market maximum leverage; `0` ⇒ unpublished. */
+  maxLeverage?: number;
 }
 
 /**
@@ -89,7 +92,7 @@ export async function resolveMarket(config: Config, parameters: ResolveMarketPar
   const { hedgerFeeOpen, hedgerFeeClose } = parameters;
   const { hedgerFeeCloseEarlyRate, hedgerFeeCloseEarlyThreshold, hedgerFeeCloseStandardThreshold } = parameters;
   const { minAcceptablePortionLf, minAcceptableQuoteValue, maxNotionalValue } = parameters;
-  const { minNotionalValue, maxQuantity, lotSize } = parameters;
+  const { minNotionalValue, maxQuantity, lotSize, maxLeverage } = parameters;
   const needCaps = parameters.includeSolverFeeCaps === true;
   const capsPrefilled = minOpenSolverFeeCap !== undefined && minCloseSolverFeeCap !== undefined;
   const needFees = parameters.includeHedgerFees === true;
@@ -101,7 +104,8 @@ export async function resolveMarket(config: Config, parameters: ResolveMarketPar
     maxNotionalValue !== undefined &&
     minNotionalValue !== undefined &&
     maxQuantity !== undefined &&
-    lotSize !== undefined;
+    lotSize !== undefined &&
+    maxLeverage !== undefined;
 
   if (
     marketName !== undefined &&
@@ -126,7 +130,15 @@ export async function resolveMarket(config: Config, parameters: ResolveMarketPar
           }
         : {}),
       ...(needConstraints
-        ? { minAcceptablePortionLf, minAcceptableQuoteValue, maxNotionalValue, minNotionalValue, maxQuantity, lotSize }
+        ? {
+            minAcceptablePortionLf,
+            minAcceptableQuoteValue,
+            maxNotionalValue,
+            minNotionalValue,
+            maxQuantity,
+            lotSize,
+            maxLeverage,
+          }
         : {}),
     };
   }
@@ -173,6 +185,7 @@ export async function resolveMarket(config: Config, parameters: ResolveMarketPar
           minNotionalValue: minNotionalValue ?? match.minNotionalValue,
           maxQuantity: maxQuantity ?? match.maxQuantity,
           lotSize: lotSize ?? match.lotSize,
+          maxLeverage: maxLeverage ?? match.maxLeverage,
         }
       : {}),
   };

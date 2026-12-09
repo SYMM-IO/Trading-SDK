@@ -15,17 +15,12 @@ import {
   resolveMarkPrice,
   resolveSolverInfo,
 } from "../prepare-instant-open-params/resolvers";
+import { resolveOpenEstimateSizing } from "../shared/funded-open-estimate";
 import { deriveAutoSlippage } from "../shared/open-estimate-guard";
 import { assertUsableOpenReferencePrice } from "../shared/open-price";
 import { resolveInstantOpenSizing, validateInstantOpenBalanceFunding } from "../shared/resolve-instant-open-sizing";
 import { resolveOpenEstimate } from "../shared/resolve-open-estimate";
-import {
-  calculateExpectedSettlementLoss,
-  calculateSolverFees,
-  calculateTradeParams,
-  computePlatformFeeLegs,
-  toWeiBigInt,
-} from "../shared/trade-math";
+import { calculateSolverFees, calculateTradeParams, computePlatformFeeLegs, toWeiBigInt } from "../shared/trade-math";
 import type { InstantOpenEstimateMetadata, InstantOpenMarketData, PositionType } from "../shared/types";
 
 /**
@@ -49,10 +44,10 @@ type BaseGetInstantOpenFeesParameters = ReadSolverParameter & {
    */
   slippage?: number;
   /**
-   * Whether `totalFee` includes the `expectedSettlementLoss` provision.
-   * Defaults to `true` — the provision is part of what the open funds, even
-   * though it is a provision rather than a fee the solver keeps. Pass `false`
-   * to report fee legs only; the provision stays available as its own field.
+   * Whether `totalFee` includes the settlement provision.
+   *
+   * @deprecated Ignored. Nothing is settled at open, so `totalFee` is always
+   * the sum of the open fee legs.
    */
   includeSettlementInTotalFee?: boolean;
   /** Pre-fetched mark price as decimal string. When omitted, fetched via the price service. */
@@ -132,18 +127,13 @@ export interface BaseInstantOpenFees extends InstantOpenEstimateMetadata {
    * re-deriving from the typed margin.
    */
   quantity: string;
-  /**
-   * Sum of the projected open costs (decimal string). Includes the
-   * settlement provision by default; pass `includeSettlementInTotalFee: false`
-   * to sum the fee legs only.
-   */
+  /** Sum of the open fee legs (decimal string). */
   totalFee: string;
 }
 
 /**
  * Fee breakdown for a **lowcap (Enigma)** instant open. Extends the platform
- * leg with the solver open legs and the settlement provision the solver
- * charges from the VA balance.
+ * leg with the solver open legs the solver charges from the VA balance.
  */
 export interface EnigmaInstantOpenFees extends BaseInstantOpenFees {
   /** Discriminant: these fees were priced for an Enigma (lowcap) solver. */
@@ -151,9 +141,11 @@ export interface EnigmaInstantOpenFees extends BaseInstantOpenFees {
   /** Solver open fee: `hedgerFeeOpen × notional` (decimal string). */
   openSolverFee: string;
   /**
-   * Settlement provision for adverse fill deviation from the mark, multiplied
-   * by quantity (decimal string). When the estimate is unavailable, this is
-   * the reserve at the signed slippage limit. Actual settlement depends on the fill.
+   * Settlement charge at open (decimal string).
+   *
+   * @deprecated Always `"0"`: the solver does not settle a new position to
+   * mark after the open, so there is no settlement charge. For the price
+   * impact, compare `estimatedOpenPrice` with the mark over `quantity`.
    */
   expectedSettlementLoss: string;
   /**
@@ -188,26 +180,24 @@ export type GetInstantOpenFeesReturnType = EnigmaInstantOpenFees | RasaInstantOp
  *
  * - **Both kinds**: `platformOpenFee` (on-chain `getFeeForUser.openFee` ×
  *   leveraged notional).
- * - **Lowcap (Enigma) only**: `openSolverFee` (`hedgerFeeOpen × notional`),
- *   `staticSolverFeeOpen` (flat USD from the solver's `/info` config,
- *   size-independent) and `expectedSettlementLoss` (dry-run estimate vs mark,
- *   or the signed slippage bound vs mark when the estimate is unavailable)
- *   — the legs the solver charges from the VA balance.
+ * - **Lowcap (Enigma) only**: `openSolverFee` (`hedgerFeeOpen × notional`)
+ *   and `staticSolverFeeOpen` (flat USD from the solver's `/info` config,
+ *   size-independent) — the legs the solver charges from the VA balance.
+ *   Nothing is settled at open, so the deprecated `expectedSettlementLoss` is
+ *   always `"0"`.
  *
  * Close fees (platform close, solver close, static close) are **not** part of
  * this preview: they are charged at close from the position, priced by
  * `getInstantCloseFees` in the close flow from the then-current notional and
  * the position's real holding time.
  *
- * `totalFee` sums every open leg. It includes the settlement provision by
- * default — the amount the user must fund even though the settlement leg is a
- * provision rather than a fee the solver keeps; pass
- * `includeSettlementInTotalFee: false` to sum the fee legs only.
+ * `totalFee` sums every open fee leg.
  *
  * With `fund` ({@link FullBalanceFunding}) instead of `initialMargin`, the
- * preview runs the same probe-and-rescale sizing as the open — lot snap, cost
- * invariant, slippage-bound settlement fallback included — so the reported
- * legs and `quantity` are those of the trade the open will actually submit.
+ * preview runs the same sizing as the open — probe and rescale, lot snap, cost
+ * invariant, one solver price, and the LONG re-size at that price — so the
+ * reported legs and `quantity` are those of the trade the open will actually
+ * submit.
  *
  * @throws {SymmError} `SLIPPAGE_REQUIRED` on majors without `slippage`;
  *   `AMBIGUOUS_FUNDING` / `INITIAL_MARGIN_REQUIRED` /
@@ -229,7 +219,7 @@ export type GetInstantOpenFeesReturnType = EnigmaInstantOpenFees | RasaInstantOp
  *   initialMargin: "100",
  *   leverage: 5,
  * });
- * if (fees.kind === "enigma") console.log(fees.openSolverFee, fees.expectedSettlementLoss);
+ * if (fees.kind === "enigma") console.log(fees.openSolverFee, fees.staticSolverFeeOpen);
  * console.log(fees.totalFee);
  * ```
  */
@@ -277,7 +267,6 @@ export async function getInstantOpenFees(
     );
   }
   const initialMargin = isFullBalance ? parameters.fund!.balance : parameters.initialMargin!;
-  const includeSettlementInTotalFee = parameters.includeSettlementInTotalFee ?? true;
 
   const market = await resolveMarket(config, {
     chainId: parameters.chainId,
@@ -303,6 +292,7 @@ export async function getInstantOpenFees(
     minNotionalValue: parameters.market.minNotionalValue,
     maxQuantity: parameters.market.maxQuantity,
     lotSize: parameters.market.lotSize,
+    maxLeverage: parameters.market.maxLeverage,
   });
   const [markPrice, feeRates, lockedParams, staticFees] = await Promise.all([
     resolveMarkPrice(config, {
@@ -380,11 +370,12 @@ export async function getInstantOpenFees(
       lotSize: market.lotSize,
     },
   };
+  // A balance-funded order is sized once with pure math; the solver prices exactly that quantity.
+  const openFunding = canSizeFullBalance
+    ? { ...fundingInputs, calculationInput, slippage: parameters.slippage }
+    : undefined;
   const estimate = await resolveOpenEstimate(config, {
-    openFunding:
-      parameters.fund || parameters.availableBalance !== undefined
-        ? { ...fundingInputs, calculationInput, slippage: parameters.slippage }
-        : undefined,
+    openFunding,
     chainId: parameters.chainId,
     solverId: parameters.solverId,
     symbolId: parameters.market.id,
@@ -412,15 +403,19 @@ export async function getInstantOpenFees(
   }
 
   // Full-balance preview: run the exact sizing the open runs — probe, linear
-  // rescale, lot snap, cost invariant — and report the legs of the trade that
-  // will actually be submitted.
+  // rescale, lot snap, cost invariant, the LONG re-size at the solver's price —
+  // and report the legs of the trade that will actually be submitted.
   if (canSizeFullBalance) {
     const { trade, costs, fundingMode } = resolveInstantOpenSizing({
       trade: tradeCalc,
       isLowcap,
       calculationInput: { ...calculationInput, slippage },
-      expectedFillPrice,
       ...fundingInputs,
+      ...resolveOpenEstimateSizing({
+        openFunding,
+        estimatedOpenPrice: expectedFillPrice,
+        maxLeverage: market.maxLeverage,
+      }),
     });
     return {
       ...estimate,
@@ -431,12 +426,8 @@ export async function getInstantOpenFees(
       quantity: trade.quantity,
       openSolverFee: costs.openSolverFee,
       staticSolverFeeOpen: costs.staticSolverFeeOpen,
-      expectedSettlementLoss: costs.expectedSettlementLoss,
-      totalFee: toDecimal(costs.platformOpenFee)
-        .plus(costs.openSolverFee)
-        .plus(costs.staticSolverFeeOpen)
-        .plus(includeSettlementInTotalFee ? costs.expectedSettlementLoss : "0")
-        .toString(),
+      expectedSettlementLoss: "0",
+      totalFee: toDecimal(costs.platformOpenFee).plus(costs.openSolverFee).plus(costs.staticSolverFeeOpen).toString(),
     };
   }
 
@@ -460,12 +451,6 @@ export async function getInstantOpenFees(
     hedgerFeeClose: undefined,
     staticSolverFeeOpen: staticFees.staticSolverFeeOpen,
   });
-  const expectedSettlementLoss = calculateExpectedSettlementLoss({
-    positionType: parameters.positionType,
-    markPrice,
-    expectedFillPrice: expectedFillPrice ?? tradeCalc.requestedOpenPrice,
-    quantity: tradeCalc.quantity,
-  });
 
   return {
     ...estimate,
@@ -476,11 +461,7 @@ export async function getInstantOpenFees(
     quantity: tradeCalc.quantity,
     openSolverFee,
     staticSolverFeeOpen,
-    expectedSettlementLoss,
-    totalFee: toDecimal(platformOpenFee)
-      .plus(openSolverFee)
-      .plus(staticSolverFeeOpen)
-      .plus(includeSettlementInTotalFee ? expectedSettlementLoss : "0")
-      .toString(),
+    expectedSettlementLoss: "0",
+    totalFee: toDecimal(platformOpenFee).plus(openSolverFee).plus(staticSolverFeeOpen).toString(),
   };
 }

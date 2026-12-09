@@ -89,16 +89,17 @@ describe("getInstantOpenFees", () => {
       platformOpenFee: "0.202", // 202 × 0.001
       openSolverFee: "0.202", // 202 × 0.001
       staticSolverFeeOpen: "0",
-      expectedSettlementLoss: "3", // (101.5 − 100) × 2
-      totalFee: "3.404", // open legs + settlement provision
+      expectedSettlementLoss: "0", // nothing is settled at open
+      totalFee: "0.404", // open fee legs only
     });
   });
 
-  it("excludes the settlement provision from the total when the flag is off", async () => {
-    const fees = await getInstantOpenFees(config, { ...PARAMS, includeSettlementInTotalFee: false });
+  it("ignores the deprecated includeSettlementInTotalFee flag", async () => {
+    const withFlag = await getInstantOpenFees(config, { ...PARAMS, includeSettlementInTotalFee: true });
+    const withoutFlag = await getInstantOpenFees(config, { ...PARAMS, includeSettlementInTotalFee: false });
 
-    expect(fees.kind === "enigma" && fees.expectedSettlementLoss).toBe("3"); // still reported as its own leg
-    expect(fees.totalFee).toBe("0.404"); // fee legs only
+    expect(withFlag.totalFee).toBe("0.404");
+    expect(withoutFlag.totalFee).toBe("0.404");
   });
 
   it("adds the flat static open leg to the breakdown and the total", async () => {
@@ -106,10 +107,10 @@ describe("getInstantOpenFees", () => {
 
     const fees = await getInstantOpenFees(config, { ...PARAMS, solverInfo: { staticSolverFeeOpen: "0.5" } });
 
-    // Same rate legs as the base case + flat 0.5 → 3.404 + 0.5. The static
+    // Same rate legs as the base case + flat 0.5 → 0.404 + 0.5. The static
     // close leg is not part of the open preview — it is charged at close.
     expect(fees.kind === "enigma" && fees.staticSolverFeeOpen).toBe("0.5");
-    expect(fees.totalFee).toBe("3.904");
+    expect(fees.totalFee).toBe("0.904");
     // The pre-fetched solverInfo is forwarded so the resolver can skip its fetch.
     expect(resolveSolverInfo).toHaveBeenCalledWith(
       config,
@@ -140,17 +141,17 @@ describe("getInstantOpenFees", () => {
     const fees = await getInstantOpenFees(config, { ...PARAMS, estimatedOpenPrice: "102" });
 
     expect(fetchOpenEstimatePrice).not.toHaveBeenCalled();
-    expect(fees.kind === "enigma" && fees.expectedSettlementLoss).toBe("4"); // (102 − 100) × 2
+    expect(fees).toMatchObject({ estimatedOpenPrice: "102", expectedSettlementLoss: "0", totalFee: "0.404" });
   });
 
-  it("provisions settlement at the signed bound when no estimate is available", async () => {
+  it("reports the same fee legs when no estimate is available", async () => {
     fetchOpenEstimatePrice.mockResolvedValue(undefined);
 
     const fees = await getInstantOpenFees(config, PARAMS);
 
     expect(fees).toMatchObject({ openEstimateStatus: "unavailable", estimatedOpenPrice: null });
-    expect(fees.kind === "enigma" && fees.expectedSettlementLoss).toBe("2");
-    expect(fees.totalFee).toBe("2.404"); // fees plus (101 - 100) * 2 settlement provision
+    expect(fees.kind === "enigma" && fees.expectedSettlementLoss).toBe("0");
+    expect(fees.totalFee).toBe("0.404");
   });
 
   it("auto-derives slippage on lowcap when omitted, reusing one estimate fetch", async () => {
@@ -225,26 +226,55 @@ describe("getInstantOpenFees", () => {
       const fees = await getInstantOpenFees(config, FUND_PARAMS);
 
       // Probe at balance 100 funds open-side only: locks 101 (percents sum 100
-      // at requested 101) + platform open 0.202 + solver open 0.202 +
-      // settlement 3 = 104.404 → factor 100/104.404 × 0.999 → quantity 1.912,
-      // notional 193.112; every leg is then re-priced on the rescaled size.
+      // at requested 101) + platform open 0.202 + solver open 0.202 = 101.404 →
+      // factor 100/101.404 → quantity 1.972, notional 199.172; every leg is then
+      // re-priced on the rescaled size. No published maximum leverage: no re-size.
       expect(fees).toEqual({
         openEstimateStatus: "available",
         estimatedOpenPrice: "101.5",
         fundingMode: "full-balance",
         kind: "enigma",
-        notional: "193.112",
-        quantity: "1.912",
-        platformOpenFee: "0.193112",
-        openSolverFee: "0.193112",
+        notional: "199.172",
+        quantity: "1.972",
+        platformOpenFee: "0.199172",
+        openSolverFee: "0.199172",
         staticSolverFeeOpen: "0",
-        expectedSettlementLoss: "2.868", // (101.5 − 100) × 1.912
-        totalFee: "3.254224", // open legs + settlement provision
+        expectedSettlementLoss: "0",
+        totalFee: "0.398344", // open fee legs only
       });
+      // One solver call, for exactly the sized quantity.
+      expect(fetchOpenEstimatePrice).toHaveBeenCalledTimes(1);
+      expect(fetchOpenEstimatePrice).toHaveBeenCalledWith(config, expect.objectContaining({ quantity: "1.972" }));
       expect(resolveLockedParams).toHaveBeenCalledWith(
         config,
         expect.objectContaining({ marketName: "TEST", leverage: 2 }),
       );
+      expect(resolveMarket).toHaveBeenCalledWith(config, expect.objectContaining({ includeQuoteConstraints: true }));
+    });
+
+    it("re-sizes a LONG at the solver's price, within the market's maximum leverage", async () => {
+      resolveMarket.mockResolvedValue({
+        name: "TEST",
+        pricePrecision: 2,
+        quantityPrecision: 3,
+        hedgerFeeOpen: "0.001",
+        hedgerFeeClose: "0.002",
+        maxLeverage: 10,
+      });
+      fetchOpenEstimatePrice.mockResolvedValue("100.4");
+
+      const fees = await getInstantOpenFees(config, FUND_PARAMS);
+
+      // The price is asked for the first size (1.972, locks at the 101 limit);
+      // the locks are then priced at 100.4: one unit costs 0.502 + fees → 1.984.
+      expect(fetchOpenEstimatePrice).toHaveBeenCalledTimes(1);
+      expect(fetchOpenEstimatePrice).toHaveBeenCalledWith(config, expect.objectContaining({ quantity: "1.972" }));
+      expect(fees).toMatchObject({
+        fundingMode: "full-balance",
+        quantity: "1.984",
+        notional: "200.384", // the fees stay on the signed limit
+        totalFee: "0.400768",
+      });
       expect(resolveMarket).toHaveBeenCalledWith(config, expect.objectContaining({ includeQuoteConstraints: true }));
     });
 

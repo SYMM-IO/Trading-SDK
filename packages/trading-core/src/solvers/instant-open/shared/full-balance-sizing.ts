@@ -1,5 +1,7 @@
-import { toDecimal } from "@symmio/utils/decimal";
+import { RoundingMode, toDecimal } from "@symmio/utils/decimal";
+import { formatUnits, parseUnits } from "viem";
 import { SymmError } from "../../../shared/errors/symm-error";
+import { toUsableOpenPrice } from "./open-price";
 import type { InstantOpenConstraintFields } from "./quote-constraints";
 import { validateInstantOpenAgainstMarket } from "./quote-constraints";
 import type {
@@ -8,22 +10,13 @@ import type {
   ComputePlatformFeeRates,
 } from "./trade-math";
 import {
-  calculateExpectedSettlementLoss,
   calculateMargin,
   calculateSolverFees,
   calculateTradeParams,
   computePlatformFeeLegs,
   SHORT_FUNDING_BUFFER_PERCENT,
 } from "./trade-math";
-
-/**
- * Safety headroom shaved off a full-balance position after it is sized to fit
- * the balance — `0.1%`. The sizing budgets settlement at the *expected* fill;
- * this epsilon (plus the maintenance-margin buffer already in `partyAmm`)
- * absorbs the gap when the actual fill lands a hair worse than the estimate,
- * so the funded VA never opens under-margined by a rounding hair.
- */
-export const FULL_BALANCE_SAFETY_EPSILON_PERCENT = 0.1;
+import { PositionType } from "./types";
 
 /**
  * Hard cap on the invariant step-down loop in
@@ -32,6 +25,14 @@ export const FULL_BALANCE_SAFETY_EPSILON_PERCENT = 0.1;
  * the inputs are degenerate, not that more iterations would help.
  */
 const MAX_STEP_DOWN_ITERATIONS = 25;
+
+/**
+ * Relative headroom kept above the maximum-leverage floor of a LONG's lock
+ * price ({@link resolveLongLockPrice}). Wei rounding in the signed locks and in
+ * the contract's fill rescale then can never push `quantity × limit ÷ locks`
+ * past the market's maximum leverage.
+ */
+const LOCK_PRICE_FLOOR_HEADROOM = "0.000001";
 
 /**
  * Every **open-side** cost leg an instant open charges, plus the `addMargin`
@@ -46,8 +47,6 @@ export interface InstantOpenCostLegs {
   openSolverFee: string;
   /** Static solver fee charged per instant open — flat USD (solver `/info`). `"0"` on non-lowcap solvers or when unpublished. */
   staticSolverFeeOpen: string;
-  /** Side-aware `max(0, adverse fill deviation × quantity)`. `"0"` without a usable fill price. */
-  expectedSettlementLoss: string;
   /**
    * The `addMargin` amount the sized trade needs: locked margin (SHORT: at the
    * buffered mark basis) plus every open-side fee leg above.
@@ -65,8 +64,6 @@ export interface ComputeInstantOpenCostsParameters {
   positionType: CalculateTradeParamsParameters["positionType"];
   /** Mark price the order was sized at (decimal string). */
   markPrice: string;
-  /** Expected fill price for the settlement provision; `undefined` provisions `"0"`. */
-  expectedFillPrice: string | undefined;
   /** On-chain platform fee rates (`getFeeForUser`). */
   feeRates: ComputePlatformFeeRates;
   /** Lowcap adds the solver fee legs and the SHORT funding buffer; majors carry the platform leg only. */
@@ -89,17 +86,16 @@ export interface ComputeInstantOpenCostsParameters {
  * `prepareInstantOpenParams` and `getInstantOpenFees`, so the preview equals
  * what the open charges by construction. Close fees are charged at close from
  * the position and are priced by `getInstantCloseFees` in the close flow, not
- * here.
+ * here. Nothing is settled at open, so the fill price never enters the cost.
  *
- * Pure in `trade`: at a fixed fill price every size-dependent leg scales
- * linearly with the sizing input (rates × notional, price delta × quantity,
- * percents × notionalBasic), which is what lets
+ * Pure in `trade`: every size-dependent leg scales linearly with the sizing
+ * input (rates × notional, percents × notionalBasic), which is what lets
  * {@link sizeFullBalanceInstantOpen} solve the full-balance factor in one pass.
  * The static open fee is the exception — a flat USD constant — so the sizing
  * carves it off the balance up front instead of scaling it.
  */
 export function computeInstantOpenCosts(parameters: ComputeInstantOpenCostsParameters): InstantOpenCostLegs {
-  const { trade, positionType, markPrice, expectedFillPrice, feeRates, isLowcap } = parameters;
+  const { trade, positionType, markPrice, feeRates, isLowcap } = parameters;
 
   const { platformOpenFee } = computePlatformFeeLegs(feeRates, trade.notional, trade.notional);
   const { openSolverFee, staticSolverFeeOpen } = isLowcap
@@ -110,12 +106,6 @@ export function computeInstantOpenCosts(parameters: ComputeInstantOpenCostsParam
         staticSolverFeeOpen: parameters.staticSolverFeeOpen,
       })
     : { openSolverFee: "0", staticSolverFeeOpen: "0" };
-  const expectedSettlementLoss = calculateExpectedSettlementLoss({
-    positionType,
-    markPrice,
-    expectedFillPrice,
-    quantity: trade.quantity,
-  });
   const marginAmount = calculateMargin({
     positionType,
     markPrice,
@@ -125,7 +115,6 @@ export function computeInstantOpenCosts(parameters: ComputeInstantOpenCostsParam
     partyAmm: trade.partyAmm,
     openSolverFee,
     staticSolverFeeOpen,
-    expectedSettlementLoss,
     platformFee: platformOpenFee,
     /** Lowcap SHORT: fund lock growth above the floor. Majors keep the classic basis. */
     shortFundingBufferPercent: isLowcap ? SHORT_FUNDING_BUFFER_PERCENT : 0,
@@ -138,7 +127,6 @@ export function computeInstantOpenCosts(parameters: ComputeInstantOpenCostsParam
     platformOpenFee,
     openSolverFee,
     staticSolverFeeOpen,
-    expectedSettlementLoss,
     marginAmount,
   };
 }
@@ -156,14 +144,6 @@ export interface SizeFullBalanceInstantOpenParameters {
    * read from here.
    */
   calculationInput: CalculateTradeParamsParameters;
-  /**
-   * Solver estimated fill price, when available. When `undefined` the
-   * settlement leg is provisioned at the **slippage bound**
-   * (`requestedOpenPrice` vs mark) instead of `"0"` — a full-balance open
-   * deploys everything, so an unavailable estimate must fail safe, not
-   * optimistic.
-   */
-  expectedFillPrice: string | undefined;
   /** On-chain platform fee rates (`getFeeForUser`). */
   feeRates: ComputePlatformFeeRates;
   /** Solver open-fee rate (decimal fraction string). */
@@ -179,6 +159,18 @@ export interface SizeFullBalanceInstantOpenParameters {
    * (`"0"` / `0`) fields skip their check.
    */
   constraints: InstantOpenConstraintFields;
+  /**
+   * Largest quantity to sign (decimal string), applied before the lot snap.
+   * The auto-slippage path passes the quantity the solver priced; an automatic
+   * fallback re-sized at the price passes the typed size.
+   */
+  quantityCap?: string;
+  /**
+   * LONG only: price the locks at this price instead of the signed limit
+   * (decimal string, from {@link resolveLongLockPrice}). The signed limit and
+   * the fee notional stay at the limit. Ignored for a SHORT.
+   */
+  lockPrice?: string;
 }
 
 /**
@@ -193,16 +185,16 @@ export interface SizeFullBalanceInstantOpenReturnType {
 
 /**
  * Size a full-balance instant open: the largest quantity whose locked margin +
- * open fees + settlement provision fit inside `balance`, on the market's
- * quantity grid. Close fees are charged at close from the position, so they do
- * not join the budget.
+ * open fees fit inside `balance`, on the market's quantity grid. Close fees are
+ * charged at close from the position, so they do not join the budget. Nothing
+ * here depends on the fill price, so the size is known before any solver call.
  *
  * Steps:
  * 1. **Probe** — run {@link calculateTradeParams} with the whole balance as
- *    margin input and price its costs. Every leg is linear in the sizing input
- *    at a fixed fill, so `balance / probeMargin` is the exact factor that makes
- *    the costs equal the balance.
- * 2. **Rescale** by that factor less {@link FULL_BALANCE_SAFETY_EPSILON_PERCENT}.
+ *    margin input and price its costs. Every leg is linear in the sizing input,
+ *    so `balance / probeMargin` is the exact factor that makes the costs equal
+ *    the balance.
+ * 2. **Rescale** by that factor, then apply `quantityCap` when given.
  * 3. **Snap** the rescaled quantity **down** to the market's lot grid (when
  *    published), rebuilding the locked values from the exact snapped quantity.
  * 4. **Invariant** — recompute the costs and, while `marginAmount > balance`,
@@ -213,19 +205,15 @@ export interface SizeFullBalanceInstantOpenReturnType {
  * 5. **Validate** the final quantity against the market's published quote
  *    constraints.
  *
- * The settlement leg is provisioned at the expected fill when one exists, and
- * at the slippage bound otherwise — never at zero, because a full-balance open
- * leaves nothing behind to absorb an optimistic estimate. The estimate is
- * trusted only at or below the probe size it was quoted for: when the factor
- * would upsize past the probe (locks percents summing under 100), the sizing
- * re-solves with settlement at the slippage bound, or clamps to the probe
- * size when the bound model no longer upsizes.
- *
  * The static open fee (flat USD, size-independent) would break the linear
  * factor solve, so it is carved off the balance first: the position is sized
  * against `balance − staticSolverFeeOpen`, which keeps the solve exact, and the
  * reported costs then re-add it — `marginAmount ≤ balance` still holds by
  * construction.
+ *
+ * With `lockPrice` (LONG only), the locks are priced at that price instead of
+ * the signed limit, which sizes the order at the solver's price while the
+ * signed limit stays the worst fill the order accepts.
  *
  * @throws {SymmError} `INVALID_TRADE_PARAMETERS` when the inputs cannot size a
  *   positive quantity whose costs fit the balance (including a balance that
@@ -236,21 +224,32 @@ export interface SizeFullBalanceInstantOpenReturnType {
 export function sizeFullBalanceInstantOpen(
   parameters: SizeFullBalanceInstantOpenParameters,
 ): SizeFullBalanceInstantOpenReturnType {
-  const { balance, calculationInput, feeRates, constraints } = parameters;
+  const { balance, calculationInput, feeRates, constraints, quantityCap } = parameters;
+  // A SHORT funds its locks at the buffered mark basis, so only a LONG prices them off the limit.
+  const lockPrice = calculationInput.positionType === PositionType.LONG ? parameters.lockPrice : undefined;
 
   // Flat leg off the top: the linear solve below only holds for costs that
   // scale with the sizing input, so the size-independent static open fee
   // shrinks the budget instead of joining the solve.
   const staticSolverFeeOpen = parameters.staticSolverFeeOpen ?? "0";
-  const effectiveBalanceDec = toDecimal(balance).minus(staticSolverFeeOpen);
-  if (effectiveBalanceDec.isNaN() || effectiveBalanceDec.lte(0)) {
+  const balanceDec = toDecimal(balance);
+  const staticDec = toDecimal(staticSolverFeeOpen);
+  // Subtract in wei: Decimal arithmetic keeps 20 significant digits, which can
+  // round a wei-precise budget up and let a size that lands exactly on it
+  // overspend the balance by a wei.
+  const effectiveBalanceWei =
+    balanceDec.isFinite() && staticDec.isFinite()
+      ? parseUnits(balanceDec.toFixed(18, RoundingMode.ROUND_DOWN), 18) -
+        parseUnits(staticDec.toFixed(18, RoundingMode.ROUND_UP), 18)
+      : 0n;
+  if (effectiveBalanceWei <= 0n) {
     throw new SymmError(
       "validation",
       "INVALID_TRADE_PARAMETERS",
       "sizeFullBalanceInstantOpen: the balance cannot cover the solver's static open fee.",
     );
   }
-  const effectiveBalance = effectiveBalanceDec.toString();
+  const effectiveBalance = formatUnits(effectiveBalanceWei, 18);
 
   const probe = calculateTradeParams({ ...calculationInput, userInput: effectiveBalance, inputField: "PRICE" });
   if (!probe) {
@@ -274,14 +273,9 @@ export function sizeFullBalanceInstantOpen(
     partyAmmPercent: calculationInput.partyAmmPercent,
   } as const;
 
-  // Fail safe, not optimistic: without an estimate the settlement leg is
-  // provisioned at the worst fill the signed price bound admits.
-  const boundFillPrice = probe.requestedOpenPrice;
-  let settlementFillPrice = parameters.expectedFillPrice ?? boundFillPrice;
-
-  const probeMargin = toDecimal(
-    computeInstantOpenCosts({ ...costsContext, expectedFillPrice: settlementFillPrice, trade: probe }).marginAmount,
-  );
+  const probeTrade =
+    lockPrice === undefined ? probe : { ...probe, ...lockedLegs(probe.quantityBasic, lockPrice, calculationInput) };
+  const probeMargin = toDecimal(computeInstantOpenCosts({ ...costsContext, trade: probeTrade }).marginAmount);
   // `Decimal(0).isPositive()` is true (zero carries a positive sign), so an
   // explicit lte(0) is required to keep a cost-free market from dividing to
   // Infinity below.
@@ -293,26 +287,7 @@ export function sizeFullBalanceInstantOpen(
     );
   }
 
-  const epsilonFactor = toDecimal(100 - FULL_BALANCE_SAFETY_EPSILON_PERCENT).div(100);
-  let sizingFactor = toDecimal(effectiveBalance).div(probeMargin).times(epsilonFactor);
-  // The estimate was quoted at the probe size, so it only bounds fills at or
-  // below it. A factor above 1 upsizes PAST the probe; there the estimate is
-  // no longer conservative, so re-solve with settlement at the slippage bound
-  // — and when even that stays above 1, upsize under the bound model. When
-  // the bound model lands at or below the probe size, clamp to the probe size
-  // instead, where the estimate is still valid.
-  if (sizingFactor.gt(1) && parameters.expectedFillPrice !== undefined) {
-    const probeMarginBound = toDecimal(
-      computeInstantOpenCosts({ ...costsContext, expectedFillPrice: boundFillPrice, trade: probe }).marginAmount,
-    );
-    const boundFactor = toDecimal(effectiveBalance).div(probeMarginBound).times(epsilonFactor);
-    if (boundFactor.gt(1)) {
-      sizingFactor = boundFactor;
-      settlementFillPrice = boundFillPrice;
-    } else {
-      sizingFactor = epsilonFactor;
-    }
-  }
+  const sizingFactor = toDecimal(effectiveBalance).div(probeMargin);
   const rescaled = calculateTradeParams({
     ...calculationInput,
     userInput: toDecimal(effectiveBalance).times(sizingFactor).toString(),
@@ -334,10 +309,11 @@ export function sizeFullBalanceInstantOpen(
   const step = hasLotGrid ? lotSize : toDecimal(`1e-${calculationInput.quantityPrecision}`);
 
   let quantity = toDecimal(rescaled.quantity);
+  if (quantityCap !== undefined && quantity.gt(quantityCap)) quantity = toDecimal(quantityCap);
   if (hasLotGrid) quantity = quantity.minus(quantity.mod(lotSize));
 
-  let trade = buildTradeFromQuantity(quantity.toString(), calculationInput, probe.requestedOpenPrice);
-  let costs = computeInstantOpenCosts({ ...costsContext, expectedFillPrice: settlementFillPrice, trade });
+  let trade = buildTradeFromQuantity(quantity.toString(), calculationInput, probe.requestedOpenPrice, lockPrice);
+  let costs = computeInstantOpenCosts({ ...costsContext, trade });
 
   // Invariant: the funded VA must cover everything the signed quote locks. The
   // linear factor is exact up to precision rounding, so at most a few steps.
@@ -352,8 +328,8 @@ export function sizeFullBalanceInstantOpen(
         "sizeFullBalanceInstantOpen: the balance cannot fund even the smallest quantity step on this market.",
       );
     }
-    trade = buildTradeFromQuantity(quantity.toString(), calculationInput, probe.requestedOpenPrice);
-    costs = computeInstantOpenCosts({ ...costsContext, expectedFillPrice: settlementFillPrice, trade });
+    trade = buildTradeFromQuantity(quantity.toString(), calculationInput, probe.requestedOpenPrice, lockPrice);
+    costs = computeInstantOpenCosts({ ...costsContext, trade });
   }
 
   const { ok, violations } = validateInstantOpenAgainstMarket({
@@ -366,60 +342,84 @@ export function sizeFullBalanceInstantOpen(
   });
   if (!ok) {
     const summary = violations.map((violation) => violation.kind).join(", ");
-    const message = `sizeFullBalanceInstantOpen: the sized quantity ${trade.quantity} violates market constraints: ${summary}.`;
-    if (
-      violations.every(
-        ({ kind }) =>
-          kind === "NOTIONAL_TOO_LOW" || kind === "QUOTE_VALUE_TOO_LOW" || kind === "QUANTITY_BELOW_LOT_SIZE",
-      )
-    ) {
-      const minimum = minimumOpenEstimateQuantity(calculationInput, probe.requestedOpenPrice, constraints, step);
-      if (minimum !== undefined) throw new FullBalanceBelowMinimumError(message, minimum);
-    }
-    throw new SymmError("validation", "QUOTE_CONSTRAINT_VIOLATED", message);
+    throw new SymmError(
+      "validation",
+      "QUOTE_CONSTRAINT_VIOLATED",
+      `sizeFullBalanceInstantOpen: the sized quantity ${trade.quantity} violates market constraints: ${summary}.`,
+    );
   }
 
   // Reported costs carry the static open leg the solve carved off the budget:
   // marginAmount = linear open costs (≤ effectiveBalance) + static open fee ≤ balance.
-  costs = computeInstantOpenCosts({
-    ...costsContext,
-    staticSolverFeeOpen,
-    expectedFillPrice: settlementFillPrice,
-    trade,
-  });
+  costs = computeInstantOpenCosts({ ...costsContext, staticSolverFeeOpen, trade });
 
   return { trade, costs };
 }
 
-/** A priced order must clear this floor. A dry run may ask for the price at the floor first. */
-export class FullBalanceBelowMinimumError extends SymmError {
-  readonly minimumQuantity: string;
-
-  constructor(message: string, minimumQuantity: string) {
-    super("validation", "QUOTE_CONSTRAINT_VIOLATED", message);
-    this.minimumQuantity = minimumQuantity;
+/**
+ * Lock price for a balance-funded LONG re-sized at the solver's estimated
+ * price: the estimate, floored (plus a tiny headroom) at
+ *
+ * ```text
+ * limit × leverage ÷ maxLeverage × 100 ÷ (cva% + lf% + partyAmm%)
+ * ```
+ *
+ * The solver and the contract compare the signed `quantity × limit ÷ locks`
+ * with the market maximum, where `locks = quantity ÷ leverage × lock price ×
+ * (cva% + lf% + partyAmm%) ÷ 100`. Solving that check for the lock price gives
+ * the floor, so every re-sized open stays inside the maximum. With the usual
+ * split that adds up to 100%, the floor is `limit × leverage ÷ maxLeverage`.
+ *
+ * @returns The lock price as a decimal string, or `undefined` (no re-size) for
+ *   a SHORT, without a usable estimate, without a published maximum leverage
+ *   or lock percents, or when the lock price would not be below the limit.
+ */
+export function resolveLongLockPrice(parameters: {
+  /** Position side. Only a LONG is re-sized. */
+  positionType: PositionType;
+  /** The signed limit (decimal string). */
+  requestedOpenPrice: string;
+  /** The solver's estimated fill price (decimal string), when available. */
+  estimatedOpenPrice: string | undefined;
+  /** Chosen leverage. */
+  leverage: number;
+  /** Market maximum leverage; `undefined` or `0` ⇒ unpublished. */
+  maxLeverage: number | undefined;
+  /**
+   * Sum of the CVA, LF and party A maintenance-margin percents (decimal
+   * string) — the locks the leverage check counts. Usually `"100"`.
+   */
+  lockedPercent: string | undefined;
+}): string | undefined {
+  const { positionType, leverage, maxLeverage } = parameters;
+  if (positionType !== PositionType.LONG) return undefined;
+  const estimate = toUsableOpenPrice(parameters.estimatedOpenPrice);
+  if (estimate === undefined || maxLeverage === undefined || !Number.isFinite(maxLeverage) || maxLeverage <= 0) {
+    return undefined;
   }
+  const lockedPercent = parameters.lockedPercent === undefined ? undefined : toDecimal(parameters.lockedPercent);
+  if (lockedPercent === undefined || !lockedPercent.isFinite() || lockedPercent.lte(0)) return undefined;
+  const limit = toDecimal(parameters.requestedOpenPrice);
+  const floor = limit
+    .times(leverage)
+    .times(100)
+    .div(lockedPercent.times(maxLeverage))
+    .times(toDecimal(1).plus(LOCK_PRICE_FLOOR_HEADROOM));
+  const estimateDec = toDecimal(estimate);
+  const lockPrice = estimateDec.gt(floor) ? estimateDec : floor;
+  return lockPrice.lt(limit) ? lockPrice.toString() : undefined;
 }
 
-/** Smallest positive lot satisfying the published order floors, for a price inquiry only. */
-function minimumOpenEstimateQuantity(
-  input: CalculateTradeParamsParameters,
-  requestedOpenPrice: string,
-  market: InstantOpenConstraintFields,
-  step: ReturnType<typeof toDecimal>,
-): string | undefined {
-  const lotTrade = buildTradeFromQuantity(step.toFixed(), input, requestedOpenPrice);
-  const lockedPerLot = toDecimal(lotTrade.cva).plus(lotTrade.lf).plus(lotTrade.partyAmm);
-  let lots = toDecimal(market.minNotionalValue).div(step.times(input.markPrice)).ceil();
-  const minimumLocked = toDecimal(market.minAcceptableQuoteValue);
-  if (minimumLocked.gt(0)) {
-    if (lockedPerLot.lte(0)) return undefined;
-    const lockedLots = minimumLocked.div(lockedPerLot).ceil();
-    if (lockedLots.gt(lots)) lots = lockedLots;
-  }
-  const quantity = step.times(lots.gt(1) ? lots : 1).toFixed();
-  const trade = buildTradeFromQuantity(quantity, input, requestedOpenPrice);
-  return validateInstantOpenAgainstMarket({ market, markPrice: input.markPrice, ...trade }).ok ? quantity : undefined;
+/** Locked values for `quantityBasic` priced at `price`, split by the solver's locked-param percents. */
+function lockedLegs(quantityBasic: string, price: string, calculationInput: CalculateTradeParamsParameters) {
+  const lockedNotionalBasic = toDecimal(quantityBasic).times(price);
+  const percent = (value: string | undefined) => lockedNotionalBasic.times(toDecimal(value)).div(100).toString();
+  return {
+    cva: percent(calculationInput.cvaPercent),
+    lf: percent(calculationInput.lfPercent),
+    partyAmm: percent(calculationInput.partyAmmPercent),
+    partyBmm: percent(calculationInput.partyBmmPercent),
+  };
 }
 
 /**
@@ -429,25 +429,23 @@ function minimumOpenEstimateQuantity(
  * multiplies up), this derives `quantityBasic = quantity / leverage` at full
  * precision so the locked values stay exactly proportional to the wire
  * quantity — the solver re-derives its locks from the quantity it receives, so
- * a floored intermediate would disagree with it.
+ * a floored intermediate would disagree with it. The notional (and so every
+ * fee) stays at the signed limit; only the locks follow `lockPrice` when given.
  */
 function buildTradeFromQuantity(
   quantity: string,
   calculationInput: CalculateTradeParamsParameters,
   requestedOpenPrice: string,
+  lockPrice: string | undefined,
 ): CalculateTradeParamsReturnType {
   const quantityBasic = toDecimal(quantity).div(calculationInput.leverage).toString();
   const notionalBasic = toDecimal(quantityBasic).times(requestedOpenPrice).toString();
-  const percent = (value: string | undefined) => toDecimal(notionalBasic).times(toDecimal(value)).div(100).toString();
   return {
     requestedOpenPrice,
     quantityBasic,
     quantity,
     notionalBasic,
     notional: toDecimal(notionalBasic).times(calculationInput.leverage).toString(),
-    cva: percent(calculationInput.cvaPercent),
-    lf: percent(calculationInput.lfPercent),
-    partyAmm: percent(calculationInput.partyAmmPercent),
-    partyBmm: percent(calculationInput.partyBmmPercent),
+    ...lockedLegs(quantityBasic, lockPrice ?? requestedOpenPrice, calculationInput),
   };
 }

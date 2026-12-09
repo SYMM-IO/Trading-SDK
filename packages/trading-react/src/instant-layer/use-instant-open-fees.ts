@@ -53,18 +53,19 @@ export type UseInstantOpenFeesReturnType = UseQueryResult<GetInstantOpenFeesRetu
  *
  * The result is a `kind`-discriminated union of the **open-side** legs: both
  * kinds carry `platformOpenFee`, the sized `quantity`, and `totalFee`; an
- * `"enigma"` (lowcap) result adds `openSolverFee`, `staticSolverFeeOpen`, and
- * `expectedSettlementLoss`. Close fees are charged at close from the position
- * and are deliberately not part of this preview — price them in the close flow
- * with `useInstantCloseFees`, where the notional and holding time are real.
- * `totalFee` includes the settlement provision by default; pass
- * `includeSettlementInTotalFee: false` to sum the fee legs only.
+ * `"enigma"` (lowcap) result adds `openSolverFee` and `staticSolverFeeOpen`
+ * (its deprecated `expectedSettlementLoss` is always `"0"`: nothing is settled
+ * at open). Close fees are charged at close from the position and are
+ * deliberately not part of this preview — price them in the close flow with
+ * `useInstantCloseFees`, where the notional and holding time are real.
+ * `totalFee` is the sum of the open fee legs.
  *
  * With `fund` (`FullBalanceFunding`) instead of `initialMargin`, the
- * preview runs the same probe-and-rescale sizing as the open, so the legs and
- * `quantity` equal what a full-balance open will actually charge and submit —
- * the extra inputs it needs (locked-param percents, market quote constraints)
- * are prefetched here through the same cached queries.
+ * preview runs the same sizing as the open — one solver price, and a long
+ * re-sized at that price — so the legs and `quantity` equal what a
+ * full-balance open will actually charge and submit. The extra inputs it needs
+ * (locked-param percents, market quote constraints, the market's maximum
+ * leverage) are prefetched here through the same cached queries.
  *
  * With `initialMargin` and `availableBalance`, core automatically uses full-balance
  * sizing when required funding exceeds the raw balance. `data.fundingMode` reports
@@ -82,7 +83,7 @@ export type UseInstantOpenFeesReturnType = UseQueryResult<GetInstantOpenFeesRetu
  *   initialMargin,
  *   leverage,
  * });
- * // fees?.totalFee; fees?.kind === "enigma" && fees.expectedSettlementLoss
+ * // fees?.totalFee; fees?.kind === "enigma" && fees.openSolverFee
  * ```
  */
 export function useInstantOpenFees(parameters: UseInstantOpenFeesParameters): UseInstantOpenFeesReturnType {
