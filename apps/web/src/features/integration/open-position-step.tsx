@@ -191,7 +191,7 @@ function OpenPositionForm({ subAccount, sessionKey, solverId, timelockContext, i
 
   // Full-balance mode deploys the RAW sub-account balance — NOT the
   // fee/slippage-shaved `availableMarginWei` — because the SDK sizes the
-  // quantity down so locks + fees + settlement fit inside the whole balance.
+  // quantity down so locks + open fees fit inside the whole balance.
   const rawBalanceWei = balanceQuery.data;
   const fund = useMemo<FullBalanceFunding | undefined>(() => {
     if (!isFullBalance || rawBalanceWei === undefined) return undefined;
@@ -241,7 +241,7 @@ function OpenPositionForm({ subAccount, sessionKey, solverId, timelockContext, i
   // as a read, so the previewed order/lockedParam are bit-for-bit the params the
   // submit signs — no local recomputation to drift, and the full-balance rescale
   // + lot snap come for free. `estimatedOpenPrice` is fed back to the submit so
-  // `margin.amount` (its settlement leg tracks the estimate) matches too.
+  // a long sized at that price signs the same quantity, with no second solver call.
   const prepareQuery = usePrepareInstantOpenParams({
     subAccountAddress: subAccount,
     from: sessionKey,
@@ -468,8 +468,8 @@ function OpenPositionForm({ subAccount, sessionKey, solverId, timelockContext, i
       lockedParamPercent: lockedParamsQuery.data,
       markPrice: cachedMarkPrice !== undefined ? String(cachedMarkPrice) : undefined,
       feeRates: feeQuery.data,
-      // Freeze the preview's estimate so the send provisions settlement at the
-      // same fill — makes `margin.amount` match the preview bit-for-bit.
+      // Freeze the preview's estimate so the send sizes the same order — the
+      // quantity and locks match the preview bit-for-bit.
       estimatedOpenPrice: prepareQuery.estimatedOpenPrice,
       tpsl,
     });

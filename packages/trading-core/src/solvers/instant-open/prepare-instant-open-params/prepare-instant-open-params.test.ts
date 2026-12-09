@@ -349,7 +349,7 @@ describe("prepareInstantOpenParams", () => {
     );
   });
 
-  it("fetches the estimate once for settlement provisioning when the caller supplies slippage", async () => {
+  it("fetches the estimate once when the caller supplies slippage", async () => {
     fetchOpenEstimatePrice.mockResolvedValue("65000");
 
     await prepareInstantOpenParams(config, PARAMS);
@@ -369,7 +369,7 @@ describe("prepareInstantOpenParams", () => {
       leverage: PARAMS.leverage,
     } as const;
 
-    it("moves the whole balance into the VA and shaves only the safety epsilon when there are no fees or settlement", async () => {
+    it("moves the whole balance into the VA and sizes it exactly when there are no fees", async () => {
       resolveMarkPrice.mockResolvedValue("100");
 
       const result = await prepareInstantOpenParams(config, {
@@ -381,14 +381,37 @@ describe("prepareInstantOpenParams", () => {
 
       // addMargin = the whole selected balance.
       expect(result.margin?.amount).toBe(100_000_000_000_000_000_000n);
-      // No fees/settlement → sizing factor is just (1 − 0.1%): quantity 1 → 0.999.
-      expect(result.order.quantity).toBe(999_000_000_000_000_000n);
+      // No fees → the locks take the whole balance: quantity 1.
+      expect(result.order.quantity).toBe(1_000_000_000_000_000_000n);
     });
 
-    it("still funds the whole balance but sizes the quantity down to make room for settlement", async () => {
+    it.each(["102", undefined])(
+      "sizes at the signed limit whatever the solver's price (%s) when the market publishes no maximum leverage",
+      async (estimate) => {
+        resolveMarkPrice.mockResolvedValue("100");
+        fetchOpenEstimatePrice.mockResolvedValue(estimate);
+
+        const result = await prepareInstantOpenParams(config, {
+          ...PARAMS_NO_MARGIN,
+          leverage: 10,
+          slippage: 4,
+          fund: { mode: "full-balance", balance: "100" },
+        });
+
+        // addMargin is still the whole balance. Probe margin = locks 104 → factor
+        // 100/104 → 9.61 units, with or without a price: nothing is settled at open.
+        expect(result.margin?.amount).toBe(100_000_000_000_000_000_000n);
+        expect(result.order.price).toBe(104_000_000_000_000_000_000n);
+        expect(result.order.quantity).toBe(9_610_000_000_000_000_000n);
+        expect(fetchOpenEstimatePrice).toHaveBeenCalledTimes(1);
+        expect(fetchOpenEstimatePrice).toHaveBeenCalledWith(config, expect.objectContaining({ quantity: "9.61" }));
+      },
+    );
+
+    it("re-sizes a LONG at the solver's price within the market's maximum leverage", async () => {
+      resolveMarket.mockResolvedValue({ name: "BTCUSDT", pricePrecision: 2, quantityPrecision: 3, maxLeverage: 20 });
       resolveMarkPrice.mockResolvedValue("100");
-      // LONG fill 2% above mark → a settlement leg that scales with leverage.
-      fetchOpenEstimatePrice.mockResolvedValue("102");
+      fetchOpenEstimatePrice.mockResolvedValue("101");
 
       const result = await prepareInstantOpenParams(config, {
         ...PARAMS_NO_MARGIN,
@@ -397,12 +420,99 @@ describe("prepareInstantOpenParams", () => {
         fund: { mode: "full-balance", balance: "100" },
       });
 
-      // addMargin is still the whole balance.
+      // One call, for the first size (9.61, locks at the 104 limit). The locks are
+      // then priced at 101: factor 100/101 → 9.9 units, locks 99.99. The signed
+      // limit stays 104, so the checked leverage is 9.9 × 104 ÷ 99.99 ≈ 10.3 ≤ 20.
+      expect(fetchOpenEstimatePrice).toHaveBeenCalledTimes(1);
+      expect(fetchOpenEstimatePrice).toHaveBeenCalledWith(config, expect.objectContaining({ quantity: "9.61" }));
       expect(result.margin?.amount).toBe(100_000_000_000_000_000_000n);
-      // Probe margin = locks 104 + settlement (2 × 10) 20 = 124, so the position
-      // is rescaled by ~100/124 → quantity well below the naive 10 units.
       expect(result.order.price).toBe(104_000_000_000_000_000_000n);
-      expect(result.order.quantity).toBe(8_050_000_000_000_000_000n);
+      expect(result.order.quantity).toBe(9_900_000_000_000_000_000n);
+      expect(result.lockedParam.cva + result.lockedParam.lf + result.lockedParam.partyAmm).toBe(
+        99_990_000_000_000_000_000n,
+      );
+      expect(result.fundingMode).toBe("full-balance");
+    });
+
+    it("keeps the first size when the re-sized LONG breaks a market maximum", async () => {
+      resolveMarket.mockResolvedValue({
+        name: "BTCUSDT",
+        pricePrecision: 2,
+        quantityPrecision: 3,
+        maxLeverage: 20,
+        maxQuantity: "9.7",
+      });
+      resolveMarkPrice.mockResolvedValue("100");
+      fetchOpenEstimatePrice.mockResolvedValue("101");
+
+      const result = await prepareInstantOpenParams(config, {
+        ...PARAMS_NO_MARGIN,
+        leverage: 10,
+        slippage: 4,
+        fund: { mode: "full-balance", balance: "100" },
+      });
+
+      // The re-size (9.9) is above the 9.7 maximum quantity, so the first size is sent.
+      expect(result.order.quantity).toBe(9_610_000_000_000_000_000n);
+    });
+
+    it("never grows an automatic fallback past the typed size", async () => {
+      resolveMarket.mockResolvedValue({ name: "BTCUSDT", pricePrecision: 2, quantityPrecision: 3, maxLeverage: 20 });
+      resolveMarkPrice.mockResolvedValue("100");
+      fetchOpenEstimatePrice.mockResolvedValue("100.5");
+
+      const result = await prepareInstantOpenParams(config, {
+        ...PARAMS_NO_MARGIN,
+        initialMargin: "99",
+        availableBalance: "100",
+        leverage: 10,
+        slippage: 4,
+      });
+
+      // Typed: 99 ÷ 100 × 10 = 9.9 units, funding 102.96 at the limit > 100 → fallback.
+      // The re-size at 100.5 would reach 9.95 units; it stops at the typed 9.9.
+      expect(result.fundingMode).toBe("full-balance");
+      expect(result.margin?.amount).toBe(100_000_000_000_000_000_000n);
+      expect(result.order.quantity).toBe(9_900_000_000_000_000_000n);
+    });
+
+    it("keeps a SHORT at its first size", async () => {
+      resolveMarket.mockResolvedValue({ name: "BTCUSDT", pricePrecision: 2, quantityPrecision: 3, maxLeverage: 20 });
+      resolveMarkPrice.mockResolvedValue("100");
+      fetchOpenEstimatePrice.mockResolvedValue("99");
+
+      const result = await prepareInstantOpenParams(config, {
+        ...PARAMS_NO_MARGIN,
+        positionType: PositionType.SHORT,
+        leverage: 10,
+        slippage: 5,
+        fund: { mode: "full-balance", balance: "100" },
+      });
+
+      expect(result.order.quantity).toBe(9_900_000_000_000_000_000n);
+    });
+
+    it("caps an auto-slippage size at the quantity the solver priced", async () => {
+      resolveMarkPrice.mockResolvedValue("100");
+      fetchOpenEstimatePrice.mockResolvedValue("98");
+      // Fallback 4% before the price; 2% once derived from it.
+      deriveAutoSlippage.mockImplementation(({ expectedFillPrice }: { expectedFillPrice?: string }) =>
+        expectedFillPrice === undefined ? 4 : 2,
+      );
+
+      const result = await prepareInstantOpenParams(config, {
+        ...PARAMS_NO_MARGIN,
+        leverage: 10,
+        slippage: undefined,
+        fund: { mode: "full-balance", balance: "100" },
+      });
+
+      // Priced: 9.61 units at the 4% fallback. At the derived 2% the balance would
+      // fund 9.8 units, but the order never signs more than the priced 9.61.
+      expect(fetchOpenEstimatePrice).toHaveBeenCalledTimes(1);
+      expect(fetchOpenEstimatePrice).toHaveBeenCalledWith(config, expect.objectContaining({ quantity: "9.61" }));
+      expect(result.order.price).toBe(102_000_000_000_000_000_000n);
+      expect(result.order.quantity).toBe(9_610_000_000_000_000_000n);
     });
 
     it("keeps SHORT budget sizing at the buffered mark when the estimate is higher", async () => {
@@ -418,10 +528,10 @@ describe("prepareInstantOpenParams", () => {
       });
 
       // The original SHORT funding basis is mark × 1.01 = 101, so the
-      // factor 100 / 101 × 0.999 sizes 9.89 units on this quantity grid.
+      // factor 100 / 101 sizes 9.9 units on this quantity grid.
       expect(result.margin?.amount).toBe(100_000_000_000_000_000_000n);
       expect(result.order.price).toBe(95_000_000_000_000_000_000n);
-      expect(result.order.quantity).toBe(9_890_000_000_000_000_000n);
+      expect(result.order.quantity).toBe(9_900_000_000_000_000_000n);
     });
 
     it("asks resolveMarket for the quote constraints only in full-balance mode", async () => {
@@ -442,24 +552,6 @@ describe("prepareInstantOpenParams", () => {
       );
     });
 
-    it("provisions settlement at the slippage bound when the estimate is unavailable", async () => {
-      resolveMarkPrice.mockResolvedValue("100");
-      fetchOpenEstimatePrice.mockResolvedValue(undefined);
-
-      const result = await prepareInstantOpenParams(config, {
-        ...PARAMS_NO_MARGIN,
-        leverage: 10,
-        slippage: 4,
-        fund: { mode: "full-balance", balance: "100" },
-      });
-
-      // Worst allowed fill = requested 104 → probe margin = locks 104 +
-      // settlement 40 = 144; factor 100/144 × 0.999 → quantity 6.93, well
-      // below the estimate-present sizing (~8.05).
-      expect(result.margin?.amount).toBe(100_000_000_000_000_000_000n);
-      expect(result.order.quantity).toBe(6_930_000_000_000_000_000n);
-    });
-
     it("steps the quantity down when a coarse quantity grid makes the linear factor overshoot", async () => {
       resolveMarket.mockResolvedValue({ name: "BTCUSDT", pricePrecision: 2, quantityPrecision: 0 });
       resolveMarkPrice.mockResolvedValue("100");
@@ -478,7 +570,7 @@ describe("prepareInstantOpenParams", () => {
     });
 
     it("snaps the sized quantity down to the market's lot grid", async () => {
-      resolveMarket.mockResolvedValue({ name: "BTCUSDT", pricePrecision: 2, quantityPrecision: 3, lotSize: "0.2" });
+      resolveMarket.mockResolvedValue({ name: "BTCUSDT", pricePrecision: 2, quantityPrecision: 3, lotSize: "0.3" });
       resolveMarkPrice.mockResolvedValue("100");
 
       const result = await prepareInstantOpenParams(config, {
@@ -488,8 +580,8 @@ describe("prepareInstantOpenParams", () => {
         fund: { mode: "full-balance", balance: "100" },
       });
 
-      // Unsnapped sizing would sign 9.99; the 0.2 lot grid floors it to 9.8.
-      expect(result.order.quantity).toBe(9_800_000_000_000_000_000n);
+      // Unsnapped sizing would sign 10; the 0.3 lot grid floors it to 9.9.
+      expect(result.order.quantity).toBe(9_900_000_000_000_000_000n);
     });
 
     it("rejects with QUOTE_CONSTRAINT_VIOLATED when the sized quantity misses a published floor", async () => {
@@ -532,7 +624,7 @@ describe("prepareInstantOpenParams", () => {
     });
   });
 
-  it("funds solver fees and expected settlement loss through the addMargin amount", async () => {
+  it("funds solver fees through the addMargin amount, and nothing for settlement", async () => {
     resolveMarket.mockResolvedValue({
       name: "BTCUSDT",
       pricePrecision: 2,
@@ -547,10 +639,10 @@ describe("prepareInstantOpenParams", () => {
     expect(resolveMarket).toHaveBeenCalledWith(config, expect.objectContaining({ includeHedgerFees: true }));
     // locks: notionalBasic = 0.001 × 65438.10 = 65.4381 → cva+lf+partyAmm = 65.4381
     // solver OPEN fee on notional 130.8762: 0.1308762 (the close fee 0.2617524 is
-    // charged at close, not funded here)
-    // settlement loss (LONG): (65000 − 64790.2) × 0.002 = 0.4196
-    // margin = 65.4381 + 0.1308762 + 0.4196 = 65.9885762
-    expect(result.margin?.amount).toBe(65_988_576_200_000_000_000n);
+    // charged at close, not funded here). The fill above mark is not settled at
+    // open, so it adds nothing.
+    // margin = 65.4381 + 0.1308762 = 65.5689762
+    expect(result.margin?.amount).toBe(65_568_976_200_000_000_000n);
   });
 
   describe("slippage bounds", () => {

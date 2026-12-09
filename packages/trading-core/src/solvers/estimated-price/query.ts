@@ -42,7 +42,10 @@ export type GetEstimatedPriceOptions = Compute<
   DistributiveOmit<GetEstimatedPriceParameters, "signal"> & {
     /** Account whose active open is being previewed. Scopes cached results and refusals without adding a wire parameter. */
     openAccount?: Address;
-    /** Fee-inclusive funding context when an open preview must quote its final quantity. */
+    /**
+     * Funding context of a balance-funded open. The query sizes that order once
+     * with pure math and prices exactly its quantity — one solver call.
+     */
     openFunding?: OpenEstimateFunding;
   } & QueryParameter<GetEstimatedPriceData, Error, GetEstimatedPriceData, GetEstimatedPriceQueryKey>
 >;
@@ -97,11 +100,7 @@ export function getEstimatedPriceQueryOptions(
     enabled: (options.query?.enabled ?? true) && options.quantity.length > 0 && priceInput.length > 0,
     queryFn: (context) =>
       options.openFunding && options.entry === "open"
-        ? readFundedOpenEstimate(
-            options.openFunding,
-            (quantity) => read(quantity, context?.signal),
-            (quote) => quote.estimatedPrice,
-          )
+        ? readFundedOpenEstimate(options.openFunding, (quantity) => read(quantity, context?.signal))
         : read(options.quantity, context?.signal),
   };
 }

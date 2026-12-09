@@ -10,6 +10,7 @@ import type { EnigmaSolverInfo } from "../../get-solver-info";
 import type { InstantDelegationPreflightParameter } from "../../shared/instant-delegation-preflight";
 import type { ApiLockedParamsBySymbolIdResponse } from "../../types/generated/enigma-solver";
 import type { InstantOpenParameters } from "../instant-open/types";
+import { resolveOpenEstimateSizing } from "../shared/funded-open-estimate";
 import { assertOpenEstimateWithinSlippage, deriveAutoSlippage } from "../shared/open-estimate-guard";
 import { assertUsableOpenReferencePrice } from "../shared/open-price";
 import { resolveInstantOpenSizing, validateInstantOpenBalanceFunding } from "../shared/resolve-instant-open-sizing";
@@ -59,15 +60,16 @@ function solverFeeCapToWei(field: "minOpenSolverFeeCap" | "minCloseSolverFeeCap"
  * initial margin.
  *
  * With a typed `initialMargin` the SubAccount keeps back whatever the position
- * did not need (locks + open fees + settlement), so a user who deposited `$100`
- * and hit "Max" saw a smaller spendable figure and left dust behind. In this
- * mode the whole balance moves to the VA and the SDK sizes the quantity **down**
- * so its locks + open fees + worst-case settlement fit inside it — nothing is
- * stranded and the figure the user deployed is the figure they picked. (Close
- * fees are charged at close from the position, so they are not sized in here.)
+ * did not need (locks + open fees), so a user who deposited `$100` and hit
+ * "Max" saw a smaller spendable figure and left dust behind. In this mode the
+ * whole balance moves to the VA and the SDK sizes the quantity **down** so its
+ * locks + open fees fit inside it — nothing is stranded and the figure the
+ * user deployed is the figure they picked. (Close fees are charged at close
+ * from the position, so they are not sized in here.) A LONG is then re-sized
+ * at the solver's estimated price, within the market's maximum leverage.
  *
- * Lowcap (Enigma) only: it relies on the per-position VA and the solver-fee /
- * settlement legs a majors (cross-margin) open does not have.
+ * Lowcap (Enigma) only: it relies on the per-position VA and the solver-fee
+ * legs a majors (cross-margin) open does not have.
  */
 export interface FullBalanceFunding {
   /** Discriminant selecting the full-balance sizing path. */
@@ -105,8 +107,8 @@ type PrepareInstantOpenBaseParameters = WriteSolverParameter &
      * **lowcap/Enigma only**; ignored on any other solver kind. When omitted
      * on a lowcap solver, fetched via `GET /estimated-price`. Pass `null` when
      * an estimate was attempted but unavailable to skip fetching and use the fallback.
-     * Feeds the settlement-loss provision, the slippage gate, and (when `slippage` is
-     * omitted) the auto-slippage derivation.
+     * Feeds the slippage gate, the size of a balance-funded LONG, and (when
+     * `slippage` is omitted) the auto-slippage derivation.
      */
     estimatedOpenPrice?: string | null;
     /** Optional estimate arrival time in epoch milliseconds. Accepted for compatibility; core does not use it. */
@@ -182,28 +184,31 @@ export type PrepareInstantOpenParamsReturnType = InstantOpenParameters &
  * Resolve every input the {@link InstantOpenParameters} primitive needs from a
  * minimal parameter set.
  *
- * The estimate-driven steps (auto slippage, dry-run gate, solver fees,
- * settlement provision) are **lowcap-only** — a majors (non-lowcap) prepare is
+ * The estimate-driven steps (auto slippage, dry-run gate, solver fees, the
+ * LONG re-size) are **lowcap-only** — a majors (non-lowcap) prepare is
  * unchanged: `slippage` required, no estimate fetch, margin = locks +
- * platform fee.
+ * platform fee. Nothing is settled at open, so the funding never depends on
+ * the fill price.
  * A technically unavailable lowcap estimate retains the reference mark and
- * explicit slippage, reserves settlement at the signed price bound in either
- * funding mode, and returns `openEstimateStatus: "unavailable"`. Solver refusals
- * and cancellation propagate. The estimate request has no added timeout.
+ * explicit slippage, keeps the worst-case size, and returns
+ * `openEstimateStatus: "unavailable"`. Solver refusals and cancellation
+ * propagate. The estimate request has no added timeout.
  *
  * Funding is a discriminated choice (see {@link PrepareInstantOpenParameters}):
  * a typed `initialMargin`, or `fund` ({@link FullBalanceFunding}, lowcap only)
  * to deploy the whole balance. In full-balance mode the balance is used as a
- * sizing probe: since the addMargin amount is linear in the sizing input at a
- * fixed fill price, one probe gives the exact factor that shrinks the quantity
- * so its locks + fees + settlement fit the balance, and the transfer then funds
- * the whole balance (any remainder rides as free VA margin). The sized
- * quantity is snapped down to the market's lot grid, re-checked so its costs
- * never exceed the balance (precision rounding can overshoot the linear
- * factor), and validated against the market's published quote constraints;
- * when no fill estimate is available the settlement leg is provisioned at the
- * slippage bound instead of zero — a full-balance open leaves nothing behind
- * to absorb an optimistic estimate.
+ * sizing probe: since the addMargin amount is linear in the sizing input, one
+ * probe gives the exact factor that shrinks the quantity so its locks + open
+ * fees fit the balance, and the transfer then funds the whole balance (any
+ * remainder rides as free VA margin). The sized quantity is snapped down to
+ * the market's lot grid, re-checked so its costs never exceed the balance
+ * (precision rounding can overshoot the linear factor), and validated against
+ * the market's published quote constraints — a size below a market minimum
+ * fails before any solver call. The solver is then asked **once**, for exactly
+ * that quantity. With an explicit slippage, a LONG is re-sized with its locks
+ * priced at the solver's price instead of the signed limit, never past the
+ * market's maximum leverage; the signed limit does not change. With auto
+ * slippage, the final quantity never exceeds the one the solver priced.
  *
  * Pass `availableBalance` with `initialMargin` to automatically select full-balance
  * sizing when the typed position's required funding exceeds the raw balance.
@@ -234,19 +239,18 @@ export type PrepareInstantOpenParamsReturnType = InstantOpenParameters &
  *    ({@link assertOpenEstimateWithinSlippage}; skipped when the estimate is
  *    unavailable, reusing the caller-supplied `estimatedOpenPrice` or the
  *    auto-slippage estimate when one exists).
- * 5. Run {@link computePlatformFee}, {@link calculateSolverFees}, and
- *    {@link calculateExpectedSettlementLoss}, then {@link calculateMargin} to
- *    derive the `addMargin` amount. The open funds only the **open-side** legs
- *    plus the open-price settlement from the VA, so the transfer funds
- *    `locks + platformOpenFee + openSolverFee + staticSolverFeeOpen +
- *    expectedSettlementLoss` (the static open leg is a flat USD amount from the
- *    solver's `/info` config). The close-side legs (platform close, solver
- *    close, static close) are **charged at close** from the position — the
- *    contract collects them at close execution — so they are not pre-funded
- *    here; pre-funding them would strand collateral in the VA. In full-balance
- *    mode the quantity is rescaled to fit the balance — the static open leg is
- *    carved off the budget before the linear solve — and the `addMargin` amount
- *    is the whole balance instead.
+ * 5. Run {@link computePlatformFee} and {@link calculateSolverFees}, then
+ *    {@link calculateMargin} to derive the `addMargin` amount. The open funds
+ *    only the **open-side** legs from the VA, so the transfer funds
+ *    `locks + platformOpenFee + openSolverFee + staticSolverFeeOpen` (the
+ *    static open leg is a flat USD amount from the solver's `/info` config).
+ *    The close-side legs (platform close, solver close, static close) are
+ *    **charged at close** from the position — the contract collects them at
+ *    close execution — so they are not pre-funded here; pre-funding them would
+ *    strand collateral in the VA. In full-balance mode the quantity is
+ *    rescaled to fit the balance — the static open leg is carved off the
+ *    budget before the linear solve — and the `addMargin` amount is the whole
+ *    balance instead.
  * 6. Convert all final values to 18-decimal-wei `bigint`.
  *
  * @throws {SymmError} `INVALID_SLIPPAGE` / `PRICE_ROUNDS_TO_ZERO` / `SLIPPAGE_REQUIRED` /
@@ -343,6 +347,7 @@ export async function prepareInstantOpenParams(
     minNotionalValue: parameters.market.minNotionalValue,
     maxQuantity: parameters.market.maxQuantity,
     lotSize: parameters.market.lotSize,
+    maxLeverage: parameters.market.maxLeverage,
   });
   const [markPrice, lockedParams, feeRates, staticFees] = await Promise.all([
     resolveMarkPrice(config, {
@@ -415,11 +420,12 @@ export async function prepareInstantOpenParams(
       lotSize: market.lotSize,
     },
   };
+  // A balance-funded order is sized once with pure math; the solver prices exactly that quantity.
+  const openFunding = canSizeFullBalance
+    ? { ...fundingInputs, calculationInput, slippage: parameters.slippage }
+    : undefined;
   const estimate = await resolveOpenEstimate(config, {
-    openFunding:
-      parameters.fund || parameters.availableBalance !== undefined
-        ? { ...fundingInputs, calculationInput, slippage: parameters.slippage }
-        : undefined,
+    openFunding,
     chainId: parameters.chainId,
     solverId: parameters.solverId,
     symbolId: parameters.market.id,
@@ -462,12 +468,12 @@ export async function prepareInstantOpenParams(
     });
   }
 
-  // The cost legs a sized order pays. The open funds the OPEN-side legs and the
-  // open-price settlement from the VA (they ride the SubAccount → VA transfer);
-  // the close-side legs are charged at close from the position, not funded here.
-  // Majors carry locks + the platform open fee only. The shared cost model
-  // (`computeInstantOpenCosts`) is also what `getInstantOpenFees` prices, so the
-  // preview equals what the open charges by construction.
+  // The cost legs a sized order pays. The open funds the OPEN-side legs from the
+  // VA (they ride the SubAccount → VA transfer); the close-side legs are charged
+  // at close from the position, not funded here. Majors carry locks + the
+  // platform open fee only. The shared cost model (`computeInstantOpenCosts`)
+  // and the same price-driven sizing inputs are what `getInstantOpenFees`
+  // prices, so the preview equals what the open charges by construction.
   const {
     trade: finalTrade,
     marginAmount,
@@ -476,8 +482,12 @@ export async function prepareInstantOpenParams(
     trade: tradeCalc,
     calculationInput: { ...calculationInput, slippage },
     isLowcap,
-    expectedFillPrice,
     ...fundingInputs,
+    ...resolveOpenEstimateSizing({
+      openFunding,
+      estimatedOpenPrice: expectedFillPrice,
+      maxLeverage: market.maxLeverage,
+    }),
   });
 
   return {

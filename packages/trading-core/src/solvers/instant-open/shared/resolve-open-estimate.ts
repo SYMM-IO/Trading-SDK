@@ -25,7 +25,7 @@ export async function resolveOpenEstimate(
   const price = toUsableOpenPrice(
     parameters.estimatedOpenPrice === undefined
       ? parameters.openFunding
-        ? await readFundedOpenEstimate(parameters.openFunding, readPrice, (price) => price)
+        ? await readFundedOpenEstimate(parameters.openFunding, readPrice)
         : await readPrice(parameters.quantity)
       : parameters.estimatedOpenPrice,
   );

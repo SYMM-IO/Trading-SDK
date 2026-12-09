@@ -96,13 +96,15 @@ export function useInstantOpenInputs(
     market.hedgerFeeCloseStandardThreshold ?? resolvedEnigmaMarket?.hedgerFeeCloseStandardThreshold ?? 0;
 
   // Quote constraints — explicit or automatic full-balance sizing snaps to the lot grid and checks the
-  // published floors; they ride the same `useMarkets` read.
+  // published floors, and a long sized at the solver's price stays within the maximum leverage; they
+  // ride the same `useMarkets` read.
   const minAcceptablePortionLf = market.minAcceptablePortionLf ?? resolvedMarket?.minAcceptablePortionLf;
   const minAcceptableQuoteValue = market.minAcceptableQuoteValue ?? resolvedMarket?.minAcceptableQuoteValue;
   const maxNotionalValue = market.maxNotionalValue ?? resolvedMarket?.maxNotionalValue;
   const minNotionalValue = market.minNotionalValue ?? resolvedMarket?.minNotionalValue;
   const maxQuantity = market.maxQuantity ?? resolvedMarket?.maxQuantity;
   const lotSize = market.lotSize ?? resolvedMarket?.lotSize;
+  const maxLeverage = market.maxLeverage ?? resolvedMarket?.maxLeverage;
   const constraintsReady =
     !canSizeFullBalance ||
     (minAcceptablePortionLf !== undefined &&
@@ -110,7 +112,8 @@ export function useInstantOpenInputs(
       maxNotionalValue !== undefined &&
       minNotionalValue !== undefined &&
       maxQuantity !== undefined &&
-      lotSize !== undefined);
+      lotSize !== undefined &&
+      maxLeverage !== undefined);
 
   // Preparation always needs locks; the fee preview needs them only for balance sizing.
   const locksPrefilled =
@@ -369,6 +372,7 @@ export function useInstantOpenInputs(
         minNotionalValue,
         maxQuantity,
         lotSize,
+        maxLeverage,
       },
       markPrice,
       feeRates,

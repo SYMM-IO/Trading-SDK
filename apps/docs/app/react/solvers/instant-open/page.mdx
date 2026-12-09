@@ -67,7 +67,7 @@ const open = useInstantOpenAuto();
 
 **Latency**: prepare fetches run inline, so click → sign gap includes the network hop. Fine for most flows; see `useInstantOpen` below for the low-latency variant.
 
-**Fee-inclusive funding (lowcap only)** — replace `initialMargin` with `fund: { mode: "full-balance", balance }` to deploy the selected funding amount into the position's VA; the SDK sizes the quantity so its locks + open-side fees + settlement fit inside the balance (close fees are charged at close from the position, not funded here). Funding is a one-of: pass exactly one of the two. See [Full-balance funding](../../../core/solvers/instant-open#full-balance-funding-lowcap) for the sizing semantics.
+**Fee-inclusive funding (lowcap only)** — replace `initialMargin` with `fund: { mode: "full-balance", balance }` to deploy the selected funding amount into the position's VA; the SDK sizes the quantity so its locks + open-side fees fit inside the balance, asks the solver once for that quantity, and re-sizes a long at the solver's price within the market's maximum leverage (close fees are charged at close from the position, not funded here). Funding is a one-of: pass exactly one of the two. See [Full-balance funding](../../../core/solvers/instant-open#full-balance-funding-lowcap) for the sizing semantics.
 
 ```tsx
 open.mutate({
@@ -135,11 +135,11 @@ Set `failedReadRefetchInterval` to a positive number of milliseconds on the acti
 
 The SDK honors a solver's `Retry-After` on HTTP 429 or 503 across drafts that share the same SDK config and solver route. Changing direction, quantity, symbol or leverage still respects that deadline. Estimates and lock percentages have separate deadlines.
 
-The returned `estimatedOpenPrice` is a decimal string when available, `null` when the estimate settled but was unavailable, and `undefined` while pending or on a non-lowcap solver. Forward it unchanged to submission, including `null`, so core does not fetch an unavailable estimate again. With automatic or explicit full-balance sizing, the estimate affects the final quantity and funding decision as well as `margin.amount`.
+The returned `estimatedOpenPrice` is a decimal string when available, `null` when the estimate settled but was unavailable, and `undefined` while pending or on a non-lowcap solver. Forward it unchanged to submission, including `null`, so core does not fetch an unavailable estimate again. With automatic or explicit full-balance sizing, the estimate sets the final quantity of a long.
 
 Preparation and fee data also contain [`InstantOpenEstimateMetadata`](../../../core/solvers/instant-open#openestimatestatus-and-instantopenestimatemetadata): `openEstimateStatus` and the exact `estimatedOpenPrice`. Display a reference-price notice when the status is `"unavailable"`, explain that the execution price is not guaranteed, and keep the selected slippage limit. Gate that notice on `isReady` so retained data from another input is not presented as current.
 
-The preview waits for its estimate and disables automatic retries. A technical failure, including a confirmed missing estimate route, settles the estimate to `null` and clears any previously successful estimate and its timestamp. A solver refusal or query cancellation surfaces through `error` and keeps `isReady` false. A valid price outside tolerance still rejects. See the [core fallback rules](../../../core/solvers/instant-open#unavailable-estimate-fallback) for error codes and reserve wording.
+The preview waits for its estimate and disables automatic retries. A technical failure, including a confirmed missing estimate route, settles the estimate to `null` and clears any previously successful estimate and its timestamp. A solver refusal or query cancellation surfaces through `error` and keeps `isReady` false. A valid price outside tolerance still rejects. See the [core fallback rules](../../../core/solvers/instant-open#unavailable-estimate-fallback) for error codes and display wording.
 
 `useInstantOpenAuto().data` has the core `InstantOpenAutoReturnType`, including estimate metadata. `useInstantOpenWithTpSl().data.instantOpen` includes the same metadata in both provided-quantity and prepared-quantity modes. The primitive `useInstantOpen` retains its original result shape.
 

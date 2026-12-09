@@ -36,4 +36,6 @@ export interface ResolvedMarket {
   maxQuantity?: string;
   /** Present when resolved with `includeQuoteConstraints`. Minimum tradable increment / lot size (decimal string). */
   lotSize?: string;
+  /** Present when resolved with `includeQuoteConstraints`. Market maximum leverage; `0` ⇒ unpublished. */
+  maxLeverage?: number;
 }

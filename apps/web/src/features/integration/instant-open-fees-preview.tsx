@@ -39,10 +39,10 @@ interface Props {
 
 /**
  * SDK fee preview for the instant-open form — the open-side legs only: what
- * the open charges now (platform open + solver open + static open + the
- * settlement provision, funded from the Virtual Account). Close fees are
- * charged at close from the position and are previewed in the close form
- * (`useInstantCloseFees`), where the notional and holding time are real.
+ * the open charges now (platform open + solver open + static open, funded
+ * from the Virtual Account). Close fees are charged at close from the
+ * position and are previewed in the close form (`useInstantCloseFees`),
+ * where the notional and holding time are real.
  * Driven by `useInstantOpenFees`, which mirrors the exact math
  * `prepareInstantOpenParams` charges. With `fund` set the breakdown adds the
  * SDK-sized quantity row so the user sees the size the balance can carry.
@@ -123,11 +123,6 @@ export function InstantOpenFeesPreview({
                 <>
                   <FeeRow label="Solver open fee" value={formatFeeUsd(fees.openSolverFee)} />
                   <FeeRow label="Solver static open fee" value={formatFeeUsd(fees.staticSolverFeeOpen)} sub="flat" />
-                  <FeeRow
-                    label="Expected settlement"
-                    value={formatFeeUsd(fees.expectedSettlementLoss)}
-                    sub="est. fill vs mark"
-                  />
                 </>
               ) : null}
               <div className="border-border/60 mt-1 border-t pt-1.5">
@@ -135,7 +130,7 @@ export function InstantOpenFeesPreview({
               </div>
               <FeeRow label="On notional" value={formatFeeUsd(fees.notional)} sub="qty × request price" />
               {fees.fundingMode === "full-balance" ? (
-                // The SDK rescaled the quantity down so locks + open fees + settlement fit the balance.
+                // The SDK rescaled the quantity down so locks + open fees fit the balance.
                 <FeeRow label="Sized quantity" value={formatQuantityAmount(fees.quantity)} sub="fits the balance" />
               ) : null}
               <p className="text-muted-foreground text-[0.7rem] leading-snug">

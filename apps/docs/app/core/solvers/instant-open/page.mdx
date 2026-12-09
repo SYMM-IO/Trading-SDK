@@ -1,3 +1,5 @@
+import { Callout } from "nextra/components";
+
 # Instant Open
 
 Instant Open is the delegated flow for opening a position — on **both** solver kinds (Enigma lowcap and Rasa majors); `instantOpen` dispatches on the resolved solver's kind (see [Per-solver behavior](#per-solver-behavior)). The user signs an EIP-712 message, the SDK submits it to the solver, and the solver returns a `tempQuoteId` immediately — this confirms acceptance, while the position remains pending until an open notification or an on-chain read confirms the fill.
@@ -61,7 +63,7 @@ Pure resolver. Takes the minimal UI-shaped inputs (wallet, market, side, margin,
 2. Resolve market metadata, mark price, locked params, and fee rates — fetched concurrently, with any caller-supplied field short-circuiting its fetch. Then check the requested price after rounding to the market's `pricePrecision`. A SHORT floor that falls below one price tick signs one tick (mark `0.08` at 99.99% is `0.000008`, which signs `0.0001` at 4 decimals), while a mark below one price tick rounds to 0 on either side. That throws `PRICE_ROUNDS_TO_ZERO` before the estimate is fetched; an auto-derived slippage is checked again once derived. Limit opens run this same function with the limit price as the mark.
 3. Run `calculateTradeParams` to derive `requestedOpenPrice`, the mark-sized `quantity` (`initialMargin × leverage / markPrice`), `cva`, `lf`, `partyAmm`, `partyBmm`, `notional`.
 4. Dry-run the sized order via `GET /estimated-price`, asked at the mark with the user's slippage as the [`tolerance`](/core/solvers#getestimatedprice) — raised to 50%, so the solver answers for every fill the order would accept (auto slippage asks at 50%). When the expected fill deviates from mark beyond the slippage tolerance (`|estimated − mark| / mark > slippage/100`), the call rejects with `SLIPPAGE_EXCEEDED`. Technical unavailability permits the [reference-price fallback](#unavailable-estimate-fallback); a solver refusal or cancellation propagates. Pass a pre-fetched `estimatedOpenPrice` to skip the round-trip, or `null` when an estimate was already attempted but unavailable. The request has no added timeout.
-5. Derive the `addMargin` amount via `calculateMargin`: `locks + platformOpenFee + openSolverFee + staticSolverFeeOpen + expectedSettlementLoss` — the **open-side legs only**. Close fees are **not** funded here; the contract charges them at close from the position (see [Fees at close](/core/solvers/instant-close#fees-at-close)). Lowcap only — the open funds the solver's open fee (`hedgerFeeOpen × leveraged notional`), its flat static **open** fee (a USD amount from [`getSolverInfo`](/core/solvers#getsolverinfo), size-independent) and the open-price settlement (side-aware `max(0, adverse fill − mark) × quantity` vs the dry-run estimate) from the **VA balance**, so the SubAccount → VA transfer must fund every open-side leg. A lowcap **SHORT** additionally funds its locks at `mark × 1.01` (`SHORT_FUNDING_BUFFER_PERCENT`) — the request price is a contract floor, so a fill above it rescales the signed locks up and the prefund needs that headroom. On majors the margin stays `locks + platformFee` at the classic basis.
+5. Derive the `addMargin` amount via `calculateMargin`: `locks + platformOpenFee + openSolverFee + staticSolverFeeOpen` — the **open-side legs only**. Close fees are **not** funded here; the contract charges them at close from the position (see [Fees at close](/core/solvers/instant-close#fees-at-close)). Lowcap only — the open funds the solver's open fee (`hedgerFeeOpen × leveraged notional`) and its flat static **open** fee (a USD amount from [`getSolverInfo`](/core/solvers#getsolverinfo), size-independent) from the **VA balance**, so the SubAccount → VA transfer must fund every open-side leg. The solver does not settle a new position to mark after the open, so the gap between the fill and the mark is never charged: it stays on the position as its starting profit or loss. A lowcap **SHORT** additionally funds its locks at `mark × 1.01` (`SHORT_FUNDING_BUFFER_PERCENT`) — the request price is a contract floor, so a fill above it rescales the signed locks up and the prefund needs that headroom. On majors the margin stays `locks + platformFee` at the classic basis.
 6. Convert every value to 18-decimal-wei `bigint`.
 
 ```ts
@@ -87,36 +89,34 @@ Lowcap opens use fallback for network failures, HTTP 408/429/5xx responses witho
 
 A missing **estimate route** and a missing **market** have different outcomes. The solver's HTTP 404 with code `404`, category `validation` and detail `/estimated-price` identifies the missing route and permits fallback. A bare 404, market error `3105`, disabled market `3113`, solver slippage refusal `3401`, or permission failure stops preparation with `OPEN_ESTIMATE_REJECTED`. A `3401` means the fill is beyond the estimate's price limit — `max(50%, slippage)` from the mark — so it also lies beyond the order's own limit. Error envelopes can arrive with HTTP 200. The SDK recognizes numeric and decimal-string codes in `code` and `error_code` and explicit failure markers such as `successful: false`. A usable execution price outside the user's tolerance raises `SLIPPAGE_EXCEEDED`.
 
-When unavailable, the mark remains the sizing reference and the signed price remains `mark × (1 + slippage/100)` for LONG or `mark × (1 − slippage/100)` for SHORT, at the market's price precision. Explicit slippage is unchanged. If omitted, the existing lowcap default is 4%. Preparation and fees reserve settlement against that signed bound in both typed-margin and full-balance modes. The eventual fill remains subject to the solver and contract price checks; fallback does not guarantee execution or an exact fill price. See the [contract execution-price rules](https://github.com/SYMM-IO/perps-core/blob/version_0.8.6/docs/v0.8.6/pages/market-open-fee-execution-price.html).
+When unavailable, the mark remains the sizing reference and the signed price remains `mark × (1 + slippage/100)` for LONG or `mark × (1 − slippage/100)` for SHORT, at the market's price precision. Explicit slippage is unchanged. If omitted, the existing lowcap default is 4%. The funding does not depend on the price, so it is unchanged; a balance-funded LONG keeps its first size instead of being [re-sized at the price](#one-solver-price-call). The eventual fill remains subject to the solver and contract price checks; fallback does not guarantee execution or an exact fill price. See the [contract execution-price rules](https://github.com/SYMM-IO/perps-core/blob/version_0.8.6/docs/v0.8.6/pages/market-open-fee-execution-price.html).
 
-When `openEstimateStatus === "unavailable"`, label the mark as a reference estimate and `expectedSettlementLoss` as the settlement reserve at the user's slippage limit. Actual settlement depends on the fill. Preparation waits for its estimate by default. An integrator can supply a deadline on a direct [estimate request](/core/solvers#getestimatedprice).
+When `openEstimateStatus === "unavailable"`, label the mark as a reference estimate. Preparation waits for its estimate by default. An integrator can supply a deadline on a direct [estimate request](/core/solvers#getestimatedprice).
 
 ### Full-balance funding (lowcap)
 
 Fund with a typed `initialMargin` **or** with `fund` — never both. `fund` deploys the user's **entire** selected collateral into the position's Virtual Account and sizes the quantity to fit it. It is **lowcap (Enigma) only**.
 
-With a typed `initialMargin`, the SubAccount keeps back whatever the position did not consume (locks + open-side fees + settlement). A user who deposited `$100` and pressed "Max" therefore saw a smaller spendable figure and left dust behind. In full-balance mode the whole `$100` moves to the VA, and the SDK shrinks the quantity instead so its locks + open-side fees + worst-case settlement fit inside it — nothing is stranded, and the figure deployed is the figure picked. Close fees are not sized into the budget; the contract charges them at close from the position (see [Fees at close](/core/solvers/instant-close#fees-at-close)), so the same balance sizes a slightly larger position than it did when close fees were pre-funded. Any tiny remainder rides as free VA margin.
+With a typed `initialMargin`, the SubAccount keeps back whatever the position did not consume (locks + open-side fees). A user who deposited `$100` and pressed "Max" therefore saw a smaller spendable figure and left dust behind. In full-balance mode the whole `$100` moves to the VA, and the SDK shrinks the quantity instead so its locks + open-side fees fit inside it — nothing is stranded, and the figure deployed is the figure picked. Close fees are not sized into the budget; the contract charges them at close from the position (see [Fees at close](/core/solvers/instant-close#fees-at-close)), so the same balance sizes a slightly larger position than it did when close fees were pre-funded. Any tiny remainder rides as free VA margin.
 
 How it sizes:
 
 0. **Static-fee carve** — the solver's flat static **open** fee ([`getSolverInfo`](/core/solvers#getsolverinfo)) is size-independent, so it would break the linear solve below. It is subtracted from the balance first and the position is sized against the remainder; a balance that cannot cover it throws `INVALID_TRADE_PARAMETERS`. (The static **close** fee is not carved off — it is charged at close, not funded here.)
-1. **Probe** — run the trade math with the remaining balance as margin input and price its cost legs. Every leg is linear in the sizing input at a fixed fill price, so `balance / probeMargin` is the exact factor that makes locks + open-side fees + settlement equal the balance.
-2. **Rescale** by that factor, less a `0.1%` safety epsilon that (together with the maintenance-margin `partyAmm` lock) absorbs a fill landing a hair worse than the estimate.
+1. **Probe** — run the trade math with the remaining balance as margin input and price its cost legs. Every leg is linear in the sizing input, so `balance / probeMargin` is the exact factor that makes locks + open-side fees equal the balance.
+2. **Rescale** by that factor.
 3. **Lot snap** — the rescaled quantity is snapped **down** to the market's lot grid (falling back to the quantity-precision quantum when the market publishes no lot size), and the locked values are rebuilt from the exact snapped quantity. Down is the safe direction: less quantity always needs less margin.
-4. **Cost invariant** — the costs are recomputed and, while `locks + open-side fees + settlement > balance`, the quantity steps down one grid step. The linear factor only mispredicts through precision rounding — worth at most a few quanta — so the loop is short and guarantees the funded VA is never smaller than what the signed quote locks.
-5. **Constraint validation** — the final quantity is validated against the market's published quote constraints (lot multiple, min/max notional, max quantity, min quote value, LF portion). A violation throws `QUOTE_CONSTRAINT_VIOLATED`.
+4. **Cost invariant** — the costs are recomputed and, while `locks + open-side fees > balance`, the quantity steps down one grid step. The linear factor only mispredicts through precision rounding — worth at most a few quanta — so the loop is short and guarantees the funded VA is never smaller than what the signed quote locks.
+5. **Constraint validation** — the final quantity is validated against the market's published quote constraints (lot multiple, min/max notional, max quantity, min quote value, LF portion). A violation throws `QUOTE_CONSTRAINT_VIOLATED` before any solver call: no price can raise the size.
 
 Budget sizing uses the existing trade formulas. The signed price is derived from
 mark and slippage: `mark × (1 + slippage / 100)` for LONG and
 `mark × (1 - slippage / 100)` for SHORT, rounded down to the market's price precision.
 Percentage opening fees use the final quantity times that signed price. SHORT
 collateral uses the buffered mark basis `mark × 1.01`. Static opening fees are
-taken from the budget before sizing. The expected fill price supplies the
-settlement provision described below.
+taken from the budget before sizing. Nothing in the budget depends on the fill
+price: the solver does not settle a new position to mark after the open.
 
-Settlement is budgeted at the expected fill when the dry-run estimate exists — and at the **slippage bound** (the signed request price vs mark) when it does not. Never at zero: a full-balance open leaves nothing behind in the SubAccount to absorb an optimistic estimate, so an unavailable estimate must fail safe.
-
-Note the sizing factor can exceed `1`: when the market's locked-param percents sum below 100, a position's locks + open-side fees cost less than the margin figure that sized it, so deploying everything can open a **larger** position than typing the same number as `initialMargin`. Full-balance sizes the quantity to _fit_ the balance — in either direction. The estimate is only trusted at or below the probe size it was quoted for, though: when the factor would upsize past the probe, the sizing re-solves with settlement at the slippage bound (and when even the bound model no longer upsizes, it clamps to the probe size, where the estimate is still valid).
+Note the sizing factor can exceed `1`: when the market's locked-param percents sum below 100, a position's locks + open-side fees cost less than the margin figure that sized it, so deploying everything can open a **larger** position than typing the same number as `initialMargin`. Full-balance sizes the quantity to _fit_ the balance — in either direction.
 
 ```ts
 const resolved = await prepareInstantOpenParams(config, {
@@ -129,12 +129,21 @@ const resolved = await prepareInstantOpenParams(config, {
   // slippage optional on lowcap — auto-derived from the dry-run estimate
 });
 
-// addMargin === the full 100; quantity is sized so locks + open-side fees + settlement fit inside it (close fees charged at close).
+// addMargin === the full 100; quantity is sized so locks + open-side fees fit inside it (close fees charged at close).
 ```
 
-When sizing at the slippage bound falls below a published order minimum, the SDK requests a price for the smallest lot that meets the market's limits. It then recalculates how much the balance can fund and confirms the price at that quantity. A balance that still falls short produces `QUOTE_CONSTRAINT_VIOLATED`. A solver refusal stops the preview.
+#### One solver price call
 
-Balance-fitted sizing (`fund` or [`availableBalance`](#automatic-fallback-from-typed-margin)) depends on the expected fill, and the fill depends on the quantity. The SDK requests a price for the funded quantity, sizes again at that price, and repeats until the quantity stops changing, using at most four price requests. Price ticks and lot rounding can leave no quantity that sizes exactly to itself. The SDK then uses the latest reply that priced a larger lot than its price funds: the open signs the smaller funded lot and reserves settlement against a fill quoted for more quantity, which is at least as adverse when a larger order fills no better than a smaller one. The latest reply is used because the price can move between requests; an earlier, better reply no longer bounds the fill. When no reply qualifies, preparation and fee previews fail with `OPEN_ESTIMATE_SIZE_UNSTABLE`.
+Balance-fitted sizing (`fund` or [`availableBalance`](#automatic-fallback-from-typed-margin)) does not depend on the price, so the SDK sizes the order first with the steps above and then asks `GET /estimated-price` **once**, for exactly that quantity. The answer feeds the slippage check, the price-impact display, the TP/SL reference and, for a LONG, one more pure-math step:
+
+- **LONG re-size (explicit slippage).** The SDK sizes the order again with its locks priced at the solver's price instead of the signed limit, still moving the whole balance. The signed limit and the fee notional stay where the slippage puts them, so the solver still fills only at that limit or better. The chosen leverage then holds at the expected fill instead of the worst fill the slippage allows: at 20% slippage, `$20` at 5x on a `$2` market buys 49 tokens instead of 41. A fill worse than the price raises the real leverage, never past the market's maximum.
+- **The maximum-leverage floor.** The solver and the contract compare the signed `quantity × limit ÷ locks` with the market's maximum leverage, so the lock price never goes below `limit × leverage ÷ maxLeverage` (times `100 ÷ (cva% + lf% + partyAmm%)` when the locked-param percents do not add up to 100). At the market's maximum leverage itself, the re-size changes nothing.
+- **When the LONG keeps its first size:** without a price, without a published maximum leverage (`maxLeverage` unpublished or `0`), when the re-sized order breaks a market limit (maximum quantity or notional), and for a SHORT. An [automatic fallback](#automatic-fallback-from-typed-margin) never grows past the typed size.
+- **Auto slippage** (omitted `slippage`). The order is sized at the 4% fallback before the call; the slippage is then derived from the price plus 4% headroom, and the order is sized again at that slippage, never above the quantity the solver priced.
+
+The submit reuses the preview's `estimatedOpenPrice`, so there is no second call at click time. The solver re-checks everything when it executes: it buys the quote's quantity live with the signed limit as the worst price, and refuses the open (`3401`) before anything reaches the chain when it cannot fill inside the limit.
+
+The market's maximum leverage comes from the solver markets, like the lot size and the other quote constraints. Pre-fill `market.maxLeverage` together with those constraint fields to skip the markets fetch.
 
 ### Automatic fallback from typed margin
 
@@ -159,13 +168,13 @@ await instantOpen(config, prepared);
 
 The SDK first rejects a typed `initialMargin` greater than `availableBalance` with `INVALID_TRADE_PARAMETERS` ("Initial margin exceeds available balance."). For example, typing `$101` with a `$100` balance produces an error.
 
-When the typed amount is within the balance, the SDK calculates the position's required funding: locked margin, open-side fees, settlement provision, and the existing SHORT funding buffer. If this amount is **greater than** `availableBalance`, it uses the full-balance formula above and transfers the whole balance. At equality, or below it, typed sizing stays unchanged. For example, typing `$100` with a `$100` balance can produce a position requiring `$102` after costs; that position is resized to fit `$100`.
+When the typed amount is within the balance, the SDK calculates the position's required funding: locked margin, open-side fees, and the existing SHORT funding buffer. If this amount is **greater than** `availableBalance`, it uses the full-balance formula above and transfers the whole balance. At equality, or below it, typed sizing stays unchanged. For example, typing `$100` with a `$100` balance can produce a position requiring `$102` after costs; that position is resized to fit `$100`.
 
 `availableBalance` is a positive, finite decimal string supplied by the caller; the SDK does not fetch or reserve this balance. Use the raw SubAccount available balance, not the fee-adjusted maximum initial margin. Keep it current and pass the same inputs to preview and submission. The decision is recalculated on each call, so reducing the typed amount or increasing the balance can restore `"initial-margin"` mode.
 
 This option is lowcap-only. It cannot accompany `fund`; explicit full-balance funding already supplies its own balance. Omitting it preserves existing typed-margin behavior. Market minimums, invalid inputs, slippage checks, and balances unable to cover the static open fee still produce errors. Close fees are not added to the open budget.
 
-`getInstantOpenFees` accepts the same `availableBalance` and returns the same effective `fundingMode` and sized `quantity`. Even with `includeSettlementInTotalFee: false`, settlement remains part of the sizing budget; that option changes only the displayed fee total. Both query keys include `availableBalance`.
+`getInstantOpenFees` accepts the same `availableBalance` and returns the same effective `fundingMode` and sized `quantity`. Both query keys include `availableBalance`.
 
 ### `validateInstantOpenBalanceFunding`
 
@@ -198,7 +207,7 @@ Disabled markets still support metadata resolution and order preparation. The
 frontend can inspect `isValid` in the market listing and decide whether to offer
 order submission.
 
-For both preparation and fee preview, `estimatedOpenPrice` accepts a decimal string, `null` (explicitly unavailable; skip the fetch), or `undefined`/omission (fetch if needed). A technically unavailable estimate uses [reference-price fallback](#unavailable-estimate-fallback): omitted slippage uses 4%, explicit slippage stays unchanged, the estimate gate is skipped, and both funding modes provision settlement at the signed price bound. Pass the **same** `estimatedOpenPrice` to preview and submission, preserving `null`. With automatic or explicit full-balance sizing, settlement affects the funding decision and final quantity as well as `margin.amount`. Keep the balance, mark price, fee inputs, and market metadata consistent too. In React, [`usePrepareInstantOpenParams`](../../../react/solvers/instant-open#useprepareinstantopenparams) wraps this and returns the estimate it used for exactly that.
+For both preparation and fee preview, `estimatedOpenPrice` accepts a decimal string, `null` (explicitly unavailable; skip the fetch), or `undefined`/omission (fetch if needed). A technically unavailable estimate uses [reference-price fallback](#unavailable-estimate-fallback): omitted slippage uses 4%, explicit slippage stays unchanged, the estimate gate is skipped, and a balance-funded LONG keeps its first size. Pass the **same** `estimatedOpenPrice` to preview and submission, preserving `null`. With automatic or explicit full-balance sizing, the estimate sets the size of a LONG (and, with auto slippage, the derived slippage), so a different estimate signs a different order. Keep the balance, mark price, fee inputs, and market metadata consistent too. In React, [`usePrepareInstantOpenParams`](../../../react/solvers/instant-open#useprepareinstantopenparams) wraps this and returns the estimate it used for exactly that.
 
 ```ts
 import { prepareInstantOpenParamsQueryOptions, PositionType } from "@symmio/trading-core";
@@ -226,15 +235,24 @@ Preview every fee a new quote pays **at open**, separated by leg plus the total,
 | `platformOpenFee`        | `getFeeForUser.openFee × notional`       |        ✔        |       ✔       |
 | `openSolverFee`          | `hedgerFeeOpen × notional`               |        ✔        |       —       |
 | `staticSolverFeeOpen`    | flat USD (solver `/info`)                |        ✔        |       —       |
-| `expectedSettlementLoss` | `max(0, adverse fill − mark) × quantity` |        ✔        |       —       |
+| `expectedSettlementLoss` | **Deprecated.** Always `"0"` (see below) |        ✔        |       —       |
 
 Close fees are **not** part of this preview — the contract charges them at close from the position, and they are previewed in the close flow with [`getInstantCloseFees`](/core/solvers/instant-close#fee-preview--getinstantclosefees), where the close notional and the holding-time solver rate are real (concept: [Fees at close](/core/solvers/instant-close#fees-at-close)).
 
-`totalFee` sums the open legs. It **includes the `expectedSettlementLoss` provision by default** — the provision is part of what the open funds, even though it is a provision rather than a fee the solver keeps; pass `includeSettlementInTotalFee: false` to sum the fee legs only (the provision stays available as its own field). On majors `totalFee` is just `platformOpenFee`. `notional` (the leveraged notional the rates were applied to) is returned alongside for rate displays, together with `quantity` — the leveraged base-asset quantity the legs were computed on.
+`totalFee` sums the open fee legs. On majors `totalFee` is just `platformOpenFee`. `notional` (the leveraged notional the rates were applied to) is returned alongside for rate displays, together with `quantity` — the leveraged base-asset quantity the legs were computed on.
+
+<Callout type="info">
+  The solver does not settle a new position to mark after the open, so nothing is charged for the gap between the fill
+  and the mark: it stays on the position as its starting profit or loss. The deprecated `expectedSettlementLoss` field
+  is therefore always `"0"`, and the deprecated `includeSettlementInTotalFee` parameter is ignored. For the price
+  impact, compare `estimatedOpenPrice` with the mark over `quantity` instead. `calculateExpectedSettlementLoss` and the
+  `expectedSettlementLoss` input of `calculateMargin` are deprecated for the same reason; all of them are removed in the
+  next major.
+</Callout>
 
 `staticSolverFeeOpen` is a **flat USD amount** from the solver's [`getSolverInfo`](/core/solvers#getsolverinfo) config — it does not scale with the notional, and is `"0"` when the solver publishes none; pre-fill `solverInfo` (the `getSolverInfo` result) to skip the fetch. The fetch is fail-soft: an unreachable `/info` prices the leg at `"0"` instead of failing the preview.
 
-The funding one-of applies here too: pass a typed `initialMargin` **or** `fund` (see [Full-balance funding](#full-balance-funding-lowcap)). A `fund` preview runs the **exact same sizing as the open** — probe, linear rescale, lot snap, cost invariant, slippage-bound settlement fallback — so the legs and `quantity` equal what the open will actually charge and submit. Feed that `quantity` to TP/SL and constraint previews instead of re-deriving it from a typed figure. Full-balance sizing additionally consults the solver's locked-param percents; pre-fill `lockedParamPercent` to skip that fetch.
+The funding one-of applies here too: pass a typed `initialMargin` **or** `fund` (see [Full-balance funding](#full-balance-funding-lowcap)). A `fund` preview runs the **exact same sizing as the open** — probe, linear rescale, lot snap, cost invariant, one solver price, and the LONG re-size at that price — so the legs and `quantity` equal what the open will actually charge and submit. Feed that `quantity` to TP/SL and constraint previews instead of re-deriving it from a typed figure. Full-balance sizing additionally consults the solver's locked-param percents and the market's quote constraints, including its maximum leverage; pre-fill `lockedParamPercent` and those `market` fields to skip the fetches.
 
 ```ts
 const fees = await getInstantOpenFees(config, {
@@ -246,8 +264,8 @@ const fees = await getInstantOpenFees(config, {
   // slippage — required on majors; omit on lowcap to auto-derive
 });
 
-console.log(fees.totalFee); // open legs summed (settlement provision included) — gate the open budget on this
-if (fees.kind === "enigma") console.log(fees.openSolverFee, fees.expectedSettlementLoss);
+console.log(fees.totalFee); // open fee legs summed — gate the open budget on this
+if (fees.kind === "enigma") console.log(fees.openSolverFee, fees.staticSolverFeeOpen);
 ```
 
 `getInstantOpenFeesQueryOptions` / `getInstantOpenFeesQueryKey` ship alongside for TanStack Query consumers; the React layer wraps them as [`useInstantOpenFees`](../../react/instant-layer#useinstantopenfees). Pass the preview's `markPrice` / `estimatedOpenPrice` / `feeRates` into the subsequent `prepareInstantOpenParams` call to make the actual open zero-fetch and guarantee the charged fees match the previewed ones.
@@ -262,7 +280,7 @@ Required = inputs only the caller can know (wallet, session key, trade intent). 
 | -------------------- | ------------------------------------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `from`               | `Address`                            | ✔        | Session-key signer.                                                                                                                                                               |
 | `subAccountAddress`  | `Address`                            | ✔        | SubAccount that owns the trade.                                                                                                                                                   |
-| `market`             | `InstantOpenMarketData`              | ✔        | `{ id }`, plus optional pre-fetched metadata (precisions, `minOpenSolverFeeCap` / `minCloseSolverFeeCap`).                                                                        |
+| `market`             | `InstantOpenMarketData`              | ✔        | `{ id }`, plus optional pre-fetched metadata (precisions, `minOpenSolverFeeCap` / `minCloseSolverFeeCap`, quote constraints, `maxLeverage` — the floor of the LONG re-size).      |
 | `positionType`       | `PositionType`                       | ✔        | LONG / SHORT.                                                                                                                                                                     |
 | `initialMargin`      | `string`                             | ✔ †      | Decimal collateral amount. Provide this **or** `fund`.                                                                                                                            |
 | `availableBalance`   | `string?`                            |          | Raw positive collateral budget enabling automatic fallback with `initialMargin`. Lowcap only; cannot accompany `fund`.                                                            |
@@ -316,7 +334,6 @@ Preparation, all fee-result variants, and `instantOpenAuto` return this metadata
 - `OPEN_ESTIMATE_REJECTED` — solver refused the estimate; fallback is prohibited.
 - `ESTIMATED_PRICE_CANCELLED` — open estimate was cancelled; fallback is prohibited.
 - `SLIPPAGE_EXCEEDED` — a valid estimate exceeds the selected tolerance.
-- `OPEN_ESTIMATE_SIZE_UNSTABLE` — balance-fitted sizing kept changing across its price requests and no reply priced a larger lot than it funds. Refresh the estimate.
 - `RESOLVE_MARKET_NOT_FOUND` — solver has no market for that id.
 - `RESOLVE_MARKET_METADATA_INCOMPLETE` — market response missing precision fields.
 - `RESOLVE_MARK_PRICE_NOT_FOUND` — price service returned no tick for the symbol.
@@ -324,7 +341,7 @@ Preparation, all fee-result variants, and `instantOpenAuto` return this metadata
 - `AMBIGUOUS_FUNDING` — both `initialMargin` and `fund`, or both `availableBalance` and `fund`, were passed.
 - `INITIAL_MARGIN_REQUIRED` — neither `initialMargin` nor `fund` was passed.
 - `FULL_BALANCE_UNSUPPORTED` — `fund` or `availableBalance` was used on a non-lowcap (majors) solver.
-- `QUOTE_CONSTRAINT_VIOLATED` — the full-balance-sized quantity violates a published market constraint (lot multiple, min/max notional, max quantity, min quote value, LF portion).
+- `QUOTE_CONSTRAINT_VIOLATED` — the full-balance-sized quantity violates a published market constraint (lot multiple, min/max notional, max quantity, min quote value, LF portion). Thrown before any solver call.
 
 ## `instantOpen`
 

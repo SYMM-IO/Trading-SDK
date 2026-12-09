@@ -283,14 +283,19 @@ export function calculateSolverFees({
 }
 
 /**
- * Expected settlement loss charged from the VA when the fill lands away from
- * the mark price the order was sized at.
+ * Adverse fill deviation from the mark price the order was sized at, multiplied
+ * by quantity — the position's starting loss against mark.
  *
  * Side-aware: a LONG loses when the expected fill is **above** mark
  * (`(expectedFillPrice − markPrice) × quantity`), a SHORT when it is **below**
- * (`(markPrice − expectedFillPrice) × quantity`). Clamped at zero — a
- * favorable expected fill never shrinks the transfer. Returns `"0"` when no
- * usable estimate exists.
+ * (`(markPrice − expectedFillPrice) × quantity`). Clamped at zero. Returns
+ * `"0"` when no usable estimate exists.
+ *
+ * @deprecated Not charged: the lowcap solver does not settle a new position to
+ * mark after the open, so nothing is taken from the Virtual Account and the
+ * instant-open flow no longer funds this amount. The value is the position's
+ * starting loss against mark, for display only. For the price impact, compare
+ * `estimatedOpenPrice` with the mark over `quantity`. Removed in the next major.
  */
 export function calculateExpectedSettlementLoss({
   positionType,
@@ -350,7 +355,12 @@ export interface CalculateMarginParameters {
    * deliberately chooses to reserve it.
    */
   closeSolverFee?: string;
-  /** Expected settlement loss vs the estimated fill (from {@link calculateExpectedSettlementLoss}). Defaults to `"0"`. */
+  /**
+   * Expected settlement loss vs the estimated fill. Defaults to `"0"`.
+   *
+   * @deprecated The instant-open flow no longer passes this — nothing is
+   * settled at open. Still added to the margin when a caller passes it.
+   */
   expectedSettlementLoss?: string;
   /** Static solver open fee — flat USD, not rate × notional (from {@link calculateSolverFees}). Defaults to `"0"`. */
   staticSolverFeeOpen?: string;
@@ -388,11 +398,12 @@ export const SHORT_FUNDING_BUFFER_PERCENT = 1;
  * staticSolverFeeOpen + staticSolverFeeClose + expectedSettlementLoss` — the
  * sum of whatever legs the caller passes, funded from the **VA balance** via
  * the SubAccount → VA transfer. The instant-open flow passes only the
- * **open-side** legs plus the settlement provision (`platformFee` = the open
- * leg, `openSolverFee`, `staticSolverFeeOpen`, `expectedSettlementLoss`) and
- * leaves the close legs at `0`: close fees are charged at close from the
- * position, so pre-funding them would strand collateral. The static legs are
- * flat USD amounts and do not scale with the notional.
+ * **open-side** legs (`platformFee` = the open leg, `openSolverFee`,
+ * `staticSolverFeeOpen`) and leaves the close legs and the deprecated
+ * `expectedSettlementLoss` at `0`: close fees are charged at close from the
+ * position, so pre-funding them would strand collateral, and nothing is
+ * settled at open. The static legs are flat USD amounts and do not scale with
+ * the notional.
  *
  * @returns Margin as decimal string.
  */

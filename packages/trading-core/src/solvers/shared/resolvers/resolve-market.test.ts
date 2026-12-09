@@ -226,4 +226,57 @@ describe("resolveMarket", () => {
       minCloseSolverFeeCap: "0",
     });
   });
+
+  describe("quote constraints", () => {
+    const PREFILLED_CONSTRAINTS = {
+      minAcceptablePortionLf: "0.004",
+      minAcceptableQuoteValue: "15",
+      maxNotionalValue: 350000,
+      minNotionalValue: "7.5",
+      maxQuantity: "20000000",
+      lotSize: "1",
+    };
+
+    it("resolves the market maximum leverage with the other constraint fields", async () => {
+      getContractSymbolsContractSymbolsGet.mockResolvedValue({ data: { symbols: [RASA_MARKET] } });
+
+      const result = await resolveMarket(multiSolverConfig, {
+        chainId: SymmioSupportedChainId.BASE,
+        solverId: "rasa",
+        marketId: 1,
+        includeQuoteConstraints: true,
+      });
+
+      expect(result).toMatchObject({ ...PREFILLED_CONSTRAINTS, minAcceptableQuoteValue: "15.0", maxLeverage: 10 });
+    });
+
+    it("skips the fetch only when the maximum leverage is pre-filled too", async () => {
+      const prefilled = { marketId: 1, marketName: "FOO", pricePrecision: 4, quantityPrecision: 5 };
+      getContractSymbols.mockResolvedValue({ data: { symbols: [{ ...MARKET, max_leverage: "25" }] } });
+
+      const fetched = await resolveMarket(config, {
+        ...prefilled,
+        ...PREFILLED_CONSTRAINTS,
+        includeQuoteConstraints: true,
+      });
+      expect(getContractSymbols).toHaveBeenCalledTimes(1);
+      expect(fetched.maxLeverage).toBe(25);
+
+      getContractSymbols.mockClear();
+      const skipped = await resolveMarket(config, {
+        ...prefilled,
+        ...PREFILLED_CONSTRAINTS,
+        maxLeverage: 0,
+        includeQuoteConstraints: true,
+      });
+      expect(getContractSymbols).not.toHaveBeenCalled();
+      expect(skipped).toEqual({
+        name: "FOO",
+        pricePrecision: 4,
+        quantityPrecision: 5,
+        ...PREFILLED_CONSTRAINTS,
+        maxLeverage: 0,
+      });
+    });
+  });
 });
