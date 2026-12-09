@@ -176,8 +176,8 @@ export function TimelockPolicyPanel({ context, compact = false }: { context: Tim
       ) : null}
       {setup.error ? (
         <ResultNote>
-          Reconcile any submitted transaction before trying setup again. Reducing a delay or replacing an unlocker may
-          require authorization or a schedule; the SDK blocks unapproved changes.
+          Reconcile any submitted transaction before trying setup again. Reducing a delay may require authorization or a
+          schedule; the SDK blocks unapproved changes.
         </ResultNote>
       ) : null}
       <Button

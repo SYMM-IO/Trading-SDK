@@ -31,6 +31,9 @@ guides live in `apps/docs/app/core/account-layer/timelocks/`.
   with the consumer. Existing order-mutation retry defaults are not changed.
 - Policy-change assessment stays in core: `getTimelockPolicyChange` reports weakening,
   exact setup bytes, current unlockers and the longest affected delay from a policy report.
+  Only a shorter delay weakens a lock; the owner replaces an old unlocker directly. This
+  needs the AccountLayer upgrade that allows it; an older AccountLayer reverts with
+  `TimelockOpNotApprovedOrScheduled`.
   Setup reports a typed authorization error before wallet resolution unless the exact
   change already has a mature schedule. It never obtains approvals or schedules on its own.
 - Public approval signatures are opaque, byte-aligned hex (EOA or EIP-1271), not always

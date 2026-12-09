@@ -90,9 +90,14 @@ capability; delay defaults to the greatest of the provider minimum, contract min
 and the existing selector delays, so a routine repair does not shorten protection.
 It rejects an explicit delay below that minimum.
 
-New locks, unchanged locks and increases with the same unlocker need no policy-change
-authorization. Shortening an existing delay or replacing its unlocker needs the **current**
-unlocker's approval, or a schedule for the exact setup calldata. Callers can explicitly
+New locks, unchanged locks, increased delays and a replaced unlocker need no policy-change
+authorization: the account owner sets the provider's unlocker directly, as long as no delay
+gets shorter. Shortening an existing delay, with the same or a new unlocker, needs the
+**current** unlocker's approval, or a schedule for the exact setup calldata.
+
+Replacing an unlocker directly needs an AccountLayer that allows it. An older AccountLayer
+rejects the setup with `TimelockOpNotApprovedOrScheduled`; on that deployment, schedule the
+exact setup calldata or execute it with the old unlocker's approval, as described below. Callers can explicitly
 request a shorter delay above the minimum; the helper reports its authorization needs
 and does not choose a recovery route.
 
@@ -102,8 +107,8 @@ and does not choose a recovery route.
 | ------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
 | `account`, `unlocker`, `delay`, `selectors` | Exact proposed root setup, with delay in seconds.                                                    |
 | `callData`                                  | Encoded `setupTimelocks` call to authorize; never a withdrawal or `_call` wrapper.                   |
-| `requiresAuthorization`                     | Whether the proposed setup weakens any existing locks. Does not indicate schedule readiness.         |
-| `affectedSelectors`                         | Every weakened selector with its current `unlocker` and `delay`.                                     |
+| `requiresAuthorization`                     | Whether the proposed setup shortens any existing delay. Does not indicate schedule readiness.        |
+| `affectedSelectors`                         | Every selector whose delay gets shorter, with its current `unlocker` and `delay`.                    |
 | `requiredUnlockers`                         | Distinct current unlockers. Each must authorize the exact setup calldata to avoid waiting.           |
 | `scheduleDelaySeconds`                      | Longest affected current delay when no approvals are supplied; zero if no authorization is required. |
 

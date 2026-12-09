@@ -87,6 +87,25 @@ describe("policy setup", () => {
       policy: { ready: true },
     });
   });
+  it("replaces an old unlocker directly, without a schedule read", async () => {
+    const { config, capability, writeContract, readContract, getBlock, state } = timelockRig();
+    Object.assign(state, { unlocker: ROOT, delay: 900n });
+    writeContract.mockImplementation(async () => {
+      state.unlocker = UNLOCKER;
+      return TEST_TX_HASH;
+    });
+    const result = await setupTimelockPolicy(config, { account: VA, capability });
+    expect(writeContract).toHaveBeenCalledOnce();
+    expect(writeContract).toHaveBeenCalledWith(
+      expect.objectContaining({
+        functionName: "setupTimelocks",
+        args: [ROOT, UNLOCKER, 900n, INSTANT_OPEN_TIMELOCK_SELECTORS],
+      }),
+    );
+    expect(readContract).not.toHaveBeenCalledWith(expect.objectContaining({ functionName: "getSchedule" }));
+    expect(getBlock).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ policy: { ready: true } });
+  });
   it("only reports indexed from a read-only observer after confirmation", async () => {
     const { config, capability, waitForTransactionReceipt } = timelockRig();
     const indexer = {

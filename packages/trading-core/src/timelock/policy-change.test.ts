@@ -23,15 +23,16 @@ describe("policy-change requirements", () => {
     },
   );
 
-  it("reports all weakened locks, distinct current unlockers and the longest affected delay", async () => {
+  it("reports all shortened locks, distinct current unlockers and the longest affected delay", async () => {
     const { config, capability } = timelockRig();
     const policy = await getTimelockPolicy(config, { account: VA, capability });
     policy.selectors = [
       { selector: "0x11111111", unlocker: UNLOCKER, delay: 1200n, status: "ok" },
       { selector: "0x22222222", unlocker: UNLOCKER, delay: 900n, status: "ok" },
-      { selector: "0x33333333", unlocker: ROOT, delay: 300n, status: "wrong-unlocker" },
+      { selector: "0x33333333", unlocker: ROOT, delay: 700n, status: "wrong-unlocker" },
       { selector: "0x44444444", unlocker: zeroAddress, delay: 0n, status: "missing" },
       { selector: "0x55555555", unlocker: UNLOCKER, delay: 600n, status: "ok" },
+      { selector: "0x66666666", unlocker: ROOT, delay: 300n, status: "wrong-unlocker" },
     ];
     const change = getTimelockPolicyChange(policy, { delay: 600n });
     expect(change).toMatchObject({
@@ -60,15 +61,39 @@ describe("policy-change requirements", () => {
     expect(getTimelockPolicyChange(policy)).toMatchObject({ delay: 1200n, requiresAuthorization: false });
   });
 
-  it("requires the old unlocker even when rotation increases the delay", async () => {
+  it.each([
+    { label: "default", delay: undefined, expected: 600n },
+    { label: "same", delay: 600n, expected: 600n },
+    { label: "longer", delay: 900n, expected: 900n },
+  ])("replaces the old unlocker without its authority at a $label delay", async ({ delay, expected }) => {
     const { config, capability, state } = timelockRig();
-    Object.assign(state, { unlocker: ROOT, delay: 300n });
+    Object.assign(state, { unlocker: ROOT, delay: 600n });
     const policy = await getTimelockPolicy(config, { account: VA, capability });
-    expect(getTimelockPolicyChange(policy, { delay: 900n })).toMatchObject({
-      delay: 900n,
+    expect(policy.selectors.every((item) => item.status === "wrong-unlocker")).toBe(true);
+    const change = getTimelockPolicyChange(policy, { delay });
+    expect(change).toMatchObject({
+      unlocker: UNLOCKER,
+      delay: expected,
+      requiresAuthorization: false,
+      affectedSelectors: [],
+      requiredUnlockers: [],
+      scheduleDelaySeconds: 0n,
+    });
+    expect(decodeFunctionData({ abi: accountLayerAbi, data: change.callData })).toEqual({
+      functionName: "setupTimelocks",
+      args: [ROOT, UNLOCKER, expected, policy.selectors.map((item) => item.selector)],
+    });
+  });
+
+  it("still requires the old unlocker when rotation shortens the delay", async () => {
+    const { config, capability, state } = timelockRig();
+    Object.assign(state, { unlocker: ROOT, delay: 900n });
+    const policy = await getTimelockPolicy(config, { account: VA, capability });
+    expect(getTimelockPolicyChange(policy, { delay: 600n })).toMatchObject({
+      delay: 600n,
       requiresAuthorization: true,
       requiredUnlockers: [ROOT],
-      scheduleDelaySeconds: 300n,
+      scheduleDelaySeconds: 900n,
     });
   });
 });

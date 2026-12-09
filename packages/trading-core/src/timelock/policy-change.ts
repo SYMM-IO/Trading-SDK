@@ -17,9 +17,9 @@ export interface TimelockPolicyChange {
   selectors: readonly Hex[];
   /** Raw setupTimelocks calldata; schedule its hash or execute it with valid approvals. */
   callData: Hex;
-  /** True for any shorter existing delay or changed existing unlocker. Not a schedule-readiness flag. */
+  /** True for any shorter existing delay. Replacing an unlocker alone does not count. Not a schedule-readiness flag. */
   requiresAuthorization: boolean;
-  /** Existing locks weakened by the proposed setup. */
+  /** Existing locks whose delay the proposed setup shortens. */
   affectedSelectors: readonly { selector: Hex; unlocker: Address; delay: bigint }[];
   /** Distinct current unlockers, each authorizing the exact setup calldata. */
   requiredUnlockers: readonly Address[];
@@ -46,11 +46,9 @@ export function getTimelockPolicyChange(
     throw new RangeError(`setupTimelocks: delay ${delay} is below the required minimum ${policy.requiredDelay}.`);
   const unlocker = policy.capability.unlocker;
   const selectors = policy.selectors.map((item) => item.selector);
+  // The owner may replace an existing unlocker directly; only a shorter delay weakens a lock.
   const affectedSelectors = policy.selectors
-    .filter(
-      (item) =>
-        !isAddressEqual(item.unlocker, zeroAddress) && (!isAddressEqual(item.unlocker, unlocker) || delay < item.delay),
-    )
+    .filter((item) => !isAddressEqual(item.unlocker, zeroAddress) && delay < item.delay)
     .map(({ selector, unlocker: currentUnlocker, delay: currentDelay }) => ({
       selector,
       unlocker: currentUnlocker,
