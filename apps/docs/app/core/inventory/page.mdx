@@ -63,7 +63,7 @@ The scale is the same 18 decimals the listing backend uses, but the **unit is no
 
 ## What this slice wraps
 
-Deliberately two reads. The generated client covers the service's whole spec — orders, swaps, deposits, withdrawals, transfers, market positions and their PnL, per-market TVL and its history, funding-rate reads and simulation, health checks, error codes — but that client is internal to the package and is not exported. The public surface is exactly `getInventoryTvl` and `getInventoryTvlHistory`, their query factories, `toInventoryTvl` and `toInventoryTvlPoint`, the two resolver functions, and `INVENTORY_VALUE_DECIMALS`.
+Deliberately two reads. The SDK uses its generated inventory client to read aggregate custodial TVL and the TVL history of a selected market. The public surface is exactly `getInventoryTvl` and `getInventoryTvlHistory`, their query factories, `toInventoryTvl` and `toInventoryTvlPoint`, the two resolver functions, and `INVENTORY_VALUE_DECIMALS`.
 
 Every wrapper is a normalized type, an error code, and a compatibility promise, so they get added when a flow needs one rather than in bulk. Nothing else on the spec — the custodial deposit and withdrawal endpoints included — is reachable from `@symmio/trading-core` today.
 
