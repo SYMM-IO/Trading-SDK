@@ -266,15 +266,6 @@ export interface MarketPositionPnlResponse {
   short_position_upnl: string;
 }
 
-export interface MarketTVLResponse {
-  /** Total token held in custody (available + locked + reserved + open-withdraw collected) */
-  total_token: string;
-  /** Total USDC held in custody (available + locked + reserved + solver debt + open-withdraw collected) */
-  total_usdc: string;
-  /** Total value locked in USDC equivalent (total_token * price + total_usdc), or null when the market price is unavailable */
-  tvl: string | null;
-}
-
 export interface OrderRequest {
   /** Optional client-provided UUID. If not provided, a new UUID will be auto-generated. */
   request_id?: string | null;
@@ -437,15 +428,6 @@ export type ListAvailableApiV1MarketsAvailableGetParams = {
    */
   size?: number;
 };
-
-export type GetMarketsTvlApiV1MarketsTvlGetParams = {
-  /**
-   * List of symbol addresses
-   */
-  addresses?: string[];
-};
-
-export type GetMarketsTvlApiV1MarketsTvlGet200 = { [key: string]: MarketTVLResponse };
 
 export type GetMarketHistoricalBoundariesApiV1MarketsHistoricalBoundariesPost200 = {
   [key: string]: { [key: string]: MarketHistoricalBoundaryPointResponse };
@@ -693,29 +675,6 @@ export const listAvailableApiV1MarketsAvailableGet = (
   options?: AxiosRequestConfig,
 ): Promise<AxiosResponse<AvailableLiquidityListResponse>> => {
   return axios.get(`/api/v1/markets/available`, {
-    ...options,
-    params: { ...params, ...options?.params },
-  });
-};
-
-/**
- * Get TVL (Total Value Locked) for specified markets.
- *
- * Computes:
- * - total_usdc = market USDC total + USDC collected by open withdrawals
- * - total_token = market token total + tokens collected by open withdrawals
- * - tvl = total_token * price + total_usdc when the price is available; otherwise null
- *
- * Open withdrawals are requests in PENDING or COLLECTED state. BURNED and CANCELLED requests are excluded.
- * A missing price affects only that market. Its token and USDC totals remain available.
- * This public endpoint is limited to 50 requests per second.
- * @summary Get Markets Tvl
- */
-export const getMarketsTvlApiV1MarketsTvlGet = (
-  params?: GetMarketsTvlApiV1MarketsTvlGetParams,
-  options?: AxiosRequestConfig,
-): Promise<AxiosResponse<GetMarketsTvlApiV1MarketsTvlGet200>> => {
-  return axios.get(`/api/v1/markets/tvl`, {
     ...options,
     params: { ...params, ...options?.params },
   });
@@ -998,7 +957,6 @@ export type CreateExplicitOrderRouteApiV1OrdersExplicitPostResult = AxiosRespons
 export type GetOrderRequestApiV1OrdersRequestIdGetResult = AxiosResponse<GetOrderResponse>;
 export type GetAvailableApiV1MarketsSymbolAddressAvailableGetResult = AxiosResponse<AvailableLiquidityResponse>;
 export type ListAvailableApiV1MarketsAvailableGetResult = AxiosResponse<AvailableLiquidityListResponse>;
-export type GetMarketsTvlApiV1MarketsTvlGetResult = AxiosResponse<GetMarketsTvlApiV1MarketsTvlGet200>;
 export type GetSystemTvlApiV1MarketsTvlAggregateGetResult = AxiosResponse<SystemTVLResponse>;
 export type GetMarketHistoricalBoundariesApiV1MarketsHistoricalBoundariesPostResult =
   AxiosResponse<GetMarketHistoricalBoundariesApiV1MarketsHistoricalBoundariesPost200>;
