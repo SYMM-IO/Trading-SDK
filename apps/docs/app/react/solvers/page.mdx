@@ -87,7 +87,7 @@ const pct = (btc?.nextFundingRateLong ?? 0) * 100; // long-side funding %
 
 ### `useEstimatedPrice`
 
-Ask the solver what price an open or close would **fill at** — a read-only simulation of the trade → `{ estimatedPrice, estimatedPriceWithoutShadow? }`. Use it to preview the fill price, price impact ([`calculatePriceImpact`](../../core/solvers#calculatepriceimpact)) and — for a close — an estimated PnL, before the user submits. Pass the live **`markPrice`**; the SDK builds the solver's price limit from it — `tolerance` percent away from the mark, default and minimum `50` (see [the price limit](/core/solvers#getestimatedprice)). Pass the order's slippage as `tolerance` if you like; anything below 50 is raised to 50, so the estimate still answers for a fill beyond the user's slippage. `positionType` and `entry` (`"open"` | `"close"`) pick the direction. Disabled until `quantity` and `markPrice` are non-empty. `quantity`, `markPrice` and `tolerance` are **debounced internally** (`debounceMs`, default `500`) so typing an amount fires one request once the user settles — pass the raw input, no external debounce needed; set `debounceMs: 0` to disable. The raw `price` form is deprecated.
+Ask the solver what price an open or close would **fill at** — a read-only simulation of the trade → `{ estimatedPrice, estimatedPriceWithoutShadow?, estimatedPriceWithoutMovementAdjustment? }`. Use it to preview the fill price, price impact ([`calculatePriceImpact`](../../core/solvers#calculatepriceimpact)) and — for a close — an estimated PnL, before the user submits. Pass the live **`markPrice`**; the SDK builds the solver's price limit from it — `tolerance` percent away from the mark, default and minimum `50` (see [the price limit](/core/solvers#getestimatedprice)). Pass the order's slippage as `tolerance` if you like; anything below 50 is raised to 50, so the estimate still answers for a fill beyond the user's slippage. `positionType` and `entry` (`"open"` | `"close"`) pick the direction. Disabled until `quantity` and `markPrice` are non-empty. `quantity`, `markPrice` and `tolerance` are **debounced internally** (`debounceMs`, default `500`) so typing an amount fires one request once the user settles — pass the raw input, no external debounce needed; set `debounceMs: 0` to disable. The raw `price` form is deprecated.
 
 ```ts
 const { data } = useEstimatedPrice({
@@ -103,7 +103,7 @@ const impact = data
   : 0;
 ```
 
-`data.estimatedPrice` is the shadow-inclusive execution price and remains the input to trading calculations. The optional `data.estimatedPriceWithoutShadow` is diagnostic only and stays absent for older solvers; see the [core result contract](/core/solvers#getestimatedprice). Both values arrive through the same query, so no second estimate request is needed.
+`data.estimatedPrice` is the shadow-inclusive execution price and remains the input to trading calculations. The optional `data.estimatedPriceWithoutShadow` and `data.estimatedPriceWithoutMovementAdjustment` are diagnostic only and stay absent for older solvers; see the [core result contract](/core/solvers#getestimatedprice). All values arrive through the same query, so no second estimate request is needed.
 
 `UseEstimatedPriceReturnType` also includes `isDebouncing`. While it is true, the quantity, mark, tolerance or price is still waiting for the debounce interval and cached data may describe previous inputs. Wait for both `!isDebouncing` and `!isFetching` before treating an estimate as current for submission.
 

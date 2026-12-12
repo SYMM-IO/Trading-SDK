@@ -135,9 +135,17 @@ describe("automatic balance previews", () => {
     solverInfo.mockReset().mockReturnValue({});
     prepare.mockReset().mockResolvedValue(PREPARED);
     fees.mockReset().mockResolvedValue(FEES);
-    fetchEstimate.mockReset().mockResolvedValue({ estimatedPrice: "100.5", estimatedPriceWithoutShadow: "100.1" });
+    fetchEstimate.mockReset().mockResolvedValue({
+      estimatedPrice: "100.5",
+      estimatedPriceWithoutShadow: "100.1",
+      estimatedPriceWithoutMovementAdjustment: "100.3",
+    });
     estimate.mockReset().mockReturnValue({
-      data: { estimatedPrice: "100.5", estimatedPriceWithoutShadow: "100.1" },
+      data: {
+        estimatedPrice: "100.5",
+        estimatedPriceWithoutShadow: "100.1",
+        estimatedPriceWithoutMovementAdjustment: "100.3",
+      },
       isFetched: true,
       isFetching: false,
       isDebouncing: false,
@@ -171,7 +179,12 @@ describe("automatic balance previews", () => {
       expect(fetchEstimate).toHaveBeenCalledTimes(1);
 
       expect(result.current.prepare.estimatedOpenPriceWithoutShadow).toBe("100.1");
-      fetchEstimate.mockResolvedValueOnce({ estimatedPrice: "100.8", estimatedPriceWithoutShadow: "100.2" });
+      expect(result.current.prepare.estimatedOpenPriceWithoutMovementAdjustment).toBe("100.3");
+      fetchEstimate.mockResolvedValueOnce({
+        estimatedPrice: "100.8",
+        estimatedPriceWithoutShadow: "100.2",
+        estimatedPriceWithoutMovementAdjustment: "100.6",
+      });
       await act(async () => {
         const refreshed = await result.current[preview].refetchEstimatedPrice({ throwOnError: true });
         expect(refreshed.data?.estimatedPrice).toBe("100.8");
@@ -185,30 +198,34 @@ describe("automatic balance previews", () => {
       });
       expect(result.current.prepare.estimatedOpenPrice).toBe("100.8");
       expect(result.current.prepare.estimatedOpenPriceWithoutShadow).toBe("100.2");
+      expect(result.current.prepare.estimatedOpenPriceWithoutMovementAdjustment).toBe("100.6");
       for (const action of [prepare, fees]) {
         expect(action.mock.lastCall?.[0]).not.toHaveProperty("estimatedOpenPriceWithoutShadow");
+        expect(action.mock.lastCall?.[0]).not.toHaveProperty("estimatedOpenPriceWithoutMovementAdjustment");
       }
     },
   );
 
-  it.each(["101", "100.5", null])(
-    "does not pair cached no-shadow data with a supplied estimate %s",
-    async (supplied) => {
-      const config = createPreviewConfig();
-      estimate.mockReturnValue({
-        data: { estimatedPrice: "100.5", estimatedPriceWithoutShadow: "100.1" },
-        isFetched: true,
-        isFetching: false,
-        isDebouncing: false,
-      });
-      const { result } = renderHookWithProviders(() =>
-        usePrepareInstantOpenParams({ ...params, config, estimatedOpenPrice: supplied }),
-      );
-      await waitFor(() => expect(result.current.isReady).toBe(true));
-      expect(result.current.estimatedOpenPrice).toBe(supplied);
-      expect(result.current.estimatedOpenPriceWithoutShadow).toBeUndefined();
-    },
-  );
+  it.each(["101", "100.5", null])("does not pair cached diagnostics with a supplied estimate %s", async (supplied) => {
+    const config = createPreviewConfig();
+    estimate.mockReturnValue({
+      data: {
+        estimatedPrice: "100.5",
+        estimatedPriceWithoutShadow: "100.1",
+        estimatedPriceWithoutMovementAdjustment: "100.3",
+      },
+      isFetched: true,
+      isFetching: false,
+      isDebouncing: false,
+    });
+    const { result } = renderHookWithProviders(() =>
+      usePrepareInstantOpenParams({ ...params, config, estimatedOpenPrice: supplied }),
+    );
+    await waitFor(() => expect(result.current.isReady).toBe(true));
+    expect(result.current.estimatedOpenPrice).toBe(supplied);
+    expect(result.current.estimatedOpenPriceWithoutShadow).toBeUndefined();
+    expect(result.current.estimatedOpenPriceWithoutMovementAdjustment).toBeUndefined();
+  });
 
   it("keeps an active draft's estimate recovery separate from its fee observer and observes Retry-After", async () => {
     const config = createPreviewConfig();
@@ -452,10 +469,14 @@ describe("automatic balance previews", () => {
     queryClient.clear();
   });
 
-  it("drops no-shadow diagnostics while inputs change, on errors and for older solvers", async () => {
+  it("drops diagnostics while inputs change, on errors and for older solvers", async () => {
     const config = createPreviewConfig();
     const settled = {
-      data: { estimatedPrice: "100.5", estimatedPriceWithoutShadow: "100.1" },
+      data: {
+        estimatedPrice: "100.5",
+        estimatedPriceWithoutShadow: "100.1",
+        estimatedPriceWithoutMovementAdjustment: "100.3",
+      },
       isFetched: true,
       isFetching: false,
       isDebouncing: false,
@@ -464,22 +485,30 @@ describe("automatic balance previews", () => {
     const { result, rerender } = renderHookWithProviders(() => usePrepareInstantOpenParams({ ...params, config }));
     await waitFor(() => expect(result.current.isReady).toBe(true));
     expect(result.current.estimatedOpenPriceWithoutShadow).toBe("100.1");
+    expect(result.current.estimatedOpenPriceWithoutMovementAdjustment).toBe("100.3");
 
     for (const state of [
       { isDebouncing: true },
       { isFetching: true },
       { isPlaceholderData: true },
       { isError: true },
-      { data: { estimatedPrice: "0", estimatedPriceWithoutShadow: "100.1" } },
+      {
+        data: {
+          estimatedPrice: "0",
+          estimatedPriceWithoutShadow: "100.1",
+          estimatedPriceWithoutMovementAdjustment: "100.3",
+        },
+      },
       { data: { estimatedPrice: "100.5" } },
     ]) {
       estimate.mockReturnValue({ ...settled, ...state });
       rerender();
       expect(result.current.estimatedOpenPriceWithoutShadow).toBeUndefined();
+      expect(result.current.estimatedOpenPriceWithoutMovementAdjustment).toBeUndefined();
     }
   });
 
-  it("does not expose a cached no-shadow estimate on a solver without that read", async () => {
+  it("does not expose cached diagnostics on a solver without that read", async () => {
     const config = createPreviewConfig();
     const { result } = renderHookWithProviders(() =>
       usePrepareInstantOpenParams({ ...params, config, solverId: "rasa", availableBalance: undefined }),
@@ -487,6 +516,7 @@ describe("automatic balance previews", () => {
     await waitFor(() => expect(result.current.isReady).toBe(true));
     expect(result.current.estimatedOpenPrice).toBeUndefined();
     expect(result.current.estimatedOpenPriceWithoutShadow).toBeUndefined();
+    expect(result.current.estimatedOpenPriceWithoutMovementAdjustment).toBeUndefined();
   });
 
   it.each([true, false])("reports an over-balance margin synchronously, online=%s", (online) => {
@@ -814,9 +844,11 @@ describe("automatic balance previews", () => {
     );
     await waitFor(() => expect(result.current.isReady).toBe(true));
     expect(result.current.estimatedOpenPriceWithoutShadow).toBe("100.1");
+    expect(result.current.estimatedOpenPriceWithoutMovementAdjustment).toBe("100.3");
     rerender({ enabled: false });
     expect(result.current.isReady).toBe(false);
     expect(result.current.estimatedOpenPriceWithoutShadow).toBeUndefined();
+    expect(result.current.estimatedOpenPriceWithoutMovementAdjustment).toBeUndefined();
   });
 });
 

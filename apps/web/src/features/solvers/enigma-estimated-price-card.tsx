@@ -47,15 +47,9 @@ export function EnigmaEstimatedPriceCard() {
   const isUpdating = query.isFetching || query.isDebouncing;
   const estimated = isUpdating ? undefined : query.data?.estimatedPrice;
   const withoutShadow = isUpdating ? undefined : query.data?.estimatedPriceWithoutShadow;
-  const shadowGap =
-    estimated &&
-    withoutShadow &&
-    Number.isFinite(Number(estimated)) &&
-    Number(estimated) > 0 &&
-    Number.isFinite(Number(withoutShadow)) &&
-    Number(withoutShadow) > 0
-      ? calculatePriceImpact({ estimatedPrice: estimated, referencePrice: withoutShadow })
-      : undefined;
+  const shadowGap = diagnosticGap(estimated, withoutShadow);
+  const withoutMovementAdjustment = isUpdating ? undefined : query.data?.estimatedPriceWithoutMovementAdjustment;
+  const movementAdjustmentGap = diagnosticGap(estimated, withoutMovementAdjustment);
   const impact =
     estimated && estimated !== "0"
       ? calculatePriceImpact({ estimatedPrice: estimated, referencePrice: markPrice })
@@ -66,7 +60,7 @@ export function EnigmaEstimatedPriceCard() {
       testId="method-getEstimatedPrice"
       name="getEstimatedPrice"
       mutability="view"
-      description="Simulate an open or close using the shadow-inclusive execution price. The optional no-shadow price is diagnostic only. Shadow gap is measured relative to that no-shadow price; price impact is relative to the mark. The SDK builds the solver's price limit from the mark and the tolerance (minimum 50%), so a wider tolerance only turns a refusal into an answer."
+      description="Simulate an open or close using the shadow-inclusive execution price. The optional no-shadow and no-movement-adjustment prices are diagnostic only. Each gap is measured relative to its own diagnostic price; price impact is relative to the mark. The SDK builds the solver's price limit from the mark and the tolerance (minimum 50%), so a wider tolerance only turns a refusal into an answer."
       wide
     >
       <div className="grid grid-cols-2 gap-3">
@@ -136,6 +130,30 @@ export function EnigmaEstimatedPriceCard() {
               "—"
             )}
           </dd>
+          <dt className="text-muted-foreground text-xs">Price without movement adjustment</dt>
+          <dd
+            className="text-right font-mono text-xs tabular-nums"
+            data-testid="estimated-price-without-movement-adjustment"
+          >
+            {isUpdating ? (
+              <Spinner className="ml-auto size-4" />
+            ) : (
+              (withoutMovementAdjustment ?? (query.data ? "Not provided by solver" : "—"))
+            )}
+          </dd>
+          <dt className="text-muted-foreground text-xs">Movement adjustment gap</dt>
+          <dd
+            className="text-right font-mono text-xs tabular-nums"
+            data-testid="estimated-price-movement-adjustment-gap"
+          >
+            {isUpdating ? (
+              <Spinner className="ml-auto size-4" />
+            ) : movementAdjustmentGap !== undefined ? (
+              formatPercentage(movementAdjustmentGap, { maxDecimals: 3, withSign: true })
+            ) : (
+              "—"
+            )}
+          </dd>
         </dl>
       </div>
 
@@ -144,6 +162,17 @@ export function EnigmaEstimatedPriceCard() {
       ) : null}
     </MethodCard>
   );
+}
+
+/**
+ * Signed gap of the execution price relative to a diagnostic price, or
+ * `undefined` unless both are finite positive decimals.
+ */
+function diagnosticGap(estimated: string | undefined, reference: string | undefined): number | undefined {
+  if (!estimated || !reference) return undefined;
+  const values = [Number(estimated), Number(reference)];
+  if (!values.every((value) => Number.isFinite(value) && value > 0)) return undefined;
+  return calculatePriceImpact({ estimatedPrice: estimated, referencePrice: reference });
 }
 
 function LabeledInput({

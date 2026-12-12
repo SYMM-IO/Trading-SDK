@@ -66,6 +66,12 @@ export interface GetEstimatedPriceReturnType {
   estimatedPrice: string;
   /** Execution price without shadow, when supplied by the solver. Diagnostic only; never a trading-price fallback. */
   estimatedPriceWithoutShadow?: string;
+  /**
+   * Execution price without the solver's temporary movement adjustment, when supplied by the
+   * solver. Equal to `estimatedPrice` while no adjustment applies. Diagnostic only; never a
+   * trading-price fallback.
+   */
+  estimatedPriceWithoutMovementAdjustment?: string;
 }
 
 /** Solver wire value for a position side (`"long"` / `"short"`). */

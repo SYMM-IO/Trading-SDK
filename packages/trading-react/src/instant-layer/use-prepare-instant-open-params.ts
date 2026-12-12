@@ -48,6 +48,13 @@ export type UsePrepareInstantOpenParamsReturnType = UseQueryResult<
    * estimatedOpenPrice. Never use it for preparation, fees or submission.
    */
   estimatedOpenPriceWithoutShadow?: string;
+  /**
+   * Diagnostic price without the solver's temporary movement adjustment, from the
+   * same settled SDK-managed estimate. Equal to estimatedOpenPrice while no
+   * adjustment applies. Absent for older solvers, pending/failed estimates or
+   * caller-supplied estimatedOpenPrice. Never use it for preparation, fees or submission.
+   */
+  estimatedOpenPriceWithoutMovementAdjustment?: string;
   /** Arrival time of the fetched estimate in epoch milliseconds. The frontend decides when to refresh or expire it. */
   estimatedOpenPriceTimestamp: number | undefined;
   /**
@@ -151,6 +158,7 @@ export function usePrepareInstantOpenParams(
     validationError: inputs.validationError,
     estimatedOpenPrice: inputs.prefills.estimatedOpenPrice,
     estimatedOpenPriceWithoutShadow: inputs.estimatedOpenPriceWithoutShadow,
+    estimatedOpenPriceWithoutMovementAdjustment: inputs.estimatedOpenPriceWithoutMovementAdjustment,
     estimatedOpenPriceTimestamp: parameters.estimatedOpenPriceTimestamp ?? inputs.estimatedOpenPriceTimestamp,
     isReady: inputs.ready && query.isSuccess && !query.isFetching && !query.isPlaceholderData,
   };

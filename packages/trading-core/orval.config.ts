@@ -39,14 +39,15 @@ export default defineConfig({
     input: {
       target: "https://solver.enigma.bz/api/swagger/doc.json",
       override: {
-        // Staging's /estimated-price schema adds this optional field; production
-        // has not published it yet. Keep the production generation base and
+        // Staging's /estimated-price schema adds these optional fields; production
+        // has not published them yet. Keep the production generation base and
         // older responses compatible. Remove this extension once the spec catches up.
         transformer: (spec: OpenApiDocument & { definitions?: OpenApiSchemasObject }) => {
           const response = (spec.components?.schemas ?? spec.definitions)?.["api.GetEstimatedPriceResponse"];
           if (response && typeof response === "object" && !("$ref" in response)) {
             response.properties ??= {};
             response.properties.price_without_shadow ??= { type: "string" };
+            response.properties.price_without_movement_adjustment ??= { type: "string" };
           }
           return spec;
         },

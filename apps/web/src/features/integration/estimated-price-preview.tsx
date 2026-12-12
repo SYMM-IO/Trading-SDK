@@ -31,7 +31,12 @@ interface Props {
   /** The market's `price_precision` — decimals the estimate is shown at. */
   pricePrecision: number;
   /** Paired values from open preparation; disables this component's independent estimate read. */
-  preparedEstimate?: { price: string | null | undefined; priceWithoutShadow?: string; status?: OpenEstimateStatus };
+  preparedEstimate?: {
+    price: string | null | undefined;
+    priceWithoutShadow?: string;
+    priceWithoutMovementAdjustment?: string;
+    status?: OpenEstimateStatus;
+  };
   idPrefix: string;
 }
 
@@ -42,7 +47,8 @@ interface Props {
  * (`(estimated − mark) / mark`). Once inputs are set the row is always shown — a
  * spinner fills the value slot until the solver responds. Open preparation can
  * supply its paired estimate instead, disabling the independent read and exposing
- * the optional no-shadow diagnostic below that same execution price.
+ * the optional no-shadow and no-movement-adjustment diagnostics below that same
+ * execution price.
  */
 export function EstimatedPricePreview({
   symbolId,
@@ -81,13 +87,11 @@ export function EstimatedPricePreview({
   const estimated =
     preparedEstimate !== undefined ? preparedEstimate.price : isUpdating ? undefined : query.data?.estimatedPrice;
   const withoutShadow = preparedEstimate?.priceWithoutShadow;
+  const withoutMovementAdjustment = preparedEstimate?.priceWithoutMovementAdjustment;
   const usesFallback = entry === "open" && preparedEstimate?.status === "unavailable" && Number(markPrice) > 0;
-  const showWithoutShadow =
-    !isUpdating &&
-    Number(estimated) > 0 &&
-    withoutShadow !== undefined &&
-    Number.isFinite(Number(withoutShadow)) &&
-    Number(withoutShadow) > 0;
+  const showsDiagnostics = !isUpdating && Number(estimated) > 0;
+  const showWithoutShadow = showsDiagnostics && isPositivePrice(withoutShadow);
+  const showWithoutMovementAdjustment = showsDiagnostics && isPositivePrice(withoutMovementAdjustment);
   const impact =
     estimated && estimated !== "0" && markPrice
       ? calculatePriceImpact({ estimatedPrice: estimated, referencePrice: markPrice })
@@ -145,6 +149,20 @@ export function EstimatedPricePreview({
           <span className="font-mono tabular-nums">${withoutShadow}</span>
         </div>
       ) : null}
+      {showWithoutMovementAdjustment ? (
+        <div
+          data-testid={`${idPrefix}-estimated-price-without-movement-adjustment`}
+          className="text-muted-foreground mt-2 flex items-center justify-between gap-2 text-xs"
+        >
+          <span>Price without movement adjustment</span>
+          <span className="font-mono tabular-nums">${withoutMovementAdjustment}</span>
+        </div>
+      ) : null}
     </div>
   );
+}
+
+/** A diagnostic price is shown only as a finite, positive decimal. */
+function isPositivePrice(value: string | undefined): value is string {
+  return value !== undefined && Number.isFinite(Number(value)) && Number(value) > 0;
 }
