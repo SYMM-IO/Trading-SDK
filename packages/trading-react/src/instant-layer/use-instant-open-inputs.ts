@@ -305,16 +305,21 @@ export function useInstantOpenInputs(
         : null;
   // Only pair diagnostics with the settled SDK-managed estimate, never a
   // caller override or a cached response for inputs that are still changing.
-  const estimatedOpenPriceWithoutShadow =
+  // One check gates every diagnostic so they always come from the same response.
+  const diagnosticsSettled =
     enabled &&
     isLowcap &&
     parameters.estimatedOpenPrice === undefined &&
     estimatedOpenPrice != null &&
     !estimateUpdating &&
     !estimateQuery.isPlaceholderData &&
-    !estimateQuery.isError
-      ? estimateQuery.data?.estimatedPriceWithoutShadow
-      : undefined;
+    !estimateQuery.isError;
+  const estimatedOpenPriceWithoutShadow = diagnosticsSettled
+    ? estimateQuery.data?.estimatedPriceWithoutShadow
+    : undefined;
+  const estimatedOpenPriceWithoutMovementAdjustment = diagnosticsSettled
+    ? estimateQuery.data?.estimatedPriceWithoutMovementAdjustment
+    : undefined;
 
   // Every prefill present → the query function is pure, zero fetches.
   const ready =
@@ -343,6 +348,7 @@ export function useInstantOpenInputs(
     ready,
     refetchEstimatedPrice: estimateQuery.refetch,
     estimatedOpenPriceWithoutShadow,
+    estimatedOpenPriceWithoutMovementAdjustment,
     estimatedOpenPriceTimestamp:
       enabled &&
       parameters.estimatedOpenPrice === undefined &&

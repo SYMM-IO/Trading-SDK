@@ -734,6 +734,7 @@ function OpenPositionForm({ subAccount, sessionKey, solverId, timelockContext, i
           preparedEstimate={{
             price: prepareQuery.estimatedOpenPrice,
             priceWithoutShadow: prepareQuery.estimatedOpenPriceWithoutShadow,
+            priceWithoutMovementAdjustment: prepareQuery.estimatedOpenPriceWithoutMovementAdjustment,
             status: prepareQuery.isReady ? prepareQuery.data?.openEstimateStatus : undefined,
           }}
           tolerance={validSlippage}

@@ -75,3 +75,29 @@ test.each(["isFetching", "isDebouncing"] as const)("inspector hides previous pri
   expect(screen.queryByText("100")).toBeNull();
   expect(screen.queryByText("+10%")).toBeNull();
 });
+
+test("inspector shows the optional no-movement-adjustment price and its relative gap", () => {
+  mock.data = {
+    estimatedPrice: "110",
+    estimatedPriceWithoutShadow: "100",
+    estimatedPriceWithoutMovementAdjustment: "104",
+  };
+  render(<EnigmaEstimatedPriceCard />);
+  const result = screen.getByRole("group", { name: "Estimated price result" });
+  expect(screen.getByTestId("estimated-price-without-movement-adjustment").textContent).toBe("104");
+  expect(screen.getByTestId("estimated-price-movement-adjustment-gap").textContent).toBe("+5.769%");
+  expect(result.contains(screen.getByTestId("estimated-price-movement-adjustment-gap"))).toBe(true);
+  expect(screen.getByText("110")).toBeDefined();
+});
+
+test("inspector does not invent the no-movement-adjustment price or gap for an older response", () => {
+  render(<EnigmaEstimatedPriceCard />);
+  expect(screen.getByTestId("estimated-price-without-movement-adjustment").textContent).toBe("Not provided by solver");
+  expect(screen.getByTestId("estimated-price-movement-adjustment-gap").textContent).toBe("—");
+});
+
+test.each(["0", "not-a-price"])("inspector does not present an invalid movement-adjustment denominator %s", (value) => {
+  mock.data = { estimatedPrice: "110", estimatedPriceWithoutMovementAdjustment: value };
+  render(<EnigmaEstimatedPriceCard />);
+  expect(screen.getByTestId("estimated-price-movement-adjustment-gap").textContent).toBe("—");
+});

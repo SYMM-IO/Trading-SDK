@@ -390,19 +390,20 @@ A long open at 100% or more is allowed — the contract has no cap — but it le
 
 ### `getEstimatedPrice`
 
-Ask the solver what price an open or close would actually **fill at** — a read-only simulation of the trade (`GET /estimated-price`; nothing is submitted) → `{ estimatedPrice, estimatedPriceWithoutShadow? }`. Pass the order `quantity`, the side, whether it's an `"open"` or `"close"`, and the current **`markPrice`**. `position_type` is sent as `"long"` / `"short"`.
+Ask the solver what price an open or close would actually **fill at** — a read-only simulation of the trade (`GET /estimated-price`; nothing is submitted) → `{ estimatedPrice, estimatedPriceWithoutShadow?, estimatedPriceWithoutMovementAdjustment? }`. Pass the order `quantity`, the side, whether it's an `"open"` or `"close"`, and the current **`markPrice`**. `position_type` is sent as `"long"` / `"short"`.
 
 ```ts
 import { getEstimatedPrice, PositionType } from "@symmio/trading-core";
 
-const { estimatedPrice, estimatedPriceWithoutShadow } = await getEstimatedPrice(config, {
-  symbolId: 1,
-  quantity: "1000",
-  positionType: PositionType.LONG,
-  entry: "open",
-  markPrice, // the live mark — the SDK builds the solver's price limit
-  tolerance: 80, // optional; default and minimum 50
-});
+const { estimatedPrice, estimatedPriceWithoutShadow, estimatedPriceWithoutMovementAdjustment } =
+  await getEstimatedPrice(config, {
+    symbolId: 1,
+    quantity: "1000",
+    positionType: PositionType.LONG,
+    entry: "open",
+    markPrice, // the live mark — the SDK builds the solver's price limit
+    tolerance: 80, // optional; default and minimum 50
+  });
 ```
 
 **The price limit.** The solver reads the request price only as a limit: if the fill would be worse, it refuses to answer (error `3401`); otherwise it returns the same price however loose the limit is. So the SDK builds that limit from the mark: `markPrice` moved by `tolerance` percent in the direction the order trades — the same side rule as [`isValidSlippage`](#isvalidslippage):
@@ -425,6 +426,8 @@ An unusable input is rejected before any request: `INVALID_MARK_PRICE` when `mar
 `estimatedPrice` maps to the solver's shadow-inclusive `price`. Use it for every execution-price display and trading calculation, including price impact, slippage, PnL, fees, margin and submission. Its existing missing-price sentinel remains `"0"`.
 
 `estimatedPriceWithoutShadow` maps to `price_without_shadow` when the solver supplies a non-empty string. It is diagnostic data for an explanation or inspector, **not** an alternative execution price. Older solvers omit it; the SDK leaves it absent rather than filling in zero or copying `estimatedPrice`. Do not use it as a pricing fallback.
+
+`estimatedPriceWithoutMovementAdjustment` maps to `price_without_movement_adjustment` under the same rules: diagnostic data, present only when the solver supplies a non-empty string, never invented and never a pricing fallback. It is the execution price without the solver's temporary movement adjustment, so it equals `estimatedPrice` while no adjustment applies. The gap `estimatedPrice − estimatedPriceWithoutMovementAdjustment` is the part of the price that adjustment adds.
 
 The SDK inspector shows both prices and the signed percentage gap `(estimatedPrice − estimatedPriceWithoutShadow) / estimatedPriceWithoutShadow × 100` when both values are valid. A consumer's warning threshold, copy and presentation remain frontend policy.
 

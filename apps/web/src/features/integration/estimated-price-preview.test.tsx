@@ -72,6 +72,31 @@ test.each([undefined, null])("prepared estimate %s does not fall back to another
   expect(screen.queryByTestId("trade-estimated-price-without-shadow")).toBeNull();
 });
 
+test("open preview shows the paired no-movement-adjustment price from preparation", () => {
+  const view = render(
+    <EstimatedPricePreview
+      {...props}
+      entry="open"
+      preparedEstimate={{ price: "105", priceWithoutShadow: "100", priceWithoutMovementAdjustment: "103" }}
+    />,
+  );
+  expect(screen.getByTestId("trade-estimated-price-without-movement-adjustment").textContent).toContain("103");
+  expect(screen.getByTestId("trade-estimated-price").textContent).toContain("105.00");
+  view.rerender(<EstimatedPricePreview {...props} entry="open" preparedEstimate={{ price: "105" }} />);
+  expect(screen.queryByTestId("trade-estimated-price-without-movement-adjustment")).toBeNull();
+});
+
+test.each([undefined, null])("prepared estimate %s hides the no-movement-adjustment price", (price) => {
+  render(
+    <EstimatedPricePreview
+      {...props}
+      entry="open"
+      preparedEstimate={{ price, priceWithoutMovementAdjustment: "103" }}
+    />,
+  );
+  expect(screen.queryByTestId("trade-estimated-price-without-movement-adjustment")).toBeNull();
+});
+
 test("prepared no-shadow value disappears when the hook clears it", () => {
   const view = render(
     <EstimatedPricePreview {...props} entry="open" preparedEstimate={{ price: "105", priceWithoutShadow: "104" }} />,

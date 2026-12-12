@@ -88,6 +88,44 @@ describe("getEstimatedPrice", () => {
     });
   });
 
+  it.each(["open", "close"] as const)(
+    "returns the optional no-movement-adjustment price without replacing the %s fill",
+    async (entry) => {
+      estimatedPriceRequest.mockResolvedValue({
+        data: {
+          price: "2000.000000",
+          price_without_shadow: "1900.123457",
+          price_without_movement_adjustment: "1950.123457",
+        },
+      });
+
+      expect(await getEstimatedPrice(config, { ...OPEN_LONG, entry })).toEqual({
+        estimatedPrice: "2000.000000",
+        estimatedPriceWithoutShadow: "1900.123457",
+        estimatedPriceWithoutMovementAdjustment: "1950.123457",
+      });
+      expect(estimatedPriceRequest).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each([undefined, null, "", 1950])(
+    "does not invent a no-movement-adjustment price for %s",
+    async (priceWithoutMovementAdjustment) => {
+      estimatedPriceRequest.mockResolvedValue({
+        data: { price: "2000", price_without_movement_adjustment: priceWithoutMovementAdjustment },
+      });
+      expect(await getEstimatedPrice(config, OPEN_LONG)).toEqual({ estimatedPrice: "2000" });
+    },
+  );
+
+  it("does not substitute the no-movement-adjustment price when the primary price is unavailable", async () => {
+    estimatedPriceRequest.mockResolvedValue({ data: { price_without_movement_adjustment: "1950.123457" } });
+    expect(await getEstimatedPrice(config, OPEN_LONG)).toEqual({
+      estimatedPrice: "0",
+      estimatedPriceWithoutMovementAdjustment: "1950.123457",
+    });
+  });
+
   it("encodes short + close on the wire", async () => {
     estimatedPriceRequest.mockResolvedValue({ data: { price: "1" } });
     await getEstimatedPrice(config, {
