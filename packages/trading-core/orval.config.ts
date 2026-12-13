@@ -293,6 +293,15 @@ export default defineConfig({
   inventoryService: {
     input: {
       target: "https://inventory85.enigma.bz/openapi.json",
+      override: {
+        transformer: (spec) => {
+          const marketsPath = "/api/v1/markets";
+          delete spec.paths?.[`${marketsPath}/tvl`]?.get;
+          // Orval also emits unreferenced schemas, including this operation's response model.
+          delete spec.components?.schemas?.MarketTVLResponse;
+          return spec;
+        },
+      },
     },
     output: {
       clean: true,
