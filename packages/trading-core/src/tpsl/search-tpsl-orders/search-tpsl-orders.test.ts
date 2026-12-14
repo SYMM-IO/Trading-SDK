@@ -99,6 +99,39 @@ describe("searchTpSlOrders", () => {
     expect(body.conditional_order_type).toBe(TpSlSearchOrderType.SEND_QUOTE);
   });
 
+  it("sends `sub_account` when a SubAccount is given, so one request covers all of its Virtual Accounts", async () => {
+    const { config } = mockConfig();
+    const post = vi.spyOn(axios, "post").mockResolvedValue(okResponse({ data: [row()], count: 1 }));
+    const subAccount = "0x00000000000000000000000000000000000000c3" as const;
+
+    await searchTpSlOrders(config, { subAccount });
+
+    const body = recordedBody(post);
+    expect(body.sub_account).toBe(subAccount);
+    expect("party_a_address" in body).toBe(false);
+  });
+
+  it("sends both filters when a Virtual Account is narrowed within its SubAccount", async () => {
+    const { config } = mockConfig();
+    const post = vi.spyOn(axios, "post").mockResolvedValue(okResponse({ data: [], count: 0 }));
+    const subAccount = "0x00000000000000000000000000000000000000c3" as const;
+
+    await searchTpSlOrders(config, { account: TEST_USER, subAccount });
+
+    const body = recordedBody(post);
+    expect(body.party_a_address).toBe(TEST_USER);
+    expect(body.sub_account).toBe(subAccount);
+  });
+
+  it("omits `sub_account` entirely when no SubAccount is given", async () => {
+    const { config } = mockConfig();
+    const post = vi.spyOn(axios, "post").mockResolvedValue(okResponse({ data: [], count: 0 }));
+
+    await searchTpSlOrders(config, { account: TEST_USER });
+
+    expect("sub_account" in recordedBody(post)).toBe(false);
+  });
+
   it("filters to the live order states by default, so absence means `no live order`", async () => {
     const { config } = mockConfig();
     const post = vi.spyOn(axios, "post").mockResolvedValue(okResponse({ data: [], count: 0 }));
