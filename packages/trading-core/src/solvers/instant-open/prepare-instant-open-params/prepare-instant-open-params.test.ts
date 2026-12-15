@@ -194,6 +194,13 @@ describe("prepareInstantOpenParams", () => {
     );
   });
 
+  it("carries the submit timeoutMs into the returned InstantOpenParameters", async () => {
+    await expect(prepareInstantOpenParams(config, { ...PARAMS, timeoutMs: 12_000 })).resolves.toMatchObject({
+      timeoutMs: 12_000,
+    });
+    await expect(prepareInstantOpenParams(config, PARAMS)).resolves.toMatchObject({ timeoutMs: undefined });
+  });
+
   it("leaves solverId undefined when the caller omits it, so the chain default applies", async () => {
     const result = await prepareInstantOpenParams(config, PARAMS);
 
