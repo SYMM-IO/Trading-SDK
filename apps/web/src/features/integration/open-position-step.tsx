@@ -8,6 +8,7 @@ import { parseSlippage, slippageHint } from "@/lib/slippage";
 import type { FullBalanceFunding, MarketNotionalCap, SolverId } from "@symmio/trading-core";
 import {
   calculateTradeParams,
+  classifyInstantOpenSubmitError,
   isolationTypeForSide,
   PositionType,
   SubAccountIsolationType,
@@ -1188,6 +1189,7 @@ function SubmitStatus({
   }
   if (mutation.error) {
     const solver = solverErrorOf(mutation.error);
+    const outcomeUnknown = classifyInstantOpenSubmitError(mutation.error) === "unknown";
     return (
       <ResultError
         testId={`${idPrefix}-error`}
@@ -1201,6 +1203,11 @@ function SubmitStatus({
               <span className="text-muted-foreground text-xs">code: {solver.code}</span>
             ) : null}
             {solver?.detail ? <span className="text-muted-foreground text-xs">{solver.detail}</span> : null}
+            {outcomeUnknown ? (
+              <span className="text-muted-foreground text-xs" data-testid={`${idPrefix}-outcome-unknown`}>
+                The order may have been placed. Check your open positions before trying again.
+              </span>
+            ) : null}
           </span>
         }
       />

@@ -91,6 +91,7 @@ export async function submitRasaInstantOpen(
     // solver of the same kind can never be re-resolved onto the wrong endpoint.
     solverId: solver.id,
     sendQuote,
+    timeoutMs: parameters.timeoutMs,
   });
 
   const rfq = toRasaInstantOpen(response);

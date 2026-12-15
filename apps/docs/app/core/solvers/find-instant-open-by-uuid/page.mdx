@@ -1,0 +1,142 @@
+import { Callout } from "nextra/components";
+
+# findInstantOpenByUuid
+
+Find out what happened to an instant open when its submit reply never arrived — a timeout, a dropped connection, a network switch — that is, when [`classifyInstantOpenSubmitError`](../instant-open#submit-outcome--classifyinstantopensubmiterror) returns `"unknown"`. The solver may have accepted the open and even filled it; the reply was simply lost. `findInstantOpenByUuid` looks the open up by the `uuid` it was prepared with and tells you whether it is **pending** at the solver, **opened** on-chain, or **not found** up to a known time.
+
+```ts
+import { findInstantOpenByUuid, getMarketOrderDeadline, instantOpen } from "@symmio/trading-core";
+
+// Choose the uuid and deadline yourself and keep them: the SDK does not return
+// the ones it generates when you omit them.
+const uuid = crypto.randomUUID();
+const deadline = getMarketOrderDeadline(); // now + 300s, unix seconds
+try {
+  await instantOpen(config, { ...params, uuid, deadline });
+} catch (error) {
+  const found = await findInstantOpenByUuid(config, { partyA: params.subAccountAddress, uuid });
+  found.status; // "pending" | "opened" | "notFound"
+}
+```
+
+<Callout type="warning">
+  **Never send a new `instantOpen` because a reply was lost.** It signs a new order: one intended trade becomes two
+  positions. Keep the uuid, look the open up, and only tell the trader it failed once the lookup says so.
+</Callout>
+
+<Callout type="info">
+  **Pass your own `uuid`.** `instantOpen` / `prepareInstantOpen` generate a random uuid when you omit it and do not
+  return it, so an open sent without your own uuid cannot be looked up. Use a fresh `crypto.randomUUID()` for every
+  open; never reuse one.
+</Callout>
+
+## How it decides
+
+The uuid travels inside the signed `sendQuote` operation as its quote metadata (`buildQuoteMetadata(uuid)`), and the contract emits those bytes in the `SendQuote` event's `data`. The lookup reads two sources at the same time:
+
+| Source                                                                     | Finds the open while…                  | Result      |
+| -------------------------------------------------------------------------- | -------------------------------------- | ----------- |
+| Solver pending list ([`getInstantOpens`](../instant-open#getinstantopens)) | the solver still lists it for `partyA` | `"pending"` |
+| Events subgraph, `SendQuote` where `data` = the uuid's metadata            | it has reached the chain on `partyA`   | `"opened"`  |
+
+A `SendQuote` row counts only when its quote belongs to `partyA`: the sub-account itself, or a virtual account whose parent is `partyA`. The parent is read on-chain per address with `getVirtualAccount`, which keeps it after the virtual account is deleted, so an open whose position has since closed still counts. A reused or copied uuid on another account is ignored. An Enigma instant open sends, locks and opens the quote in **one atomic batch** that reverts as a whole, so a matching `SendQuote` event means the position was opened. When both sources still see the open (it has just filled), `"opened"` wins.
+
+Either source finding the open is enough, even if the other one failed. `"notFound"` is returned **only when both sources answered**. If a source fails or does not answer within `timeoutMs` and the other finds nothing, the failure is thrown — an unknown outcome is never reported as `"notFound"`. A row that matches the uuid but has no usable temporary id also throws, rather than being skipped.
+
+## Deciding that an open never landed
+
+The subgraph trails the chain, and an open can briefly be in neither place: gone from the solver's pending list, not yet indexed. So `"notFound"` carries `indexedThrough`, the block time the subgraph has indexed up to. Treat the open as never placed only once `indexedThrough` is past the open's deadline (plus a small margin); before that, keep polling.
+
+The deadline is the one you passed to `instantOpen`: its quote `deadline`, or `operationDeadline` when you set a smaller one. Compute it before submitting, as in the first example, and keep it with the uuid.
+
+```ts
+// `deadline` and `uuid` are the values passed to instantOpen above.
+const result = await findInstantOpenByUuid(config, { partyA: params.subAccountAddress, uuid });
+
+if (result.status === "notFound" && result.indexedThrough > deadline + 30n) {
+  // The open can no longer land: safe to say it was not placed.
+}
+```
+
+<Callout type="info">
+  The 30-second margin is a choice, not a protocol value. The subgraph gives no finality guarantee, so a chain
+  reorganization near the deadline is not covered.
+</Callout>
+
+## Parameters
+
+<Properties>
+  <Property name="chainId" type="number" optional>
+    Target chain id. Defaults to the config's `defaultChainId`. Selects the solver and the events subgraph, and is
+    folded into the query key.
+  </Property>
+  <Property name="solverId" type='"enigma"' optional>
+    Solver the open was sent to. Defaults to the chain's default solver, which must be an `enigma` solver — see
+    [Enigma-only](#enigma-only).
+  </Property>
+  <Property name="partyA" type="Address">
+    The sub-account the open was sent for (the open's `subAccountAddress`). The pending list is read for it, and a
+    `SendQuote` counts only when its `partyA` is this sub-account or one of its virtual accounts.
+  </Property>
+  <Property name="uuid" type="string">
+    The exact `uuid` passed to `prepareInstantOpen` / `instantOpen`. A blank value throws `INVALID_INSTANT_OPEN_UUID`
+    before any request, because the solver reports a missing uuid as an empty string.
+  </Property>
+  <Property name="appName" type="string" optional>
+    Optional `App-Name` header for the solver's pending-open list, as on `getInstantOpens`.
+  </Property>
+  <Property name="timeoutMs" type="number" optional default="10000">
+    How long each source (solver list, events subgraph, virtual-account read) may take before it counts as failed. A
+    non-positive value, or one above 2147483647, throws `INVALID_TIMEOUT`.
+  </Property>
+</Properties>
+
+## Returns
+
+`Promise<InstantOpenLookup>`, discriminated on `status`:
+
+<Properties>
+  <Property name='status: "pending"' type="InstantOpenLookupPending">
+    `tempQuoteId: number` — the solver-local id of the pending open (never `0`). Follow it with
+    [`getInstantOpenStatus`](../instant-open#getinstantopenstatus) or
+    [`getInstantOpenQuoteId`](../instant-open#getinstantopenquoteid).
+  </Property>
+  <Property name='status: "opened"' type="InstantOpenLookupOpened">
+    `quoteId: bigint` (on-chain quote id), `virtualAccount: Address` (the quote's on-chain `partyA`: a virtual account
+    of the sub-account, or the sub-account itself when it has no virtual-account isolation), `transactionHash: Hex`,
+    `blockTimestamp: bigint` (unix seconds).
+  </Property>
+  <Property name='status: "notFound"' type="InstantOpenLookupNotFound">
+    `indexedThrough: bigint` — the block time (unix seconds) the events subgraph has indexed up to. "Not found" means
+    "not seen up to this time".
+  </Property>
+</Properties>
+
+## Errors
+
+| Code                             | When                                                                                                                                     |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `INVALID_INSTANT_OPEN_UUID`      | `uuid` is blank. No request is made.                                                                                                     |
+| `INVALID_TIMEOUT`                | `timeoutMs` is not a positive number up to 2147483647 (the largest timer delay). No request is made.                                     |
+| `UNSUPPORTED_BY_SOLVER`          | The resolved solver is not an Enigma solver. No request is made.                                                                         |
+| `UNCONFIGURED_SUBGRAPH`          | The chain has no events subgraph configured — and the solver did not find the open.                                                      |
+| `INSTANT_OPEN_LOOKUP_TIMEOUT`    | A source did not answer within `timeoutMs` — and the other did not find the open.                                                        |
+| `INSTANT_OPEN_LOOKUP_UNRESOLVED` | The solver lists the open without a usable temporary id, or the first 20 `SendQuote` events with this uuid all belong to other accounts. |
+| `SUBGRAPH_QUERY_FAILED`          | The subgraph failed, returned errors, or did not report its indexed block — and the solver did not find the open.                        |
+| solver or RPC read errors        | The pending-list or virtual-account read failed — and the other source did not find the open.                                            |
+
+`INVALID_INSTANT_OPEN_UUID`, `INVALID_TIMEOUT`, `UNSUPPORTED_BY_SOLVER` and `UNCONFIGURED_SUBGRAPH` are setup errors: fix the call or the config. Treat every other error as "outcome still unknown": keep the order in a confirming state and try again.
+
+## Enigma-only
+
+Only Enigma solvers record the uuid on pending opens, so a Rasa target fails immediately with `UNSUPPORTED_BY_SOLVER`, before any network call.
+
+## Query options
+
+`findInstantOpenByUuidQueryOptions(config, options)` returns a TanStack query bag; `getFindInstantOpenByUuidQueryKey(options)` builds its key (chain, solver, partyA, uuid, appName and config key; `timeoutMs` does not change the answer, so it is not part of the key). There is **no default polling**: pass `query.refetchInterval` while the outcome is unknown and stop once the open is found or its deadline has been indexed. The React layer wraps this in [`useFindInstantOpenByUuid`](/react/solvers/instant-open#usefindinstantopenbyuuid).
+
+## Related
+
+- [Instant Open](../instant-open) — `instantOpen`, `prepareInstantOpen` and the `uuid` they sign.
+- [`getInstantOpens`](../instant-open#getinstantopens) — the solver's pending list on its own.
+- [`querySubgraph`](/core/subgraph) — the transport used for the events subgraph.

@@ -159,6 +159,15 @@ export const SOLVER_METHODS: readonly SolverMethodMeta[] = [
     summary: "The solver's fixed instant open and close fees.",
   },
   {
+    id: "method-findInstantOpenByUuid",
+    method: "findInstantOpenByUuid",
+    action: "useFindInstantOpenByUuid",
+    kind: "read",
+    section: "Enigma-only reads",
+    summary: "Where an instant open went after its submit reply was lost.",
+    aliases: ["uuid", "lost reply", "SendQuote", "pending open", "duplicate open"],
+  },
+  {
     id: "method-rasa-balanceInfo",
     method: "getSolverBalanceInfo",
     action: "useSolverBalanceInfo",
