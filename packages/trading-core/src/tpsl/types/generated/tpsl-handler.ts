@@ -110,6 +110,7 @@ export interface ConditionalOrderResponseSchema {
 
 export interface ConditionalOrderSearchRequestSchemaV3 {
   party_a_address?: string | null;
+  sub_account?: string | null;
   symbol_id?: number | null;
   state?: ConditionalOrdersState[] | null;
   order_type?: OrderType | null;

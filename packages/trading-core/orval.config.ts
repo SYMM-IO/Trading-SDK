@@ -196,6 +196,21 @@ export default defineConfig({
               modify_time: { type: "integer", title: "Modify Time" },
             },
           };
+          // The search request's `sub_account` filter (the orders' parent
+          // SubAccount) is not in this source spec. The staging handler's spec
+          // defines it, with a note that orders created before the SubAccount
+          // was stored match only once backfilled
+          // (https://tpsl-stage.enigma.bz/openapi.json, checked 2026-12-14).
+          // Add it when this source spec lacks it (`??=` leaves a published
+          // definition alone), so the generated request type carries it.
+          const searchRequest = schemas.ConditionalOrderSearchRequestSchemaV3;
+          if (searchRequest && !("$ref" in searchRequest)) {
+            searchRequest.properties ??= {};
+            searchRequest.properties.sub_account ??= {
+              anyOf: [{ type: "string" }, { type: "null" }],
+              title: "Sub Account",
+            };
+          }
           return spec;
         },
       },

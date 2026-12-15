@@ -25,6 +25,20 @@ describe("searchTpSlOrdersQueryKey", () => {
     expect(key).not.toEqual(otherKey);
   });
 
+  it("carries the SubAccount so two SubAccounts never share a cache entry", () => {
+    const first = searchTpSlOrdersQueryKey({
+      subAccount: "0x00000000000000000000000000000000000000c3",
+      configKey: "arbitrum",
+    });
+    const second = searchTpSlOrdersQueryKey({
+      subAccount: "0x00000000000000000000000000000000000000c4",
+      configKey: "arbitrum",
+    });
+
+    expect(first[1]).toMatchObject({ subAccount: "0x00000000000000000000000000000000000000c3" });
+    expect(first).not.toEqual(second);
+  });
+
   it("separates entries that differ only by filter, so a narrowed search cannot serve a broad one", () => {
     const broad = searchTpSlOrdersQueryKey({ account: TEST_USER, configKey: "arbitrum" });
     const narrow = searchTpSlOrdersQueryKey({ account: TEST_USER, symbolId: 4, configKey: "arbitrum" });
@@ -67,6 +81,12 @@ describe("searchTpSlOrdersQueryOptions", () => {
     /** A pool's order book: scoped by market, deliberately across every trader. */
     const scoped = searchTpSlOrdersQueryOptions(config, { symbolId: 1 });
     expect(scoped.enabled).toBe(true);
+
+    /** A SubAccount scopes it too: every Virtual Account under it. */
+    const subAccountScoped = searchTpSlOrdersQueryOptions(config, {
+      subAccount: "0x00000000000000000000000000000000000000c3",
+    });
+    expect(subAccountScoped.enabled).toBe(true);
 
     /** Still disabled with no scope at all, which would sweep the whole handler. */
     const unscoped = searchTpSlOrdersQueryOptions(config, {});
