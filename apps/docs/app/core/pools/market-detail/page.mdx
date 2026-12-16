@@ -77,7 +77,8 @@ A pool is addressed by its token **and** its deposit chain. Neither identifies a
   <Property name="delistReason" type="string | null">
     Why the pool was delisted, as free text written by an operator. It is not a code, so the wording varies between
     pools with the same cause: match known wordings yourself and show anything else as written. `null` when the backend
-    has no reason, including for a pool that is not delisted. Only this read returns it; catalogue rows do not.
+    has no reason. It can be set before `marketStatus` becomes `DELISTED`, while a delisting is in progress, so check
+    `marketStatus` before presenting the pool as delisted. Only this read returns it; catalogue rows do not.
   </Property>
   <Property name="maxLeverage" type="number">
     Maximum leverage, as a whole multiplier.

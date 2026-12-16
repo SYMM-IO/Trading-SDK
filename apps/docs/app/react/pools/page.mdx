@@ -1690,6 +1690,8 @@ Sides the backend reported nothing for are omitted, so an empty array means no i
 
 The same response carries the pool's **lock**: `isLocked` and `lockReasons` (a `MarketLockReason[]`). A lock pauses deposits only — trading, withdrawals and claims stay available — so surface it next to the status badge rather than as a lifecycle state, and gate the deposit flow on it. A reason this SDK release does not know arrives as `MarketLockReason.UNKNOWN`; it is still a lock. The catalogue row from `useListingMarkets` has the flag but not the reasons, so this is the read to explain a lock with.
 
+It also carries `delistReason`: why the pool was delisted, as free text written by an operator, or `null` when the backend has no reason. It can be set while a delisting is still in progress, so check that `marketStatus` is `DELISTED` before presenting the pool as delisted. Catalogue rows do not have it.
+
 ### Fetch only the visible tab
 
 Each table is a separate backend with its own latency and its own way of failing. Gate the hooks on the open tab so a tab nobody is looking at is not holding a request open:

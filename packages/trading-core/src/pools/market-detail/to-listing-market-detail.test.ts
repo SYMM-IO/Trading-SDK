@@ -144,4 +144,13 @@ describe("toListingMarketDetail", () => {
 
     expect(detail.delistReason).toBeNull();
   });
+
+  it("keeps a reason set before the pool's status becomes delisted", () => {
+    const detail = toListingMarketDetail(
+      makeRow({ market_status: MarketStatus.listed, delist_reason: "Low TVL detected" }),
+    );
+
+    expect(detail.marketStatus).toBe(ListingMarketStatus.LISTED);
+    expect(detail.delistReason).toBe("Low TVL detected");
+  });
 });
