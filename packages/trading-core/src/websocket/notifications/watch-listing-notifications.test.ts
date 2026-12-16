@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { normalizeListingNotification } from "./watch-listing-notifications";
 it("projects a listing deposit and ignores unrelated documents", () => {
   const frame = {
@@ -71,5 +71,122 @@ it.each([false, true])("reads a failure from nested details (JSON encoded: %s)",
     eventId: "retry-1",
     retryCount: 0,
     retryLimit: 3,
+  });
+});
+
+const REFUND_ID = "4f1c2a8e-0000-4000-8000-000000000001";
+const refundEvents = [
+  {
+    event: "refund_completed",
+    successful: true,
+    details: { refund_id: REFUND_ID, amount: "123450000", tx_hash: "0xrefund", status: "completed" },
+    expected: {
+      kind: "refund_completed",
+      successful: true,
+      refundId: REFUND_ID,
+      refundAmount: "123450000",
+      refundStatus: "completed",
+      refundTransactionHash: "0xrefund",
+    },
+  },
+  {
+    event: "refund_failed",
+    successful: false,
+    details: { refund_id: REFUND_ID, amount: "123450000", status: "failed" },
+    expected: {
+      kind: "refund_failed",
+      successful: false,
+      refundId: REFUND_ID,
+      refundAmount: "123450000",
+      refundStatus: "failed",
+    },
+  },
+  {
+    event: "refund_manual_review",
+    successful: false,
+    details: { refund_id: REFUND_ID, amount: "123450000", status: "manual_review" },
+    expected: {
+      kind: "refund_manual_review",
+      successful: false,
+      refundId: REFUND_ID,
+      refundAmount: "123450000",
+      refundStatus: "manual_review",
+    },
+  },
+] as const;
+
+describe.each(refundEvents)("$event", ({ event, successful, details, expected }) => {
+  it.each([false, true])("reads the refund outcome from details (JSON encoded: %s)", (encoded) => {
+    const result = normalizeListingNotification({
+      address: "0xowner",
+      app_name: "listing",
+      data: {
+        event,
+        market_id: "market-1",
+        token_contract_address: "0xToken",
+        deposit_chain: 1,
+        token_name: "Token",
+        token_ticker: "TKN",
+        token_decimal: 18,
+        successful,
+        details: encoded ? JSON.stringify(details) : details,
+      },
+    });
+    expect(result).toMatchObject({
+      ...expected,
+      account: "0xowner",
+      channel: "listing",
+      marketId: "market-1",
+      tokenContractAddress: "0xToken",
+      chainId: 1,
+      tokenName: "Token",
+      tokenTicker: "TKN",
+      tokenDecimal: 18,
+    });
+    if (!("refundTransactionHash" in expected)) expect(result?.refundTransactionHash).toBeUndefined();
+  });
+});
+
+describe("refund notification fields", () => {
+  it("prefers details over top-level values and falls back to top-level ones", () => {
+    expect(
+      normalizeListingNotification({
+        address: "owner",
+        app_name: "listing",
+        data: {
+          event: "refund_completed",
+          refund_id: "top-level-id",
+          amount: "1",
+          tx_hash: "0xtop",
+          status: "completed",
+          details: { refund_id: REFUND_ID, amount: "2" },
+        },
+      }),
+    ).toMatchObject({
+      refundId: REFUND_ID,
+      refundAmount: "2",
+      refundTransactionHash: "0xtop",
+      refundStatus: "completed",
+    });
+  });
+
+  it("sets refundStatus only for a known outcome", () => {
+    const result = normalizeListingNotification({
+      address: "owner",
+      app_name: "listing",
+      data: { event: "refund_failed", details: { refund_id: REFUND_ID, status: "exploded" } },
+    });
+    expect(result?.kind).toBe("refund_failed");
+    expect(result?.refundStatus).toBeUndefined();
+  });
+
+  it("still drops an unknown event", () => {
+    expect(
+      normalizeListingNotification({
+        address: "owner",
+        app_name: "listing",
+        data: { event: "refund_exploded", details: { refund_id: REFUND_ID, status: "completed" } },
+      }),
+    ).toBeUndefined();
   });
 });

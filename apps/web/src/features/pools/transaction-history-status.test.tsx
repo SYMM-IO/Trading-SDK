@@ -21,6 +21,7 @@ it.each(["public", "authenticated"])("renders deposit credit and legacy statuses
     [{ type: "withdraw", depositFinalized: false }, "success", "positive"],
     [{ status: "pending", depositFinalized: false }, "pending", "warning"],
     [{ status: "rejected", depositFinalized: false }, "rejected", "destructive"],
+    [{ status: "refunding", depositFinalized: false }, "refunding", "warning"],
     [{ status: "refund", depositFinalized: false }, "refund", "outline"],
     [{ status: "canceled", depositFinalized: false }, "canceled", "outline"],
   ] as const;

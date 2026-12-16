@@ -48,10 +48,12 @@ describe("position projection", () => {
       transferred: 0n,
       success: amount,
       rejected: 0n,
+      refunding: 0n,
       refund: 10n,
     });
     expect(waiting.depositedToken).toBe(amount);
-    expect(waiting.refundableToken).toBe(amount - 10n);
+    expect(waiting.refundableToken).toBe(0n);
+    expect(waiting.fullyRefunded).toBe(false);
     expect(waiting.availableLp).toBe(2n);
     for (const row of [
       deposit(amount),
@@ -82,7 +84,7 @@ describe("position projection", () => {
     expectTypeOf<ListingMarketDetail | null>().toExtend<CalculatePoolPositionParameters["detail"]>();
     expectTypeOf<CalculatePoolPositionParameters["deposits"]>().toEqualTypeOf<readonly UserTransaction[] | null>();
   });
-  it("adds wei exactly beyond Number precision and recognizes a full refund", () => {
+  it("adds wei exactly beyond Number precision and keeps a live cycle from reading as fully refunded", () => {
     const amount = 318605896839877136770n;
     const result = calculatePoolPosition({
       ...input,
@@ -93,7 +95,7 @@ describe("position projection", () => {
       ],
     });
     expect(result.depositedToken).toBe(318605896839877136771n);
-    expect(result.fullyRefunded).toBe(true);
+    expect(result.fullyRefunded).toBe(false);
     expect(result.refundableToken).toBe(0n);
     expect(
       calculatePoolPosition({
@@ -175,7 +177,8 @@ describe("position projection", () => {
       pendingDepositToken: 2n,
       rejectedDepositToken: 4n,
       refundedToken: 3n,
-      refundableToken: 2n,
+      refundingToken: 0n,
+      refundableToken: 4n,
       fullyRefunded: false,
     });
   });
@@ -184,5 +187,72 @@ describe("position projection", () => {
     expect(result.availableLp).toBeNull();
     expect(result.balanceUsd).toBeNull();
     expect(result.fullyRefunded).toBeNull();
+  });
+});
+describe("async refund lifecycle", () => {
+  const amount = 7n * wei;
+  it("refunds only the rejected rows of a relisted market, never its live cycle", () => {
+    const result = calculatePoolPosition({
+      ...input,
+      priceUsd: 2,
+      deposits: [deposit(amount, PoolTransactionStatus.REJECTED), deposit(3n * wei)],
+    });
+    expect(result).toMatchObject({
+      refundableToken: amount,
+      refundingToken: 0n,
+      refundableValueUsd: 14,
+      fullyRefunded: false,
+      uncreditedDepositToken: amount,
+    });
+  });
+  it("reports fully refunded once every rejected row is refunded and nothing is live", () => {
+    const result = calculatePoolPosition({
+      ...input,
+      deposits: [deposit(amount, PoolTransactionStatus.REFUND), deposit(wei, PoolTransactionStatus.REFUND)],
+    });
+    expect(result).toMatchObject({
+      refundedToken: amount + wei,
+      refundableToken: 0n,
+      refundingToken: 0n,
+      fullyRefunded: true,
+      uncreditedDepositToken: 0n,
+    });
+  });
+  it("does not report fully refunded while a new cycle holds a live deposit", () => {
+    for (const status of [
+      PoolTransactionStatus.SUCCESS,
+      PoolTransactionStatus.PENDING,
+      "transferred" as PoolTransactionStatus,
+    ]) {
+      const result = calculatePoolPosition({
+        ...input,
+        deposits: [deposit(amount, PoolTransactionStatus.REFUND), deposit(wei, status)],
+      });
+      expect(result).toMatchObject({ refundableToken: 0n, refundingToken: 0n, fullyRefunded: false });
+    }
+  });
+  it("moves an accepted refund out of refundable while its payment is in flight", () => {
+    const result = calculatePoolPosition({
+      ...input,
+      priceUsd: 2,
+      deposits: [deposit(amount, PoolTransactionStatus.REFUNDING), deposit(wei, PoolTransactionStatus.REFUND)],
+    });
+    expect(result).toMatchObject({
+      refundableToken: 0n,
+      refundingToken: amount,
+      refundableValueUsd: 0,
+      fullyRefunded: false,
+      uncreditedDepositToken: amount,
+    });
+    expect(result.depositHistory?.refunding).toBe(amount);
+  });
+  it("keeps refunding unknown when the history is incomplete", () => {
+    expect(
+      calculatePoolPosition({
+        ...input,
+        deposits: [deposit(amount, PoolTransactionStatus.REFUNDING)],
+        depositsComplete: false,
+      }).refundingToken,
+    ).toBeNull();
   });
 });

@@ -1215,7 +1215,7 @@ Every field is optional. The hook takes the core query options plus `config`.
 
 ## `useRefundMarket`
 
-Reclaim a deposit on a **rejected** market. The authed **write** for the rejected-market flow: the mutation POSTs the rejected `marketAddress`, its `depositChain`, and the `recipientAddress` to send the deposit to, and resolves to a `PoolRefundResult` carrying the transfer's transaction hash.
+Request a refund of the deposits on a **rejected** market. The authed **write** for the rejected-market flow: the mutation POSTs the rejected `marketAddress`, its `depositChain`, and the `recipientAddress` to send the deposit to, and resolves to a `PoolRefundResult` carrying the accepted request's `refundId`. The payment is sent later.
 
 ```tsx
 const refund = useRefundMarket();
@@ -1228,12 +1228,14 @@ refund.mutate({
 });
 ```
 
-Use it only for a market whose `marketStatus` is `REJECTED` (from [`useUserListingMarkets`](#useuserlistingmarkets)). On success the hook invalidates `getUserTransactions`, `getPoolTransactions` and `getUserListingMarkets`, so mounted views refetch.
+The market can have any `marketStatus`; offer it when [`usePoolPosition`](#composed-pool-reads)'s `refundableToken` is above zero. On success the hook invalidates `getUserTransactions`, `getPoolTransactions` and `getUserListingMarkets`, so mounted views refetch and show the deposits as `refunding`.
+
+Success means the refund was **accepted**, not paid. The outcome arrives later: the deposits become `refund` when paid, or `rejected` again when the payment fails. Watch it with [`useListingNotifications`](/react/notifications#uselistingnotifications) (`refund_completed`, `refund_failed`, `refund_manual_review`, matched by `refundId`) or read [`usePoolPosition`](#composed-pool-reads)'s `refundingToken`. See [`refundMarket`](/core/pools/refund#reading-the-outcome) for the lifecycle.
 
 <Callout type="info">
   **Enigma-only.** `mutate` rejects with `LISTING_NOT_CONFIGURED` off a chain with no listing backend, a bad or expired
-  token as a `REFUND_MARKET_FAILED` `401`, and a non-refundable market (not rejected, or already refunded) by the
-  service.
+  token as a `REFUND_MARKET_FAILED` `401`, and a market with nothing to refund (no rejected deposit, or already
+  refunded) by the service.
 </Callout>
 
 ## `useRetryListingInfo`

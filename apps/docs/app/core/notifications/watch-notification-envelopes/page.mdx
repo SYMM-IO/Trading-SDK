@@ -31,7 +31,7 @@ This API supports Enigma notification protocol only. It does not replay history,
 
 ## Listing events
 
-Use `watchListingNotifications(config, { subscriptions, onNotification })` for listing deposit and pool-creation events. Subscribe to the configured listing channel. The callback receives a `ListingNotification` with `kind`, `account`, and `channel`. Additional fields depend on what the service sends, including values nested in listing details.
+Use `watchListingNotifications(config, { subscriptions, onNotification })` for listing deposit, pool-creation and refund events. Subscribe to the configured listing channel. The callback receives a `ListingNotification` with `kind`, `account`, and `channel`. Additional fields depend on what the service sends, including values nested in listing details.
 
 | Optional fields                                                                                 | Meaning                                                                     |
 | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
@@ -41,5 +41,26 @@ Use `watchListingNotifications(config, { subscriptions, onNotification })` for l
 | `depositAmount1e18`, `depositedAmount1e18`, `minimumRequiredAmount1e18`, `listingFeeAmount1e18` | Per-deposit amount, deposited total, minimum and fee as 1e18-scaled strings |
 | `marketStatus`, `depositStatus`, `completedStep`, `statusCode`                                  | Listing progress                                                            |
 | `retryCount`, `retryLimit`, `errorCode`, `errorMessage`                                         | Retry and failure details                                                   |
+
+`kind` is one of `deposit_received`, `deposit_finalized`, `pool_created`, `pool_creation_failed`, `insufficient_deposit`, `refund_completed`, `refund_failed` or `refund_manual_review`.
+
+### Refund events
+
+The `refund_*` kinds report the outcome of a refund accepted by [`refundMarket`](/core/pools/refund). They carry the token and chain metadata above, `successful`, and these fields, read from the event's `details` first and then from the top level:
+
+| Field                   | Meaning                                                                                                 |
+| ----------------------- | ------------------------------------------------------------------------------------------------------- |
+| `refundId`              | The id `refundMarket` returned                                                                          |
+| `refundAmount`          | Refunded amount in the token's smallest raw units (its own `tokenDecimal`, not 18), as a decimal string |
+| `refundStatus`          | `"completed"`, `"failed"` or `"manual_review"`; omitted when the service sends any other value          |
+| `refundTransactionHash` | Hash of the refund payment; only `refund_completed` carries it                                          |
+
+| Kind                   | `successful` | Meaning                                                                    |
+| ---------------------- | ------------ | -------------------------------------------------------------------------- |
+| `refund_completed`     | `true`       | The payment was sent. The deposits are now `refund`.                       |
+| `refund_failed`        | `false`      | The payment failed. The deposits are `rejected` again and can be refunded. |
+| `refund_manual_review` | `false`      | The refund is held for operator review. No payment has been sent yet.      |
+
+The `refund*` fields are set only on these kinds.
 
 Unknown event kinds are ignored. Use `watchNotifications` for positions. The raw API above is for inspecting vendor documents.

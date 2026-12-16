@@ -60,13 +60,10 @@ describe("portfolio read eligibility and failures", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     catalog([market("Funded"), market("Empty", 0n), market("Refunded", wei, ListingMarketStatus.REJECTED)]);
+    // A refunded deposit is one row that moved rejected -> refunding -> refund.
     reads.deposits.mockResolvedValue({
-      items: [
-        deposit("Funded"),
-        deposit("Refunded", PoolTransactionStatus.REJECTED),
-        deposit("Refunded", PoolTransactionStatus.REFUND),
-      ],
-      count: 3,
+      items: [deposit("Funded"), deposit("Refunded", PoolTransactionStatus.REFUND)],
+      count: 2,
     });
     reads.reward.mockResolvedValue(0n);
     reads.detail.mockResolvedValue({});

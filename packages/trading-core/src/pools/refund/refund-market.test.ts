@@ -30,11 +30,11 @@ describe("refundMarket", () => {
     refundV2MarketRefundPost.mockReset();
   });
 
-  it("posts the mapped body with the bearer token and returns the tx hash", async () => {
+  it("posts the mapped body with the bearer token and returns the accepted refund id", async () => {
     const { config } = mockConfig();
-    refundV2MarketRefundPost.mockResolvedValue({ data: { tx_hash: "0xabc" } });
+    refundV2MarketRefundPost.mockResolvedValue({ status: 202, data: { refund_id: "refund-1" } });
 
-    await expect(refundMarket(config, { ...REQUIRED })).resolves.toEqual({ transactionHash: "0xabc" });
+    await expect(refundMarket(config, { ...REQUIRED })).resolves.toEqual({ refundId: "refund-1" });
 
     expect(refundV2MarketRefundPost).toHaveBeenCalledWith(
       {

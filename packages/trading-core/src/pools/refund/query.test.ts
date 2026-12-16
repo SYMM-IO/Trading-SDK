@@ -21,7 +21,7 @@ describe("refundMarketMutationOptions", () => {
     const { config } = mockConfig();
     const refundMarket = vi
       .spyOn(await import("./refund-market"), "refundMarket")
-      .mockResolvedValue({ transactionHash: "0xabc" });
+      .mockResolvedValue({ refundId: "refund-1" });
 
     await refundMarketMutationOptions(config).mutationFn(VARIABLES);
 

@@ -22,7 +22,9 @@ import { usePoolScope } from "./pool-scope";
  * ({@link usePoolScope}); it is only enabled when that market's `marketStatus` is
  * `REJECTED`. The deposit chain comes from the picked market; the recipient
  * defaults to the connected wallet and is editable. {@link useRefundMarket} POSTs
- * the refund and, on success, invalidates the user's transaction and pools views.
+ * the refund request and, once it is accepted, invalidates the user's transaction
+ * and pools views. The payment is sent later: the deposits show as `refunding`,
+ * then `refund` when paid (or `rejected` again when the payment fails).
  *
  * The bearer token comes from the shared {@link useListingAuth} session, so the
  * user signs in **once**. Enigma-only, mirroring the other Listing-session cards.
@@ -111,7 +113,8 @@ export function RefundCard() {
       ) : refund.isSuccess ? (
         <ResultSuccess testId="refund-success">
           <span className="text-foreground/80 text-xs">
-            Refund submitted. Tx: <span className="font-mono">{refund.data.transactionHash}</span>
+            Refund requested. The payment is sent later; your deposits show as refunding until it is paid. Refund id:{" "}
+            <span className="font-mono">{refund.data.refundId}</span>
           </span>
         </ResultSuccess>
       ) : (

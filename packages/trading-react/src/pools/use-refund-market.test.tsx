@@ -14,7 +14,7 @@ vi.mock("@symmio/trading-core", async (importOriginal) => {
 
 import { useRefundMarket } from "./use-refund-market";
 
-const RECEIPT = { transactionHash: "0xabc" };
+const RECEIPT = { refundId: "refund-1" };
 
 const VARIABLES = {
   accessToken: "eyJhbGc.header.sig",

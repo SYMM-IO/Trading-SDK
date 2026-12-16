@@ -82,7 +82,8 @@ describe("portfolio review regressions", () => {
       depositedToken: 5n * wei,
       currentDepositToken: 5n * wei,
       currentDepositUsd: 10,
-      refundableToken: 5n * wei,
+      // Only rejected deposits are refundable; a catalog-seeded live deposit is not.
+      refundableToken: 0n,
       depositHistory: { success: 5n * wei },
     });
     expect(
@@ -186,7 +187,7 @@ describe("portfolio review regressions", () => {
       tokenContractAddress: "Mint",
       depositedToken: 5n * wei,
       rejectedDepositToken: 2n * wei,
-      refundableToken: 7n * wei,
+      refundableToken: 2n * wei,
     });
   });
   it("does not merge two distinct exact Solana catalog identities", () => {

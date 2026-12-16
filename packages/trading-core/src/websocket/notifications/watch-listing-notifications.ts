@@ -7,8 +7,21 @@ const kinds = [
   "pool_created",
   "pool_creation_failed",
   "insufficient_deposit",
+  "refund_completed",
+  "refund_failed",
+  "refund_manual_review",
 ] as const;
-/** A listing lifecycle event emitted for the subscribed account. */
+const refundKinds: readonly string[] = ["refund_completed", "refund_failed", "refund_manual_review"];
+const refundStatuses = ["completed", "failed", "manual_review"] as const;
+/**
+ * A listing lifecycle event emitted for the subscribed account.
+ *
+ * The `refund_*` kinds report the outcome of an accepted `refundMarket` request:
+ * `refund_completed` (paid, with `refundTransactionHash`), `refund_failed` (the
+ * deposits are `rejected` again and can be refunded again) and
+ * `refund_manual_review` (held for the operator). Their `refund*` fields are set
+ * only on those kinds.
+ */
 export interface ListingNotification {
   kind: (typeof kinds)[number];
   account: string;
@@ -37,6 +50,14 @@ export interface ListingNotification {
   errorMessage?: string;
   statusCode?: number;
   completedStep?: string;
+  /** Id of the refund request, as returned by `refundMarket`. Set on `refund_*` kinds. */
+  refundId?: string;
+  /** Refunded amount in the token's smallest raw units (its own decimals, not 18), as a decimal string. Set on `refund_*` kinds. */
+  refundAmount?: string;
+  /** Refund outcome; set only when the service reports one of these values on a `refund_*` kind. */
+  refundStatus?: (typeof refundStatuses)[number];
+  /** Hash of the refund payment; only `refund_completed` carries it. */
+  refundTransactionHash?: string;
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -86,6 +107,11 @@ export function normalizeListingNotification(frame: EnigmaNotificationFrame): Li
       if (value != null) return value;
     }
   }
+  const isRefund = refundKinds.includes(kind);
+  function refundField(key: string): unknown {
+    return isRefund ? (details[key] ?? data[key]) : undefined;
+  }
+  const refundStatus = refundField("status");
   const time = numberField(field("modify_time", "sent_time", "timestamp") ?? frame.create_time ?? frame.timestamp);
   return {
     kind,
@@ -118,6 +144,10 @@ export function normalizeListingNotification(frame: EnigmaNotificationFrame): Li
     errorMessage: stringField(field("error_message", "errorMessage", "failure_message")),
     statusCode: numberField(field("status_code", "statusCode")),
     completedStep: stringField(field("completed_step", "completedStep")),
+    refundId: stringField(refundField("refund_id")),
+    refundAmount: stringField(refundField("amount")),
+    refundStatus: refundStatuses.find((status) => status === refundStatus),
+    refundTransactionHash: stringField(refundField("tx_hash")),
   };
 }
 /** Accounts and listing channels to observe and their normalized event callback. */

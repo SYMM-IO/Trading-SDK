@@ -154,6 +154,7 @@ export interface CalculateSymbolPriceRequest {
 export enum TransactionStatus {
   canceled = "canceled",
   rejected = "rejected",
+  refunding = "refunding",
   refund = "refund",
   success = "success",
   transferred = "transferred",
@@ -620,6 +621,7 @@ export enum UserReadableTransactionStatus {
   canceled = "canceled",
   pending = "pending",
   rejected = "rejected",
+  refunding = "refunding",
   refund = "refund",
   success = "success",
 }
@@ -728,7 +730,7 @@ export interface RefundRequestSchema {
 }
 
 export interface RefundResponseSchema {
-  tx_hash: string;
+  refund_id: string;
 }
 
 export interface RetryListingInfoResponseSchema {
