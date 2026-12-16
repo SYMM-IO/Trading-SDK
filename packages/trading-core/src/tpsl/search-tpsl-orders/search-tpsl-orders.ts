@@ -60,6 +60,22 @@ export type SearchTpSlOrdersParameters = Compute<
      * only pass it to a handler known to support it.
      */
     subAccount?: Address;
+    /**
+     * Quote ids whose orders to return: a row matches when its stored
+     * `quote_id` is any of them — an on-chain quote id, or the temporary
+     * (negative) id an instant open returned while its orders are not yet
+     * moved to the on-chain id. Sent as `quote_ids`. Combines with the other
+     * filters.
+     *
+     * An empty list matches nothing, so it returns an empty, complete page
+     * without a request. Every id must be a safe integer other than `0`.
+     *
+     * A handler build that does not serve this filter may ignore it and
+     * answer as if no filter were sent. Every row carries its `quote_id`, so
+     * a caller that cannot rule that out keeps only rows on the ids it asked
+     * for, and treats any other row as a sign the filter was not applied.
+     */
+    quoteIds?: readonly number[];
     /** Row states to include. Defaults to {@link TPSL_LIVE_ORDER_STATES}. */
     state?: readonly QuoteTpSlRowStateFilter[];
     /** Restrict to one market. */
@@ -107,6 +123,10 @@ export interface SearchTpSlOrdersReturnType {
    * Any search that carries `subAccount` is the exception: an order the
    * handler has not backfilled is missing from it even on a complete page.
    * Confirm a removal with an `account` search without `subAccount` instead.
+   * A `quoteIds` search has no backfill gap, but it matches the quote ids as
+   * the handler stores them: an order still filed under an instant open's
+   * temporary (negative) id is missing from a search by its on-chain id. Its
+   * absence proves nothing either.
    */
   isComplete: boolean;
 }
@@ -119,8 +139,9 @@ export interface SearchTpSlOrdersReturnType {
  * position's legs cost one call rather than one call per leg.
  *
  * Every filter is optional, including `account`. Pass one to read a single
- * account's orders, or `subAccount` to read every Virtual Account under a
- * SubAccount in one request; omit both to read **across accounts**, which is how a pool's
+ * account's orders, `subAccount` to read every Virtual Account under a
+ * SubAccount in one request, or `quoteIds` to read the orders of a known set
+ * of quotes; omit them all to read **across accounts**, which is how a pool's
  * order book is read — filter by `symbolId` and
  * `conditionalOrderType: "send_quote"` and the rows come back for every trader
  * on that market.
@@ -131,7 +152,8 @@ export interface SearchTpSlOrdersReturnType {
  * @param parameters - Optional account, filters and paging.
  * @returns The page's rows, the handler's count, and whether the page is complete.
  *
- * @throws {SymmError} when the chain has no `tpsl` config.
+ * @throws {SymmError} when the chain has no `tpsl` config, or a quote id is
+ *   not a safe integer other than `0`.
  * @throws {SymmApiError} when the HTTP request fails.
  *
  * @example
@@ -141,6 +163,9 @@ export interface SearchTpSlOrdersReturnType {
  *
  * // Every Virtual Account under a SubAccount, in one request.
  * const all = await searchTpSlOrders(config, { subAccount });
+ *
+ * // The live legs of known quotes, in one request.
+ * const legs = await searchTpSlOrders(config, { quoteIds: [101, 102, 103] });
  *
  * // A pool's pending trigger-to-open orders, across every trader.
  * const book = await searchTpSlOrders(config, {
@@ -155,6 +180,8 @@ export async function searchTpSlOrders(
 ): Promise<SearchTpSlOrdersReturnType> {
   const tpsl = resolveTpSlConfig(config, parameters.chainId);
   const size = parameters.size ?? DEFAULT_SEARCH_SIZE;
+  const quoteIds = parameters.quoteIds === undefined ? undefined : toQuoteIdFilter(parameters.quoteIds);
+  if (quoteIds?.length === 0) return { orders: [], count: 0, isComplete: true };
   const body: ConditionalOrderSearchRequestSchemaV3 = {
     /**
      * Omitted entirely when absent rather than sent as `undefined`: the handler
@@ -162,6 +189,7 @@ export async function searchTpSlOrders(
      */
     ...(parameters.account === undefined ? {} : { party_a_address: parameters.account }),
     ...(parameters.subAccount === undefined ? {} : { sub_account: parameters.subAccount }),
+    ...(quoteIds === undefined ? {} : { quote_ids: quoteIds }),
     state: [...(parameters.state ?? TPSL_LIVE_ORDER_STATES)],
     start: parameters.start ?? 0,
     size,
@@ -183,6 +211,24 @@ export async function searchTpSlOrders(
   } catch (err) {
     return rethrowTpSlError(err, { code: "SEARCH_TPSL_FAILED", baseURL: tpsl.url });
   }
+}
+
+/**
+ * Check and de-duplicate the quote-id filter. `0` is no quote: the handler
+ * rejects it on writes, and a lone `0` must not reach the handler as a filter
+ * it might drop.
+ */
+function toQuoteIdFilter(quoteIds: readonly number[]): number[] {
+  const unique = [...new Set(quoteIds)];
+  const invalid = unique.find((id) => !Number.isSafeInteger(id) || id === 0);
+  if (invalid !== undefined) {
+    throw new SymmError(
+      "validation",
+      "INVALID_TPSL_QUOTE_ID",
+      `Invalid quote id ${String(invalid)} in the search filter.`,
+    );
+  }
+  return unique;
 }
 
 /**

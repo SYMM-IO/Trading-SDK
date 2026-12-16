@@ -32,8 +32,9 @@ export type SearchTpSlOrdersQueryOptions = SymmioQueryOptions<
  * Build TanStack Query options for {@link searchTpSlOrders}.
  *
  * Disabled until the search is scoped by **something** — an `account`, a
- * `subAccount` or a `symbolId`. Each is a legitimate scope: an account reads one
- * Virtual Account's legs, a `subAccount` reads every Virtual Account under it, a
+ * `subAccount`, `quoteIds` or a `symbolId`. Each is a legitimate scope: an account reads one
+ * Virtual Account's legs, a `subAccount` reads every Virtual Account under it,
+ * `quoteIds` reads the orders of those quotes (an empty list reads nothing), a
  * `symbolId` reads one market's book across every trader. What stays disabled is
  * the unscoped case, which would sweep every order the handler holds.
  */
@@ -46,7 +47,10 @@ export function searchTpSlOrdersQueryOptions(
     queryKey: searchTpSlOrdersQueryKey({ ...options, configKey: config.getChainConfigKey(options.chainId) }),
     enabled:
       (options.query?.enabled ?? true) &&
-      (Boolean(options.account) || Boolean(options.subAccount) || options.symbolId !== undefined),
+      (Boolean(options.account) ||
+        Boolean(options.subAccount) ||
+        options.quoteIds !== undefined ||
+        options.symbolId !== undefined),
     queryFn: () => searchTpSlOrders(config, options),
   };
 }

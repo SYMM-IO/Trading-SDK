@@ -22,8 +22,9 @@ export type UseSearchTpSlOrdersReturnType = UseQueryResult<SearchTpSlOrdersRetur
  * Search conditional orders at the chain's TP/SL handler.
  *
  * Every filter is optional, including `account`. Pass one to read a single
- * account's TP/SL legs, or `subAccount` to read every Virtual Account under a
- * SubAccount in one request; **omit both** to read across accounts — which is how a
+ * account's TP/SL legs, `subAccount` to read every Virtual Account under a
+ * SubAccount in one request, or `quoteIds` to read the orders of known quotes;
+ * **omit them all** to read across accounts — which is how a
  * pool's order book is read: filter by `symbolId` and
  * `conditionalOrderType: "send_quote"` and you get every trader's pending
  * trigger-to-open orders on that market.

@@ -132,6 +132,56 @@ describe("searchTpSlOrders", () => {
     expect("sub_account" in recordedBody(post)).toBe(false);
   });
 
+  it("sends `quote_ids` when quote ids are given, de-duplicated, alongside the other filters", async () => {
+    const { config } = mockConfig();
+    const post = vi.spyOn(axios, "post").mockResolvedValue(okResponse({ data: [row()], count: 1 }));
+
+    await searchTpSlOrders(config, {
+      quoteIds: [16611, -7, 16611],
+      state: [ConditionalOrdersState.killed],
+    });
+
+    const body = recordedBody(post);
+    /** A temporary (negative) id is a valid stored id; the duplicate goes. */
+    expect(body.quote_ids).toEqual([16611, -7]);
+    expect(body.state).toEqual([ConditionalOrdersState.killed]);
+    expect("party_a_address" in body).toBe(false);
+    expect("sub_account" in body).toBe(false);
+  });
+
+  it("omits `quote_ids` entirely when no quote ids are given", async () => {
+    const { config } = mockConfig();
+    const post = vi.spyOn(axios, "post").mockResolvedValue(okResponse({ data: [], count: 0 }));
+
+    await searchTpSlOrders(config, { account: TEST_USER });
+
+    expect("quote_ids" in recordedBody(post)).toBe(false);
+  });
+
+  it("answers an empty quote-id list with an empty, complete page and sends no request", async () => {
+    const { config } = mockConfig();
+    const post = vi.spyOn(axios, "post");
+
+    /** An empty list must never reach the handler, which might read it as "no filter". */
+    const result = await searchTpSlOrders(config, { quoteIds: [] });
+
+    expect(post).not.toHaveBeenCalled();
+    expect(result).toEqual({ orders: [], count: 0, isComplete: true });
+  });
+
+  it.each([0, 1.5, Number.NaN, Number.MAX_SAFE_INTEGER + 1])(
+    "rejects the quote id %s before any request",
+    async (bad) => {
+      const { config } = mockConfig();
+      const post = vi.spyOn(axios, "post");
+
+      await expect(searchTpSlOrders(config, { quoteIds: [16611, bad] })).rejects.toMatchObject({
+        code: "INVALID_TPSL_QUOTE_ID",
+      });
+      expect(post).not.toHaveBeenCalled();
+    },
+  );
+
   it("filters to the live order states by default, so absence means `no live order`", async () => {
     const { config } = mockConfig();
     const post = vi.spyOn(axios, "post").mockResolvedValue(okResponse({ data: [], count: 0 }));

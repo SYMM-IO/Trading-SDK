@@ -1706,7 +1706,7 @@ const history = usePoolTradeHistory({ symbolId, query: { enabled: tab === "trade
 
 ### Limit orders are not protocol LIMIT orders
 
-The limit-orders tab is `useSearchTpSlOrders` with `conditionalOrderType: TpSlSearchOrderType.SEND_QUOTE` and **no** `account` or `subAccount` — that omission is what makes it pool-wide.
+The limit-orders tab is `useSearchTpSlOrders` with `conditionalOrderType: TpSlSearchOrderType.SEND_QUOTE` and **no** `account`, `subAccount` or `quoteIds` — that omission is what makes it pool-wide.
 
 A `send_quote` order opens a quote when a trigger fires, which is a different mechanism from a protocol LIMIT order. The lowcap solver declares `limitOrder: false` and can still have them, so do not gate this tab on that capability.
 

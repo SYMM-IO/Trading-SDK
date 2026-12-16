@@ -55,6 +55,18 @@ describe("useSearchTpSlOrders", () => {
     expect(options).toMatchObject({ subAccount, chainId: expect.any(Number) });
   });
 
+  it("forwards a quote-id filter to the core options untouched", async () => {
+    const { config } = createMockSymmioConfig();
+    mockOptions(vi.fn().mockResolvedValue(PAGE));
+    const quoteIds = [16611, -7];
+
+    const { result } = renderHookWithProviders(() => useSearchTpSlOrders({ config, quoteIds }));
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    const [, options] = searchTpSlOrdersQueryOptions.mock.calls[0] as [unknown, Record<string, unknown>];
+    expect(options).toMatchObject({ quoteIds, chainId: expect.any(Number) });
+  });
+
   it("takes no parameters at all and falls back to the provider's config — every filter is optional", async () => {
     mockOptions(vi.fn().mockResolvedValue(PAGE), false);
 
