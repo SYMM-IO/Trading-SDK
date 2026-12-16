@@ -2,7 +2,7 @@
 
 Cancel a live TP or SL order by its handler-issued `cohQuoteId`. Internally: resolves the handler URL + [DELETE signing spec](/core/tpsl/get-tpsl-delete-signing-spec), builds a [`TpSlDeleteMessage`](/core/tpsl/tpsl-delete-message) bound to the target `cohQuoteId` + side, signs it with the session-key wallet, and calls `DELETE /api/v5/` with `{ typedData, signature, signer }`.
 
-A resolved call establishes submission acceptance, not confirmed deletion. Check a complete live-order search through [`searchTpSlOrders`](/core/tpsl/search-tpsl-orders) before treating absence as removal. Notifications from [`watchTpSlNotifications`](/core/tpsl/watch-tpsl-notifications) can prompt reconciliation, but cannot identify which mutation completed or order successive changes.
+A resolved call establishes submission acceptance, not confirmed deletion. Check a complete live-order search through [`searchTpSlOrders`](/core/tpsl/search-tpsl-orders), by `account` and without `subAccount` or `quoteIds`, before treating absence as removal. Notifications from [`watchTpSlNotifications`](/core/tpsl/watch-tpsl-notifications) can prompt reconciliation, but cannot identify which mutation completed or order successive changes.
 
 ```ts
 import { deleteQuoteTpSl } from "@symmio/trading-core";
@@ -55,7 +55,7 @@ await deleteQuoteTpSl(config, {
 
 ## Mutation options
 
-Acceptance does not confirm deletion. Check a complete live-order search before interpreting absence as removal. A malformed response or transport failure can leave the outcome unknown; the action does not retry automatically. Notifications are useful refresh signals but cannot distinguish successive mutations without backend correlation/version metadata.
+Acceptance does not confirm deletion. Check a complete live-order search, by `account` and without `subAccount` or `quoteIds`, before interpreting absence as removal. A malformed response or transport failure can leave the outcome unknown; the action does not retry automatically. Notifications are useful refresh signals but cannot distinguish successive mutations without backend correlation/version metadata.
 
 ```ts
 import { deleteQuoteTpSlMutationOptions } from "@symmio/trading-core";

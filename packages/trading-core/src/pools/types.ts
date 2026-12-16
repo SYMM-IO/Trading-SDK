@@ -726,6 +726,14 @@ export interface ListingMarketDetail {
    * {@link MarketLockReason.UNKNOWN}.
    */
   lockReasons: MarketLockReason[];
+  /**
+   * Why the pool was delisted, as free text written by an operator — not a code,
+   * so wording varies between pools with the same cause. `null` when the backend
+   * has no reason. It can be set before {@link ListingMarketDetail.marketStatus}
+   * becomes `DELISTED`, while a delisting is in progress, so check the status
+   * before presenting the pool as delisted.
+   */
+  delistReason: string | null;
   /** Maximum leverage the market allows, as a whole multiplier. */
   maxLeverage: number;
   /** Share of revenue routed to token buybacks, as a percentage (`50` = 50%). */

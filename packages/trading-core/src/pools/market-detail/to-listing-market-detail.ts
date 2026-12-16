@@ -105,6 +105,7 @@ export function toListingMarketDetail(
     marketStatus: raw.market_status as unknown as ListingMarketStatus,
     isLocked: raw.is_locked ?? false,
     lockReasons: (raw.lock_reasons ?? []).map(toMarketLockReason),
+    delistReason: raw.delist_reason?.trim() || null,
     maxLeverage: raw.max_leverage,
     buybackRatio: raw.buyback_ratio ?? raw.buy_back_ratio,
     listingTime: raw.listing_time ?? null,

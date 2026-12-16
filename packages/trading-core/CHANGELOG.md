@@ -1,5 +1,27 @@
 # @symmio/trading-core
 
+## 4.15.0
+
+### Minor Changes
+
+- bb8441f: `ListingMarketDetail` gains `delistReason: string | null`: why a pool was delisted, as free text written by an operator. It is `null` when the backend sends no reason or a blank one. It is not a code, so wording varies between pools with the same cause. Only the detail read returns it, not catalogue rows. An object literal typed as `ListingMarketDetail` must now include it.
+
+## 4.14.0
+
+### Minor Changes
+
+- 9b511b6: `searchTpSlOrders` takes an optional `quoteIds: readonly bigint[]`, sent to the TP/SL handler as `quote_ids` (JSON integers): one request returns the orders of every listed quote, on-chain or temporary (negative) ids as the handler stores them. An empty list returns an empty, complete page without a request; a `0n` id, or one beyond `Number.MAX_SAFE_INTEGER` either way, throws `INVALID_TPSL_QUOTE_ID`. `searchTpSlOrdersQueryOptions` treats it as a scope (its key sorts and de-duplicates the ids), and `useSearchTpSlOrders` accepts and forwards it.
+
+  A handler build that does not serve the filter may ignore it, so a caller that cannot rule that out keeps only rows on the ids it asked for.
+
+- 3912c39: `searchTpSlOrders` takes an optional `subAccount`, sent to the TP/SL handler as `sub_account`: one request returns the orders on every Virtual Account under a SubAccount. `searchTpSlOrdersQueryOptions` treats it as a scope, like `account` and `symbolId`, and `useSearchTpSlOrders` accepts and forwards it.
+
+  Only use it against a handler that supports the filter: a handler that does not serve it may ignore the field and return every account's orders. Orders created before the handler stored the SubAccount match only after its backfill, so absence from any search that carries `subAccount` never proves an order is gone.
+
+### Patch Changes
+
+- 8544207: Remove the unused per-market TVL request and its types from the generated inventory client.
+
 ## 4.13.0
 
 ### Minor Changes
