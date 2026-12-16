@@ -129,4 +129,19 @@ describe("toListingMarketDetail", () => {
 
     expect(detail.lockReasons).toEqual([MarketLockReason.MANUAL, MarketLockReason.UNKNOWN]);
   });
+
+  it("reports a delisted pool's reason in the operator's own words", () => {
+    const detail = toListingMarketDetail(
+      makeRow({ market_status: MarketStatus.delisted, delist_reason: " Low TVL detected " }),
+    );
+
+    expect(detail.delistReason).toBe("Low TVL detected");
+    expect(detail.marketStatus).toBe(ListingMarketStatus.DELISTED);
+  });
+
+  it.each([undefined, null, "", "   "])("reports a missing delisting reason (%j) as null", (delist_reason) => {
+    const detail = toListingMarketDetail(makeRow({ market_status: MarketStatus.delisted, delist_reason }));
+
+    expect(detail.delistReason).toBeNull();
+  });
 });
