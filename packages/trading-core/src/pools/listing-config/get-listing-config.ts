@@ -24,7 +24,7 @@ export type GetListingConfigReturnType = ListingConfig;
  * reward share a create-listing flow needs.
  *
  * Mirrors the public {@link getListingMarkets} read: no auth, resolved through
- * `resolveListingService`. The three USDC figures come back as `bigint` at
+ * `resolveListingService`. The USDC figures come back as `bigint` at
  * `LISTING_VALUE_DECIMALS` (18); `supportedDepositChains` is the source of truth
  * for a deposit-chain picker. Enigma-only.
  *

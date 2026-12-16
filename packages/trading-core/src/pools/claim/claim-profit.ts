@@ -44,7 +44,9 @@ export type ClaimProfitParameters = Compute<
     /**
      * USDC to claim, as a raw integer at `LISTING_VALUE_DECIMALS` (18) — the same
      * scale `UserPoolProfit.claimableReward` is reported in. Must not exceed
-     * `UserPoolProfit.claimableReward`; the service rejects an over-claim.
+     * `UserPoolProfit.claimableReward`; the service rejects an over-claim. Where
+     * the service reports a claim minimum (`ListingConfig.minimumClaimUsdc`), it
+     * also rejects an amount below it.
      */
     amount: bigint;
   }
@@ -70,7 +72,7 @@ export type ClaimProfitReturnType = PoolClaimResult;
  * @param config - The SDK config.
  * @param parameters - The bearer token, USDC amount, market address, deposit chain, and destination sub-account.
  * @returns The claim receipt: status, amount claimed, claim id, and transfer transaction hash.
- * @throws {SymmApiError} `CLAIM_PROFIT_FAILED` when the endpoint request fails — including a `401` on a bad or expired token, and the service's rejections (e.g. an amount above the claimable reward, or the per-day claim cap), which surface with the service's message and status as-is.
+ * @throws {SymmApiError} `CLAIM_PROFIT_FAILED` when the endpoint request fails — including a `401` on a bad or expired token, and the service's rejections (e.g. an amount above the claimable reward or below the reported claim minimum, or the per-day claim cap), which surface with the service's message and status as-is.
  * @throws {SymmError} `LISTING_NOT_CONFIGURED` when the chain has no listing
  *   backend. Gate with `supportsListingService` to hide the claim flow instead.
  *

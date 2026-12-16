@@ -147,9 +147,10 @@ Every field is optional. The hook takes the core query options plus `config`.
 | `supportedDepositChains`        | `ListingDepositChain[]` | Deposit chains new listings may use — each `{ chainId, chainName, usdToken? }`. **The source of truth for a deposit-chain picker.** |
 | `rateLimits`                    | `ListingRateLimits`     | `{ marketConfigUpdatesPerDay, profitClaimsPerDay }` — rolling-24h client mutation limits.                                           |
 | `protocolRewardSharePercent`    | `number`                | Whole-percent of market revenue to the protocol before buyback/LP (`10` = `10%`). A plain number — do not descale.                  |
+| `minimumClaimUsdc`              | `bigint \| null`        | Inclusive minimum for one profit claim, USD at `LISTING_VALUE_DECIMALS` (18). `null` when the service does not report it.           |
 
 <Callout type="warning">
-  The three `*Usdc` figures are 18-decimal `bigint`s (USD) — descale with `formatUnits(value, LISTING_VALUE_DECIMALS)`
+  The `*Usdc` figures are 18-decimal `bigint`s (USD) — descale with `formatUnits(value, LISTING_VALUE_DECIMALS)`
   before formatting. `protocolRewardSharePercent` and the `rateLimits` counters are plain `number`s: render them
   directly. Each chain's optional `usdToken` is `{ address: string; decimals: number }` with **native token decimals**,
   not this 18-decimal listing scale. The hook preserves the core metadata unchanged; missing or null wire metadata
@@ -1105,14 +1106,14 @@ Pair it with [`useUserProfit`](#useuserprofit): its `claimableReward` is the cei
 
 ### Variables
 
-| Name                   | Type                    | Notes                                                                                            |
-| ---------------------- | ----------------------- | ------------------------------------------------------------------------------------------------ |
-| `accessToken`          | `string`                | **Required.** Bearer token from `useAuthenticateListing`. A bad or expired token yields a `401`. |
-| `tokenContractAddress` | `string`                | **Required.** The pool's token contract address — EVM (`0x…`) or Solana (base58).                |
-| `depositChain`         | `ListingDepositChainId` | **Required.** The pool's deposit chain — the market's `chainId` from the catalog.                |
-| `accountAddress`       | `string`                | **Required.** The sub-account address that receives the claimed USDC.                            |
-| `amount`               | `bigint`                | **Required.** USDC to claim, raw 18-decimal integer. Cap at the pool's `claimableReward`.        |
-| `chainId?`             | `number`                | Which deployment's listing backend to write to. Defaults to the connected chain.                 |
+| Name                   | Type                    | Notes                                                                                                                              |
+| ---------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `accessToken`          | `string`                | **Required.** Bearer token from `useAuthenticateListing`. A bad or expired token yields a `401`.                                   |
+| `tokenContractAddress` | `string`                | **Required.** The pool's token contract address — EVM (`0x…`) or Solana (base58).                                                  |
+| `depositChain`         | `ListingDepositChainId` | **Required.** The pool's deposit chain — the market's `chainId` from the catalog.                                                  |
+| `accountAddress`       | `string`                | **Required.** The sub-account address that receives the claimed USDC.                                                              |
+| `amount`               | `bigint`                | **Required.** USDC to claim, raw 18-decimal integer. Cap at the pool's `claimableReward`; not below a reported `minimumClaimUsdc`. |
+| `chainId?`             | `number`                | Which deployment's listing backend to write to. Defaults to the connected chain.                                                   |
 
 ### Return type
 
@@ -1121,9 +1122,9 @@ Pair it with [`useUserProfit`](#useuserprofit): its `claimableReward` is the cei
 <Callout type="info">
   **Enigma-only**, like the rest of Pools. `mutate` rejects with `LISTING_NOT_CONFIGURED` off a chain with no listing
   backend, and a bad or expired token comes back as a `CLAIM_PROFIT_FAILED` `401`. An amount above the pool's
-  `claimableReward`, or exceeding the per-day claim cap, is rejected by the service, so cap it client-side. Gate the
-  entry point with [`useSupportsListingService`](#gate-the-feature-first), and re-run `useAuthenticateListing` on a
-  `401`.
+  `claimableReward`, below the [`minimumClaimUsdc`](#uselistingconfig) the service reports, or exceeding the per-day
+  claim cap, is rejected by the service, so check it client-side. Gate the entry point with
+  [`useSupportsListingService`](#gate-the-feature-first), and re-run `useAuthenticateListing` on a `401`.
 </Callout>
 
 ## `useClaimHistory`

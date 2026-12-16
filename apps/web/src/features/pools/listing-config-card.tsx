@@ -11,7 +11,8 @@ import { formatListingUsd } from "./format-listing-value";
 /**
  * Listing config — the public client configuration a user must see **before**
  * creating a pool: the recommended and minimum initial deposits, the listing
- * fee, the protocol reward share, the per-day rate limits, and the deposit
+ * fee, the protocol reward share, the per-day rate limits, the per-claim
+ * minimum (when the service reports one), and the deposit
  * chains new listings may use, including their USD quote-token addresses and
  * native decimals when the service supplies them.
  *
@@ -33,7 +34,7 @@ export function ListingConfigCard() {
       testId="method-getListingConfig"
       name="getListingConfig"
       mutability="view"
-      description="Listing config — the deposit guidance, listing fee, rate limits, reward share, and supported deposit chains to read before creating a pool. Public, Enigma-only."
+      description="Listing config — the deposit guidance, listing fee, rate limits, claim minimum, reward share, and supported deposit chains to read before creating a pool. Public, Enigma-only."
     >
       {!enigmaActive ? (
         <ResultNote testId="listing-config-gate">Switch to Enigma (Arbitrum) to load the listing config.</ResultNote>
@@ -130,6 +131,13 @@ export function ListingConfigCard() {
               }
               hint="Claim rate limit"
               testId="listing-config-profit-claims"
+            />
+            <Stat
+              size="sm"
+              label="Claim minimum"
+              value={data.minimumClaimUsdc == null ? "Not reported" : formatListingUsd(data.minimumClaimUsdc)}
+              hint="Per-claim minimum"
+              testId="listing-config-claim-minimum"
             />
           </div>
         </div>
