@@ -68,13 +68,13 @@ A deposit on a rejected listing moves `rejected` → `refunding` → `refund`, o
 
 | Field              | Formula                                                                                   |
 | ------------------ | ----------------------------------------------------------------------------------------- |
-| refundableToken    | `rejected` — what a [`refundMarket`](/core/pools/refund) request would pay out now        |
+| refundableToken    | `rejected` — what a [`refundMarket`](/core/pools/refund) request covers now, before fees  |
 | refundingToken     | `refunding` — accepted refunds whose payment is in flight                                 |
 | refundedToken      | `refund` — already paid                                                                   |
 | fullyRefunded      | `refund > 0`, and `rejected`, `refunding` and `pending + success + transferred` are all 0 |
 | refundableValueUsd | `refundableToken × priceUsd`                                                              |
 
-A refund pays out only rejected deposits. When a market is relisted, its new cycle's `pending`, `success` and `transferred` deposits are not refundable, and they keep `fullyRefunded` false even after every old rejected deposit is refunded. All of these fields are null when the history is incomplete.
+A refund covers only rejected deposits; the service may deduct an unsettled listing fee from the payment. When a market is relisted, its new cycle's `pending`, `success` and `transferred` deposits are not refundable, and they keep `fullyRefunded` false even after every old rejected deposit is refunded. All of these fields are null when the history is incomplete.
 
 ```ts
 import { calculatePoolPosition, type PoolDepositHistory } from "@symmio/trading-core";

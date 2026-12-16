@@ -231,7 +231,7 @@ export const POOLS_CARDS: readonly SearchCardMeta[] = [
     title: "refundMarket",
     kind: "write",
     section: "Your position in a pool",
-    summary: "Reclaim your deposit on a rejected pool.",
+    summary: "Reclaim your rejected deposits on a pool.",
     keywords: ["useRefundMarket", "Refund", "rejected"],
   },
   {

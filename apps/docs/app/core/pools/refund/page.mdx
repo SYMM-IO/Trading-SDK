@@ -112,6 +112,17 @@ await mutateAsync({ accessToken, marketAddress, depositChain, recipientAddress }
 - `LISTING_NOT_CONFIGURED` — a `SymmError` (`kind: "config"`) when the chain has no `listing` backend configured. Gate with `supportsListingService` to hide the refund action instead of erroring.
 - `REFUND_MARKET_FAILED` — the request itself failed. Any axios failure becomes a `SymmApiError` carrying `status`, `statusText`, `responseData`, `url` and `method`; a non-axios throw becomes a plain `SymmError` (`kind: "api"`). A **`401`** means the `accessToken` was missing, malformed, or expired; the service also rejects a market with nothing to refund (e.g. no rejected deposit, or already refunded) — each surfaces with the service's message and status as-is.
 
+Several refusals share status `409`, so read `error_code` in `responseData`:
+
+| Status / `error_code` | Meaning                                                                                               |
+| --------------------- | ----------------------------------------------------------------------------------------------------- |
+| `409` / `54`          | A refund of these deposits is already in progress. Treat it as accepted, for example after a timeout. |
+| `409` / `51`          | Refunds are paused.                                                                                   |
+| `409` / `63`          | A deposit is still being transferred. Try again in about a minute.                                    |
+| `409` / `55`          | The market's listing fee is under review. Contact support.                                            |
+| `400` / `62`          | `recipientAddress` is not an address on the deposit chain.                                            |
+| `400` / `31`          | Nothing is left to refund after fees.                                                                 |
+
 ## Related
 
 - [`getUserListingMarkets`](/core/pools/get-user-listing-markets) — surfaces the user's markets and their `marketStatus`, including `REJECTED`.

@@ -1215,15 +1215,15 @@ Every field is optional. The hook takes the core query options plus `config`.
 
 ## `useRefundMarket`
 
-Request a refund of the deposits on a **rejected** market. The authed **write** for the rejected-market flow: the mutation POSTs the rejected `marketAddress`, its `depositChain`, and the `recipientAddress` to send the deposit to, and resolves to a `PoolRefundResult` carrying the accepted request's `refundId`. The payment is sent later.
+Request a refund of the wallet's **rejected deposits** on a market. An authed **write**: the mutation POSTs the `marketAddress`, its `depositChain`, and the `recipientAddress` to send the deposit to, and resolves to a `PoolRefundResult` carrying the accepted request's `refundId`. The payment is sent later.
 
 ```tsx
 const refund = useRefundMarket();
 
 refund.mutate({
   accessToken, // from useAuthenticateListing
-  marketAddress: rejectedMarket.contractAddress,
-  depositChain: rejectedMarket.chainId,
+  marketAddress: market.contractAddress,
+  depositChain: market.chainId,
   recipientAddress: account.address,
 });
 ```

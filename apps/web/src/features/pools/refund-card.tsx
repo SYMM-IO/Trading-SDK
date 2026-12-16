@@ -2,7 +2,6 @@
 
 import { Field } from "@/components/field";
 import { ResultError, ResultNote, ResultSuccess } from "@/components/result";
-import { ListingMarketStatus } from "@symmio/trading-core";
 import { useRefundMarket } from "@symmio/trading-react";
 import { Button } from "@symmio/ui/components/button";
 import { Input } from "@symmio/ui/components/input";
@@ -16,12 +15,12 @@ import { useListingAuth } from "./listing-auth-context";
 import { usePoolScope } from "./pool-scope";
 
 /**
- * Refund — reclaim a deposit on a **rejected** market.
+ * Refund — reclaim the rejected deposits on a market.
  *
  * Operates on the market picked in the section's shared picker
- * ({@link usePoolScope}); it is only enabled when that market's `marketStatus` is
- * `REJECTED`. The deposit chain comes from the picked market; the recipient
- * defaults to the connected wallet and is editable. {@link useRefundMarket} POSTs
+ * ({@link usePoolScope}), whatever its `marketStatus`: a listed market can still
+ * hold an older rejected deposit, and the service refuses a market with nothing
+ * to refund. The deposit chain comes from the picked market; the recipient defaults to the connected wallet and is editable. {@link useRefundMarket} POSTs
  * the refund request and, once it is accepted, invalidates the user's transaction
  * and pools views. The payment is sent later: the deposits show as `refunding`,
  * then `refund` when paid (or `rejected` again when the payment fails).
@@ -41,11 +40,10 @@ export function RefundCard() {
 
   const signedIn = accessToken !== null;
   const depositChain = market?.chainId;
-  const isRejected = market?.marketStatus === ListingMarketStatus.REJECTED;
 
   const recipient = recipientInput.trim() === "" ? (connectedAddress ?? "") : recipientInput.trim();
   const recipientValid = isAddress(recipient);
-  const formReady = selectedContractAddress.length > 0 && isRejected && depositChain !== undefined && recipientValid;
+  const formReady = selectedContractAddress.length > 0 && depositChain !== undefined && recipientValid;
   const disabled = !enigmaActive || isSigningIn || refund.isPending || (signedIn && !formReady);
 
   function onSubmit() {
@@ -63,19 +61,17 @@ export function RefundCard() {
   }
 
   const recipientHint = !signedIn
-    ? "Sign in and pick a rejected pool to refund its deposit."
+    ? "Sign in and pick a pool to refund your rejected deposits on it."
     : selectedContractAddress.length === 0
       ? "Pick a pool above."
-      : !isRejected
-        ? "Refund applies only to a rejected market. This one is not rejected."
-        : "Where the refunded deposit is sent. Defaults to your connected wallet.";
+      : "Where the refunded deposit is sent. Defaults to your connected wallet.";
 
   return (
     <MethodCard
       testId="method-refundMarket"
       name="refundMarket"
       mutability="nonpayable"
-      description="Refund — reclaim your deposit on a rejected market. Sign in once, pick a rejected pool above, choose where to send the refund. Enigma-only."
+      description="Refund — reclaim your rejected deposits on a market. Sign in once, pick a pool above, choose where to send the refund. Enigma-only."
     >
       <Field label="recipient_address (send to)" htmlFor="refund-recipient" hint={recipientHint}>
         <Input
@@ -107,7 +103,7 @@ export function RefundCard() {
       </Button>
 
       {!enigmaActive ? (
-        <ResultNote testId="refund-gate">Switch to Enigma (Arbitrum) to refund a rejected market.</ResultNote>
+        <ResultNote testId="refund-gate">Switch to Enigma (Arbitrum) to refund rejected deposits.</ResultNote>
       ) : refund.error ? (
         <ResultError kind={refund.error.kind} message={refund.error.message} testId="refund-error" />
       ) : refund.isSuccess ? (
@@ -120,8 +116,8 @@ export function RefundCard() {
       ) : (
         <ResultNote testId="refund-idle">
           {signedIn
-            ? "Pick a rejected pool above and choose where to send the refunded deposit."
-            : "Sign in to refund a rejected market's deposit."}
+            ? "Pick a pool above and choose where to send the refunded deposits."
+            : "Sign in to refund your rejected deposits."}
         </ResultNote>
       )}
     </MethodCard>

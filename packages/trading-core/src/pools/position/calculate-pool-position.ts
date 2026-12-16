@@ -15,7 +15,7 @@ export interface PoolDepositHistory {
   pending: bigint;
   transferred: bigint;
   success: bigint;
-  /** Deposits on a rejected listing that are not refunded yet; these are what a refund pays out. */
+  /** Deposits on a rejected listing that are not refunded yet; these are what a refund covers. */
   rejected: bigint;
   /** Rejected deposits whose refund was accepted and whose payment is in flight. */
   refunding: bigint;
@@ -64,7 +64,7 @@ export interface PoolPositionData {
   pendingDepositToken: bigint | null;
   rejectedDepositToken: bigint | null;
   refundedToken: bigint | null;
-  /** Rejected deposits a refund request would pay out now: the `rejected` bucket. A new listing cycle's deposits are never refundable. */
+  /** Rejected deposits a refund request covers now, before any listing fee the service deducts: the `rejected` bucket. A new listing cycle's deposits are never refundable. */
   refundableToken: bigint | null;
   /** Rejected deposits whose refund was accepted and whose payment is in flight: the `refunding` bucket. */
   refundingToken: bigint | null;
