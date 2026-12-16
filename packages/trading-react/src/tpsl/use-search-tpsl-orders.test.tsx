@@ -58,7 +58,7 @@ describe("useSearchTpSlOrders", () => {
   it("forwards a quote-id filter to the core options untouched", async () => {
     const { config } = createMockSymmioConfig();
     mockOptions(vi.fn().mockResolvedValue(PAGE));
-    const quoteIds = [16611, -7];
+    const quoteIds = [16611n, -7n];
 
     const { result } = renderHookWithProviders(() => useSearchTpSlOrders({ config, quoteIds }));
 

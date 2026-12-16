@@ -22,7 +22,9 @@ import {
  * the search filter keeps "absent from the result" equivalent to "no live
  * order", which is what makes a cancel confirmable from a search response —
  * for an `account` search. Any search that carries `subAccount` can miss an
- * order the handler has not backfilled, so its absence proves nothing.
+ * order the handler has not backfilled, and one that carries `quoteIds` can
+ * miss an order still filed under a temporary id, so their absence proves
+ * nothing.
  */
 export const TPSL_LIVE_ORDER_STATES = [
   ConditionalOrdersState.pending,
@@ -68,14 +70,16 @@ export type SearchTpSlOrdersParameters = Compute<
      * filters.
      *
      * An empty list matches nothing, so it returns an empty, complete page
-     * without a request. Every id must be a safe integer other than `0`.
+     * without a request. Every id must be non-zero and within
+     * `Number.MAX_SAFE_INTEGER` either way: the handler takes JSON integers.
+     * The handler's API spec states that ids match as stored.
      *
      * A handler build that does not serve this filter may ignore it and
      * answer as if no filter were sent. Every row carries its `quote_id`, so
      * a caller that cannot rule that out keeps only rows on the ids it asked
      * for, and treats any other row as a sign the filter was not applied.
      */
-    quoteIds?: readonly number[];
+    quoteIds?: readonly bigint[];
     /** Row states to include. Defaults to {@link TPSL_LIVE_ORDER_STATES}. */
     state?: readonly QuoteTpSlRowStateFilter[];
     /** Restrict to one market. */
@@ -122,7 +126,8 @@ export interface SearchTpSlOrdersReturnType {
    *
    * Any search that carries `subAccount` is the exception: an order the
    * handler has not backfilled is missing from it even on a complete page.
-   * Confirm a removal with an `account` search without `subAccount` instead.
+   * Confirm a removal with an `account` search without `subAccount` or
+   * `quoteIds` instead.
    * A `quoteIds` search has no backfill gap, but it matches the quote ids as
    * the handler stores them: an order still filed under an instant open's
    * temporary (negative) id is missing from a search by its on-chain id. Its
@@ -153,7 +158,7 @@ export interface SearchTpSlOrdersReturnType {
  * @returns The page's rows, the handler's count, and whether the page is complete.
  *
  * @throws {SymmError} when the chain has no `tpsl` config, or a quote id is
- *   not a safe integer other than `0`.
+ *   `0n` or beyond `Number.MAX_SAFE_INTEGER` either way.
  * @throws {SymmApiError} when the HTTP request fails.
  *
  * @example
@@ -165,7 +170,7 @@ export interface SearchTpSlOrdersReturnType {
  * const all = await searchTpSlOrders(config, { subAccount });
  *
  * // The live legs of known quotes, in one request.
- * const legs = await searchTpSlOrders(config, { quoteIds: [101, 102, 103] });
+ * const legs = await searchTpSlOrders(config, { quoteIds: [101n, 102n, 103n] });
  *
  * // A pool's pending trigger-to-open orders, across every trader.
  * const book = await searchTpSlOrders(config, {
@@ -214,13 +219,15 @@ export async function searchTpSlOrders(
 }
 
 /**
- * Check and de-duplicate the quote-id filter. `0` is no quote: the handler
- * rejects it on writes, and a lone `0` must not reach the handler as a filter
- * it might drop.
+ * Check, de-duplicate and convert the quote-id filter to the handler's JSON
+ * integers. `0n` is no quote: the handler rejects it on writes, and a lone `0`
+ * must not reach the handler as a filter it might drop. An id beyond
+ * `Number.MAX_SAFE_INTEGER` cannot be sent without losing digits, so it throws.
  */
-function toQuoteIdFilter(quoteIds: readonly number[]): number[] {
+function toQuoteIdFilter(quoteIds: readonly bigint[]): number[] {
   const unique = [...new Set(quoteIds)];
-  const invalid = unique.find((id) => !Number.isSafeInteger(id) || id === 0);
+  const max = BigInt(Number.MAX_SAFE_INTEGER);
+  const invalid = unique.find((id) => id === 0n || id > max || id < -max);
   if (invalid !== undefined) {
     throw new SymmError(
       "validation",
@@ -228,7 +235,7 @@ function toQuoteIdFilter(quoteIds: readonly number[]): number[] {
       `Invalid quote id ${String(invalid)} in the search filter.`,
     );
   }
-  return unique;
+  return unique.map(Number);
 }
 
 /**

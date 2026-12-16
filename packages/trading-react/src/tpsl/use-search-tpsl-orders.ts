@@ -30,8 +30,10 @@ export type UseSearchTpSlOrdersReturnType = UseQueryResult<SearchTpSlOrdersRetur
  * trigger-to-open orders on that market.
  *
  * `isComplete` is the field to trust when deciding whether an absent order is
- * really gone (from an `account` search without `subAccount` — any search that
- * carries `subAccount` can miss orders the handler has not backfilled); `count`
+ * really gone (from an `account` search without `subAccount` or `quoteIds` —
+ * any search that carries `subAccount` can miss orders the handler has not
+ * backfilled, and a `quoteIds` search misses orders still filed under a
+ * temporary id); `count`
  * is advisory. Errors are normalized to
  * {@link SymmioRequestError}.
  *

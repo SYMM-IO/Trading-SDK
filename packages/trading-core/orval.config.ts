@@ -212,7 +212,8 @@ export default defineConfig({
             };
             // Same for `quote_ids`: orders on any of the listed quote ids, as
             // stored (on-chain ids, or temporary negative ids not yet moved).
-            // Defined by the staging handler's spec (checked 2026-12-15).
+            // Defined by the staging handler's spec
+            // (https://tpsl-stage.enigma.bz/openapi.json, checked 2026-12-15).
             searchRequest.properties.quote_ids ??= {
               anyOf: [{ type: "array", items: { type: "integer" } }, { type: "null" }],
               title: "Quote Ids",

@@ -6,7 +6,7 @@ Search conditional orders at the TP/SL handler.
 
 Hits `POST /api/v5/search/`. Where [`getQuoteTpSl`](/core/tpsl/get-quote-tpsl) reads a single quote, this returns every matching order in one request — so a merged position's legs cost one call rather than one call per leg.
 
-Every filter is optional, **including `account`**. Pass one to read a single account's legs; omit it (and `subAccount`) to read _across_ accounts, which is how a pool's order book is read: filter by `symbolId` and `conditionalOrderType` and the rows come back for every trader on that market. The handler files conditional orders under the Virtual Account that owns them, so that is what `account` takes when you do pass it. To read every Virtual Account under a SubAccount at once, pass `subAccount` instead — see [One request per SubAccount](#one-request-per-subaccount). To read the orders of a known set of quotes, pass `quoteIds` — see [One request for a set of quotes](#one-request-for-a-set-of-quotes).
+Every filter is optional, **including `account`**. Pass one to read a single account's legs; omit it (and `subAccount` and `quoteIds`) to read _across_ accounts, which is how a pool's order book is read: filter by `symbolId` and `conditionalOrderType` and the rows come back for every trader on that market. The handler files conditional orders under the Virtual Account that owns them, so that is what `account` takes when you do pass it. To read every Virtual Account under a SubAccount at once, pass `subAccount` instead — see [One request per SubAccount](#one-request-per-subaccount). To read the orders of a known set of quotes, pass `quoteIds` — see [One request for a set of quotes](#one-request-for-a-set-of-quotes).
 
 ```ts
 import { searchTpSlOrders } from "@symmio/trading-core";
@@ -27,11 +27,11 @@ const { orders, isComplete } = await searchTpSlOrders(config, {
     `account` to narrow to one of its Virtual Accounts. See [One request per SubAccount](#one-request-per-subaccount)
     for its two caveats.
   </Property>
-  <Property name="quoteIds" type="readonly number[]" optional>
+  <Property name="quoteIds" type="readonly bigint[]" optional>
     Quote ids whose orders to return, sent as `quote_ids`: a row matches when its stored `quote_id` is any of them — an
     on-chain id, or the temporary (negative) id of an instant open whose orders are not yet moved. An empty list returns
-    an empty, complete page without a request. Every id must be a safe integer other than `0`. See [One request for a
-    set of quotes](#one-request-for-a-set-of-quotes).
+    an empty, complete page without a request. Every id must be non-zero and within `Number.MAX_SAFE_INTEGER` either
+    way. See [One request for a set of quotes](#one-request-for-a-set-of-quotes).
   </Property>
   <Property name="state" type="QuoteTpSlRowState[]" optional>
     Row states to include. Defaults to `TPSL_LIVE_ORDER_STATES` — `pending`, `new`, `triggered`, `triggered_pending`.
@@ -63,13 +63,13 @@ const { orders, isComplete } = await searchTpSlOrders(config, {
   `orders` — the page's rows ([`QuoteTpSlRow`](/core/tpsl/quote-tpsl-row)). `count` — the handler's reported total,
   advisory only. `isComplete` — whether this page provably exhausted the filtered result set. On any search that carries
   `subAccount`, absence from a complete page still does not prove an order is gone (see [One request per
-  SubAccount](#one-request-per-subaccount)), and nor on one that carries `quoteIds`: an order can still be stored under
-  a temporary id (see [One request for a set of quotes](#one-request-for-a-set-of-quotes)).
+  SubAccount](#one-request-per-subaccount)). The same holds on one that carries `quoteIds`: an order can still be stored
+  under a temporary id (see [One request for a set of quotes](#one-request-for-a-set-of-quotes)).
 </Returns>
 
 ### Why the default state filter matters
 
-Absence from the result is how a caller learns an order is **gone** — from an `account` search without `subAccount` (see [One request per SubAccount](#one-request-per-subaccount)). That inference is only sound if the filter matches the set of states that represent a live order, which is why `TPSL_LIVE_ORDER_STATES` includes the two `triggered` states: filtering to `["pending", "new"]` would drop a take-profit that fired between two reads, and its absence would read as "cancelled".
+Absence from the result is how a caller learns an order is **gone** — from an `account` search without `subAccount` or `quoteIds` (see [One request per SubAccount](#one-request-per-subaccount) and [One request for a set of quotes](#one-request-for-a-set-of-quotes)). That inference is only sound if the filter matches the set of states that represent a live order, which is why `TPSL_LIVE_ORDER_STATES` includes the two `triggered` states: filtering to `["pending", "new"]` would drop a take-profit that fired between two reads, and its absence would read as "cancelled".
 
 ### Why `isComplete` ignores `count`
 
@@ -78,7 +78,7 @@ Absence from the result is how a caller learns an order is **gone** — from an 
 ## Throws
 
 - `SymmError` when the chain has no `tpsl` config.
-- `SymmError` tagged `INVALID_TPSL_QUOTE_ID` when a quote id is not a safe integer other than `0`. No request is sent.
+- `SymmError` tagged `INVALID_TPSL_QUOTE_ID` when a quote id is `0n` or beyond `Number.MAX_SAFE_INTEGER` either way. No request is sent.
 - `SymmApiError` when the HTTP request fails, tagged `SEARCH_TPSL_FAILED`.
 
 ## Query options
@@ -86,7 +86,7 @@ Absence from the result is how a caller learns an order is **gone** — from an 
 Malformed response envelopes throw `SEARCH_TPSL_INVALID_RESPONSE`; they are not
 empty order books. If a read fails, retain the last authoritative state. A full
 page is incomplete even when `count` claims otherwise: fetch subsequent pages
-before using absence to confirm removal, and confirm only from an `account` search without `subAccount`. REST observation describes current
+before using absence to confirm removal, and confirm only from an `account` search without `subAccount` or `quoteIds`. REST observation describes current
 state, not which concurrent request completed.
 
 ```ts
@@ -142,7 +142,7 @@ Each row still names the Virtual Account that owns it in `party_a_address`. Page
   check against. Only pass `subAccount` to a handler you know supports it.
 </Callout>
 
-Because of the backfill gap, never confirm a removal from a search that carries `subAccount`, with or without `account`: an order missing from it may still be live. Use an `account` search without `subAccount` for that.
+Because of the backfill gap, never confirm a removal from a search that carries `subAccount`, with or without `account`: an order missing from it may still be live. Use an `account` search without `subAccount` or `quoteIds` for that.
 
 ## One request for a set of quotes
 
@@ -151,12 +151,12 @@ A screen that lists known positions — a trade history, say — already has the
 ```ts
 import { searchTpSlOrders } from "@symmio/trading-core";
 
-const { orders, isComplete } = await searchTpSlOrders(config, { quoteIds: [101, 102, 103] });
+const { orders, isComplete } = await searchTpSlOrders(config, { quoteIds: [101n, 102n, 103n] });
 ```
 
-It combines with the other filters (`state`, `account`, …). Results come newest first, so page with `start` / `size` and read on until `isComplete` — two legs per quote plus any edits can pass one page.
+It combines with the other filters (`state`, `account`, …). The staging handler's API spec states that results come newest first (by creation time, then stop loss before take profit, then order id), so page with `start` / `size` and read on until `isComplete` — two legs per quote plus any edits can pass one page.
 
-Ids match as the handler **stores** them. A quote opened as an instant open keeps its temporary (negative) id until the handler moves its orders to the on-chain id, so a search by the on-chain id can miss the orders of a quote that resolved moments ago. Pass both ids when you know them.
+Ids match as the handler **stores** them, as the same spec states. A quote opened as an instant open keeps its temporary (negative) id until the handler moves its orders to the on-chain id, so a search by the on-chain id can miss the orders of a quote that resolved moments ago. Pass both ids when you know them, and never confirm a removal from this search.
 
 <Callout type="warning">
   A handler build that does not serve this filter may ignore it and answer as if no filter were sent. Unlike

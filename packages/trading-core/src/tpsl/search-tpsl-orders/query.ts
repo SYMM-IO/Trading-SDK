@@ -1,4 +1,5 @@
 import type { Config } from "../../core/config";
+import { toQuoteIdKeyPart } from "../../quotes/quote-id-key-part";
 import type { Compute, ConfigKeyParameter } from "../../shared/types/properties";
 import type { QueryParameter, SymmioQueryOptions } from "../../shared/types/query";
 import { filterQueryOptions } from "../../shared/utils/query";
@@ -11,7 +12,10 @@ import {
 export type SearchTpSlOrdersData = SearchTpSlOrdersReturnType;
 
 export function searchTpSlOrdersQueryKey(options: Compute<SearchTpSlOrdersParameters & ConfigKeyParameter>) {
-  return ["searchTpSlOrders", filterQueryOptions(options)] as const;
+  const filtered = filterQueryOptions(options);
+  /** Sorted and de-duplicated, so the same quotes in another order share one cache entry. */
+  if (options.quoteIds !== undefined) filtered.quoteIds = toQuoteIdKeyPart([...new Set(options.quoteIds)]);
+  return ["searchTpSlOrders", filtered] as const;
 }
 
 export type SearchTpSlOrdersQueryKey = ReturnType<typeof searchTpSlOrdersQueryKey>;

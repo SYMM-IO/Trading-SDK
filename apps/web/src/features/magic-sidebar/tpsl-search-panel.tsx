@@ -13,11 +13,11 @@ import { magicInputPersistKey, usePersistentPinState } from "./magic-value-store
  * no quote. Any bad entry makes the whole list invalid, so a typo never
  * silently drops an id from the search.
  */
-function parseQuoteIds(value: string): number[] | undefined {
+function parseQuoteIds(value: string): bigint[] | undefined {
   const parts = value.split(/[\s,]+/).filter(Boolean);
-  if (parts.length === 0) return undefined;
-  const ids = parts.map((part) => (/^-?\d+$/.test(part) ? Number(part) : Number.NaN));
-  return ids.every((id) => Number.isSafeInteger(id) && id !== 0) ? ids : undefined;
+  if (parts.length === 0 || !parts.every((part) => /^-?\d+$/.test(part))) return undefined;
+  const ids = parts.map((part) => BigInt(part));
+  return ids.every((id) => id !== 0n) ? ids : undefined;
 }
 
 /** Magic-method panel polling `searchTpSlOrders({ quoteIds })`: the live TP/SL legs of the listed quotes. */
