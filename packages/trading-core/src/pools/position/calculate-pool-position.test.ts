@@ -246,6 +246,66 @@ describe("async refund lifecycle", () => {
     });
     expect(result.depositHistory?.refunding).toBe(amount);
   });
+  it("makes the deposits refundable again when the payment fails", () => {
+    expect(
+      calculatePoolPosition({ ...input, deposits: [deposit(amount, PoolTransactionStatus.REFUNDING)] }),
+    ).toMatchObject({ refundableToken: 0n, refundingToken: amount, fullyRefunded: false });
+    // A failed payment puts the same row back to rejected.
+    expect(
+      calculatePoolPosition({ ...input, deposits: [deposit(amount, PoolTransactionStatus.REJECTED)] }),
+    ).toMatchObject({
+      refundableToken: amount,
+      refundingToken: 0n,
+      fullyRefunded: false,
+      uncreditedDepositToken: amount,
+    });
+  });
+  it("keeps rejected and refunding amounts apart when both are present", () => {
+    const result = calculatePoolPosition({
+      ...input,
+      deposits: [deposit(amount, PoolTransactionStatus.REJECTED), deposit(wei, PoolTransactionStatus.REFUNDING)],
+    });
+    expect(result).toMatchObject({
+      refundableToken: amount,
+      refundingToken: wei,
+      fullyRefunded: false,
+      uncreditedDepositToken: amount + wei,
+    });
+  });
+  it("refunds only rejected rows beside a new cycle's pending and transferred deposits", () => {
+    const result = calculatePoolPosition({
+      ...input,
+      deposits: [
+        deposit(amount, PoolTransactionStatus.REJECTED),
+        deposit(wei, PoolTransactionStatus.PENDING),
+        deposit(2n * wei, "transferred" as PoolTransactionStatus),
+      ],
+    });
+    expect(result).toMatchObject({
+      refundableToken: amount,
+      refundingToken: 0n,
+      fullyRefunded: false,
+      uncreditedDepositToken: amount + wei,
+      currentDepositToken: 3n * wei,
+    });
+  });
+  it("reads refunding from an explicit depositHistory and counts a missing bucket as zero", () => {
+    const history = { pending: 0n, transferred: 0n, success: 0n, rejected: wei, refunding: amount, refund: 0n };
+    expect(calculatePoolPosition({ ...input, depositHistory: history })).toMatchObject({
+      refundableToken: wei,
+      refundingToken: amount,
+      uncreditedDepositToken: wei + amount,
+    });
+    // A caller built against the history shape before `refunding` existed.
+    const legacy: Partial<typeof history> = { ...history };
+    delete legacy.refunding;
+    expect(calculatePoolPosition({ ...input, depositHistory: legacy as typeof history })).toMatchObject({
+      refundableToken: wei,
+      refundingToken: 0n,
+      uncreditedDepositToken: wei,
+      fullyRefunded: false,
+    });
+  });
   it("keeps refunding unknown when the history is incomplete", () => {
     expect(
       calculatePoolPosition({

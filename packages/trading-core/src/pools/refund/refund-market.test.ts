@@ -1,6 +1,7 @@
+import { AxiosError, AxiosHeaders, type AxiosResponse, type InternalAxiosRequestConfig } from "axios";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getChainConfig, SymmioSupportedChainId } from "../../core/chains";
-import { SymmError } from "../../shared/errors/symm-error";
+import { SymmApiError, SymmError } from "../../shared/errors/symm-error";
 import { mockConfig } from "../../shared/test/mock-config";
 import { ListingDepositChainId } from "../types";
 
@@ -14,6 +15,7 @@ vi.mock("../types/generated/listing-backend", async (importOriginal) => {
   };
 });
 
+import { isRefundInProgressError } from "./is-refund-in-progress-error";
 import { refundMarket } from "./refund-market";
 
 const LISTING_URL = getChainConfig(SymmioSupportedChainId.ARBITRUM).listing?.url;
@@ -47,6 +49,51 @@ describe("refundMarket", () => {
         headers: { Authorization: "Bearer TOKEN123" },
       }),
     );
+  });
+
+  it.each([
+    ["a synchronous 200 { tx_hash } body", { status: 200, data: { tx_hash: "0xpaid" } }],
+    ["a 202 without refund_id", { status: 202, data: {} }],
+    ["a blank refund_id", { status: 202, data: { refund_id: " " } }],
+    ["an empty body", { status: 202, data: null }],
+  ])("rejects %s with REFUND_MARKET_FAILED instead of an accepted refund", async (_, response) => {
+    const { config } = mockConfig();
+    refundV2MarketRefundPost.mockResolvedValue(response);
+
+    const error = await refundMarket(config, { ...REQUIRED }).catch((err: unknown) => err);
+
+    expect(error).toBeInstanceOf(SymmError);
+    expect(error).toMatchObject({ code: "REFUND_MARKET_FAILED" });
+  });
+
+  it.each([
+    [54, true],
+    [51, false],
+    [63, false],
+  ])("keeps a 409 refusal's error_code %i for the caller", async (errorCode, inProgress) => {
+    const { config } = mockConfig();
+    const request = {
+      url: "/v2/market/refund",
+      method: "post",
+      headers: new AxiosHeaders(),
+    } as InternalAxiosRequestConfig;
+    const data = { error_code: errorCode, error_message: "Refused", error_detail: null };
+    const failed = {
+      status: 409,
+      statusText: "Conflict",
+      data,
+      headers: {},
+      config: request,
+    } as unknown as AxiosResponse;
+    refundV2MarketRefundPost.mockRejectedValue(
+      new AxiosError("Request failed with status code 409", AxiosError.ERR_BAD_REQUEST, request, {}, failed),
+    );
+
+    const error = await refundMarket(config, { ...REQUIRED }).catch((err: unknown) => err);
+
+    expect(error).toBeInstanceOf(SymmApiError);
+    expect(error).toMatchObject({ code: "REFUND_MARKET_FAILED", status: 409, responseData: data });
+    expect(isRefundInProgressError(error)).toBe(inProgress);
   });
 
   it("throws LISTING_NOT_CONFIGURED before any request when the chain has no listing backend", async () => {

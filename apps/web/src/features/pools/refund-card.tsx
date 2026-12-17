@@ -2,6 +2,7 @@
 
 import { Field } from "@/components/field";
 import { ResultError, ResultNote, ResultSuccess } from "@/components/result";
+import { isRefundInProgressError } from "@symmio/trading-core";
 import { useRefundMarket } from "@symmio/trading-react";
 import { Button } from "@symmio/ui/components/button";
 import { Input } from "@symmio/ui/components/input";
@@ -104,6 +105,12 @@ export function RefundCard() {
 
       {!enigmaActive ? (
         <ResultNote testId="refund-gate">Switch to Enigma (Arbitrum) to refund rejected deposits.</ResultNote>
+      ) : isRefundInProgressError(refund.error) ? (
+        <ResultSuccess testId="refund-in-progress">
+          <span className="text-foreground/80 text-xs">
+            A refund of these deposits is already in progress. They show as refunding until it is paid.
+          </span>
+        </ResultSuccess>
       ) : refund.error ? (
         <ResultError kind={refund.error.kind} message={refund.error.message} testId="refund-error" />
       ) : refund.isSuccess ? (

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getChainConfig, SymmioSupportedChainId } from "../../core/chains";
 import { SymmError } from "../../shared/errors/symm-error";
 import { mockConfig } from "../../shared/test/mock-config";
-import { PoolTransactionType } from "../types";
+import { PoolTransactionStatus, PoolTransactionType } from "../types";
 
 const searchUserTransactionsV2MarketUserTransactionsStartSizeGet = vi.hoisted(() => vi.fn());
 
@@ -70,6 +70,20 @@ describe("getUserTransactions", () => {
       0,
       150,
       { transaction_type: "withdraw" },
+      expect.anything(),
+    );
+  });
+
+  it("forwards the refunding status filter used to poll refunds in flight", async () => {
+    const { config } = mockConfig();
+    searchUserTransactionsV2MarketUserTransactionsStartSizeGet.mockResolvedValue({ data: { count: 0, items: [] } });
+
+    await getUserTransactions(config, { accessToken: "t", transactionStatus: PoolTransactionStatus.REFUNDING });
+
+    expect(searchUserTransactionsV2MarketUserTransactionsStartSizeGet).toHaveBeenCalledWith(
+      0,
+      150,
+      { transaction_status: "refunding" },
       expect.anything(),
     );
   });

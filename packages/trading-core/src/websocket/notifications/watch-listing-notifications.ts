@@ -52,7 +52,11 @@ export interface ListingNotification {
   completedStep?: string;
   /** Id of the refund request, as returned by `refundMarket`. Set on `refund_*` kinds. */
   refundId?: string;
-  /** Refunded amount in the token's smallest raw units (its own decimals, not 18), as a decimal string. Set on `refund_*` kinds. */
+  /**
+   * Amount of the refund request in the token's smallest raw units (its own decimals,
+   * not 18), as a decimal string: the amount paid on `refund_completed`, the amount
+   * requested on `refund_failed` and `refund_manual_review`. Set on `refund_*` kinds.
+   */
   refundAmount?: string;
   /** Refund outcome; set only when the service reports one of these values on a `refund_*` kind. */
   refundStatus?: (typeof refundStatuses)[number];
@@ -76,6 +80,12 @@ function listingDetails(value: unknown): Record<string, unknown> {
 function stringField(value: unknown): string | undefined {
   if (typeof value === "string" && value.trim()) return value;
   return typeof value === "number" && Number.isFinite(value) ? String(value) : undefined;
+}
+
+/** A raw integer amount, kept exact: a digit string, or a JSON number only while it is a safe integer. */
+function rawAmountField(value: unknown): string | undefined {
+  if (typeof value === "string") return /^\d+$/.test(value.trim()) ? value.trim() : undefined;
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? String(value) : undefined;
 }
 
 function numberField(value: unknown): number | undefined {
@@ -145,7 +155,7 @@ export function normalizeListingNotification(frame: EnigmaNotificationFrame): Li
     statusCode: numberField(field("status_code", "statusCode")),
     completedStep: stringField(field("completed_step", "completedStep")),
     refundId: stringField(refundField("refund_id")),
-    refundAmount: stringField(refundField("amount")),
+    refundAmount: rawAmountField(refundField("amount")),
     refundStatus: refundStatuses.find((status) => status === refundStatus),
     refundTransactionHash: stringField(refundField("tx_hash")),
   };

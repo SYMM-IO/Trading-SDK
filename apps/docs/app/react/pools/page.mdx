@@ -1228,9 +1228,11 @@ refund.mutate({
 });
 ```
 
-The market can have any `marketStatus`; offer it when [`usePoolPosition`](#composed-pool-reads)'s `refundableToken` is above zero. On success the hook invalidates `getUserTransactions`, `getPoolTransactions` and `getUserListingMarkets`, so mounted views refetch and show the deposits as `refunding`.
+The market can have any `marketStatus`; offer it when [`usePoolPosition`](#composed-pool-reads)'s `refundableToken` is above zero and its `refundingToken` is zero. On success the hook invalidates `getUserTransactions`, `getPoolTransactions` and `getUserListingMarkets`, so mounted views refetch and show the deposits as `refunding`.
 
-Success means the refund was **accepted**, not paid. The outcome arrives later: the deposits become `refund` when paid, or `rejected` again when the payment fails. Watch it with [`useListingNotifications`](/react/notifications#uselistingnotifications) (`refund_completed`, `refund_failed`, `refund_manual_review`, matched by `refundId`) or read [`usePoolPosition`](#composed-pool-reads)'s `refundingToken`. See [`refundMarket`](/core/pools/refund#reading-the-outcome) for the lifecycle.
+A `409` / `54` error means a refund is already in progress, for example when a retry follows a lost response. The hook invalidates the same queries for it; check it with `isRefundInProgressError(refund.error)` from `@symmio/trading-core` and show it like an accepted request, not as a failure.
+
+Success means the refund was **accepted**, not paid. The outcome arrives later: the deposits become `refund` when paid, or `rejected` again when the payment fails. Poll for it while `refundingToken` is above zero, for example with `usePoolPosition({ ..., refetchInterval: 15_000 })`. [`useListingNotifications`](/react/notifications#uselistingnotifications) (`refund_completed`, `refund_failed`, `refund_manual_review`) can refresh a view sooner, but delivery is best effort and missed events are not resent. See [`refundMarket`](/core/pools/refund#reading-the-outcome) for the lifecycle.
 
 <Callout type="info">
   **Enigma-only.** `mutate` rejects with `LISTING_NOT_CONFIGURED` off a chain with no listing backend, a bad or expired

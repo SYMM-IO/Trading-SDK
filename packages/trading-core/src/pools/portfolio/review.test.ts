@@ -58,6 +58,25 @@ const profit: UserPoolProfit = {
 };
 
 describe("portfolio review regressions", () => {
+  it("splits a relisted market's rejected, refunding and live rows", () => {
+    const snapshot = {
+      listed: [market()],
+      nonListed: [],
+      positions: [],
+      reward: null,
+      deposits: [
+        deposit("mint", PoolTransactionStatus.REJECTED, 2n * wei),
+        deposit("mint", PoolTransactionStatus.REFUNDING, 3n * wei),
+        deposit("mint"),
+      ],
+    };
+    expect(calculatePoolPortfolio(snapshot).entries[0]).toMatchObject({
+      refundableToken: 2n * wei,
+      refundingToken: 3n * wei,
+      fullyRefunded: false,
+      depositHistory: { rejected: 2n * wei, refunding: 3n * wei, success: 5n * wei, refund: 0n },
+    });
+  });
   it("retains a successful deposit awaiting LP credit in its portfolio entry", () => {
     const row = { ...deposit("mint"), depositFinalized: false };
     const snapshot = { listed: [market()], nonListed: [], deposits: [row], positions: [], reward: null };
@@ -96,6 +115,8 @@ describe("portfolio review regressions", () => {
       totalLp: 0n,
       depositedToken: 5n * wei,
       currentDepositToken: 5n * wei,
+      // The catalog only knows a deposit total, never which part was rejected.
+      refundableToken: 0n,
     });
     const positions = [{ tokenContractAddress: "Mint", depositChain: 0, detail: null, profit }];
     expect(calculatePoolPortfolio({ ...input, positions }).entries[0]).toMatchObject({

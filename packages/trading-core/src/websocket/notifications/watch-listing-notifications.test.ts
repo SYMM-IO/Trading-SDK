@@ -180,6 +180,37 @@ describe("refund notification fields", () => {
     expect(result?.refundStatus).toBeUndefined();
   });
 
+  it("keeps a raw amount exact and drops one that cannot be", () => {
+    const amount = (value: unknown) =>
+      normalizeListingNotification({
+        address: "owner",
+        app_name: "listing",
+        data: { event: "refund_failed", details: { refund_id: REFUND_ID, amount: value } },
+      })?.refundAmount;
+    expect(amount("123450000000000000000000000")).toBe("123450000000000000000000000");
+    expect(amount(123450000)).toBe("123450000");
+    expect(amount(" 42 ")).toBe("42");
+    // A JSON number past 2^53 has already lost digits; never pass it on.
+    expect(amount(1.2345e26)).toBeUndefined();
+    for (const bad of ["1.5", "1e3", "-1", "", -1, 1.5, true]) expect(amount(bad)).toBeUndefined();
+  });
+
+  it("leaves every refund field unset on a non-refund kind", () => {
+    const result = normalizeListingNotification({
+      address: "owner",
+      app_name: "listing",
+      data: {
+        event: "deposit_received",
+        refund_id: "top-level-id",
+        details: { refund_id: REFUND_ID, amount: "5", tx_hash: "0xabc", status: "completed" },
+      },
+    });
+    expect(result?.kind).toBe("deposit_received");
+    for (const key of ["refundId", "refundAmount", "refundStatus", "refundTransactionHash"] as const) {
+      expect(result).not.toHaveProperty(key, expect.anything());
+    }
+  });
+
   it("still drops an unknown event", () => {
     expect(
       normalizeListingNotification({

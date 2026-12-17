@@ -146,7 +146,9 @@ export function calculatePoolPosition(input: CalculatePoolPositionParameters): P
           input.depositChain === 0 ? input.tokenContractAddress : undefined,
         )
       : null;
-  const history = input.depositsComplete === false ? null : (input.depositHistory ?? rowTotals?.history ?? null);
+  const source = input.depositsComplete === false ? null : (input.depositHistory ?? rowTotals?.history ?? null);
+  // A caller built against the pre-refunding history shape omits the bucket; count it as zero.
+  const history = source && { ...source, refunding: (source.refunding as bigint | undefined) ?? 0n };
   const depositedToken = history ? history.success + history.transferred : (profit?.userDepositedTokenAmount ?? null);
   const refundable = history?.rejected ?? null;
   const nonnegative = (value: bigint) => (value > 0n ? value : 0n);

@@ -48,12 +48,12 @@ Use `watchListingNotifications(config, { subscriptions, onNotification })` for l
 
 The `refund_*` kinds report the outcome of a refund accepted by [`refundMarket`](/core/pools/refund). They carry the token and chain metadata above, `successful`, and these fields, read from the event's `details` first and then from the top level:
 
-| Field                   | Meaning                                                                                                 |
-| ----------------------- | ------------------------------------------------------------------------------------------------------- |
-| `refundId`              | The id `refundMarket` returned                                                                          |
-| `refundAmount`          | Refunded amount in the token's smallest raw units (its own `tokenDecimal`, not 18), as a decimal string |
-| `refundStatus`          | `"completed"`, `"failed"` or `"manual_review"`; omitted when the service sends any other value          |
-| `refundTransactionHash` | Hash of the refund payment; only `refund_completed` carries it                                          |
+| Field                   | Meaning                                                                                                                                                                                                     |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `refundId`              | The id `refundMarket` returned                                                                                                                                                                              |
+| `refundAmount`          | Amount in the token's smallest raw units (its own `tokenDecimal`, not 18), as a decimal string: paid on `refund_completed`, requested on the other kinds. Omitted unless the service sends an exact integer |
+| `refundStatus`          | `"completed"`, `"failed"` or `"manual_review"`; omitted when the service sends any other value                                                                                                              |
+| `refundTransactionHash` | Hash of the refund payment; only `refund_completed` carries it                                                                                                                                              |
 
 | Kind                   | `successful` | Meaning                                                                      |
 | ---------------------- | ------------ | ---------------------------------------------------------------------------- |
@@ -62,5 +62,7 @@ The `refund_*` kinds report the outcome of a refund accepted by [`refundMarket`]
 | `refund_manual_review` | `false`      | The payment's outcome is unknown and is being checked. Do not request again. |
 
 The `refund*` fields are set only on these kinds.
+
+Delivery is best effort: an event missed while disconnected is not resent, and events carry no unique id (deduplicate on `refundId`, `refundStatus` and `timestamp`). Use these events to refresh the deposit history sooner, and read the outcome from the history itself. `refund_manual_review` is followed later by `refund_completed` or `refund_failed`. See [Reading the outcome](/core/pools/refund#reading-the-outcome).
 
 Unknown event kinds are ignored. Use `watchNotifications` for positions. The raw API above is for inspecting vendor documents.

@@ -46,6 +46,16 @@ describe("toUserTransaction", () => {
     });
   });
 
+  it("passes a refunding deposit through with its status", () => {
+    expect(
+      toUserTransaction({
+        ...ITEM,
+        transaction_type: TransactionType.deposit,
+        transaction_status: UserReadableTransactionStatus.refunding,
+      }).status,
+    ).toBe(PoolTransactionStatus.REFUNDING);
+  });
+
   it("defaults absent optional fields to 0n / null", () => {
     const result = toUserTransaction({ ...ITEM, amount: "", create_time: null, wallet: null, transaction_hash: null });
     expect(result.amount).toBe(0n);
