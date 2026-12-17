@@ -9,6 +9,7 @@ Also in this release:
 
 - `toRefundResult` now takes the `{ refund_id }` response body instead of `{ tx_hash }`.
 - `refundMarket` throws `REFUND_MARKET_FAILED` when a success response carries no `refund_id`, such as a synchronous `200 { tx_hash }`, instead of resolving without an id.
-- New `isRefundInProgressError(error)`: `true` for the service's `409` / `54` (a refund is already in progress), which callers should treat like an accepted request. `useRefundMarket` refreshes the same queries on that error as on success.
+- New `isRefundInProgressError(error)`: `true` for the service's `409` / `54` (a refund is already in progress), which callers should treat like an accepted request. `useRefundMarket` refreshes the same queries on that error as on success. `@symmio/trading-react` exports it too.
+- New `invalidateRefundReads(queryClient)` in `@symmio/trading-react`: refreshes the transaction lists and pools view a refund changes. Call it when a refund settles; `useRefundMarket` calls it on acceptance.
 - `calculatePoolPosition` counts a `depositHistory` without the `refunding` bucket as zero instead of throwing.
 - The deprecated settlement-loss APIs from 4.12.0 (`calculateExpectedSettlementLoss` and the `expectedSettlementLoss` fields) are not removed in this major; they stay deprecated and will go in a later one.

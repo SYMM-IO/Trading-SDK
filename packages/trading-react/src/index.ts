@@ -1258,6 +1258,8 @@ export {
  * rather than a re-view of an already-fetched page.
  */
 export {
+  invalidateRefundReads,
+  isRefundInProgressError,
   useAuthenticateListing,
   useCancelWithdraw,
   useClaimHistory,
