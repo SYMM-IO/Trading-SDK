@@ -15,6 +15,7 @@ export default {
   "deposit-and-allocate-for-account": "depositAndAllocateForAccount",
   allocate: "allocate",
   deallocate: "deallocate",
+  "transfer-between-sub-accounts": "transferBetweenSubAccounts",
   "create-sub-accounts": "createSubAccounts",
   "delete-sub-account": "deleteSubAccount",
   "edit-account-name": "editAccountName",

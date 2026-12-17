@@ -275,6 +275,53 @@ On success, the hook invalidates the subaccount's `useAccountBalanceInfo` and `u
 
 The hook calls `getDeallocateUpnlSig` for you unless you pass a `upnlSig` variable. Deallocate is subject to the on-chain debounce — it reverts until the account's [`useWithdrawCooldownOf`](/react/withdraw#usewithdrawcooldownof) timestamp plus [`useDeallocateDebounceTime`](/react/withdraw#usedeallocatedebouncetime) has passed — and the result must keep the subaccount solvent; both surface as a normalized `SymmioRequestError`. `useSimulateDeallocate()` dry-runs the call (supply a `upnlSig` there — it does not auto-fetch).
 
+### `useSubAccountTransferPreview`
+
+Preview a transfer of free balance between two sub-accounts of the same owner — see [`previewSubAccountTransfer`](/core/account-layer/transfer-between-sub-accounts#previewsubaccounttransfer). The query stays disabled until both `source` and `target` are set; omit `amount` to preview Max. Pass the same [receiver setup](/core/account-layer/transfer-between-sub-accounts#receiver-setup) to the preview and mutation. Set `expectedFees` to the displayed preview fees when submitting.
+
+```tsx
+import { useSubAccountTransferPreview } from "@symmio/trading-react";
+
+const preview = useSubAccountTransferPreview({ source, target, amount, from: sessionKey });
+// preview.data: { maxAmount, fees: { source, target, total }, transferAmount, receivedAmount, protected, blockers }
+const canSend = preview.data?.blockers.length === 0;
+```
+
+Fees are a quote: refetch shortly before sending (`query.refetchInterval`), and treat a failed read as unknown, never as zero.
+
+### `useTransferBetweenSubAccounts`
+
+Move free balance from `source` to `target` as one atomic gasless transaction — the source's `internalTransfer` and the target's `deallocate` — see [`transferBetweenSubAccounts`](/core/account-layer/transfer-between-sub-accounts). `amount` (18 decimals) is what leaves the source; the target gains `amount − both fees`.
+
+```tsx
+import { generateGaslessIdempotencyKey } from "@symmio/trading-core";
+import { useTransferBetweenSubAccounts } from "@symmio/trading-react";
+
+const transfer = useTransferBetweenSubAccounts();
+
+await transfer.mutateAsync({
+  source,
+  target,
+  amount,
+  from: sessionKey,
+  idempotencyKey: generateGaslessIdempotencyKey(),
+  onPrepared: (prepared) => store.save(prepared),
+});
+// transfer.relay.phase: "submitting" → "queued" → "submitted" → "confirmed"
+```
+
+#### Timelock approvals
+
+No setup is needed. When the variables carry no `timelock.capability`, the hook reads it from the selected solver's `/info` (through the shared query cache) and posts approvals to that solver. Values you pass win. If `/info` cannot be read, the transfer still runs; core then needs the capability only for a timelocked step and reports that case itself.
+
+#### Cache invalidation
+
+By default the hook resolves after the terminal `succeeded` and the receipt on your client, then invalidates both accounts' balances, InstantLayer nonces and fee allowances, every transfer preview, the transfer history, and the **target's** withdraw cooldown and withdrawable time (its `deallocate` restarts the cooldown). With `confirmation: "none"` it resolves on acceptance and you own polling and invalidation.
+
+#### Retries and recovery
+
+The mutation never retries: a retry would request new approvals. After a lost response (`GASLESS_SUBMIT_UNCONFIRMED`), replay the persisted request unchanged with `resubmitGaslessRequest(config, prepared.submit)`.
+
 ### `useEditAccountName`
 
 Submit a rename transaction.
