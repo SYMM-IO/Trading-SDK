@@ -97,7 +97,8 @@ function userPoolColumns(): DataTableColumn<UserListingMarket>[] {
  * pool share, and accrued revenue.
  *
  * Defaults to all statuses; the status filter at the top narrows the read — pick
- * **Rejected** to find markets you can refund or retry. The bearer token comes
+ * **Rejected** to find markets you can retry. A market of any status can hold a
+ * rejected deposit to refund; the Refund card shows it for the picked pool. The bearer token comes
  * from the shared {@link useListingAuth} session, so the user signs in **once**
  * and this card reuses it: "Refresh" re-reads with the held token via `refetch()`
  * instead of prompting a new signature.

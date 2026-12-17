@@ -1,3 +1,4 @@
+export * from "./invalidate-refund-reads";
 export * from "./use-authenticate-listing";
 export * from "./use-cancel-withdraw";
 export * from "./use-claim-history";
@@ -23,6 +24,8 @@ export * from "./use-pool-total-reward";
 export * from "./use-pool-trade-history";
 export * from "./use-pool-transactions";
 export * from "./use-refund-market";
+// The demo and other React consumers classify `409` / `54` without importing core runtime code.
+export { isRefundInProgressError } from "@symmio/trading-core";
 export * from "./use-retry-listing";
 export * from "./use-retry-listing-info";
 export * from "./use-supports-listing-service";

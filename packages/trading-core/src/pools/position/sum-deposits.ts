@@ -1,7 +1,7 @@
 import type { UserTransaction } from "../types";
 /** Internal cumulative history. Amounts are already normalized to 18 decimals. */
 export function sumPoolDepositHistory(deposits: readonly UserTransaction[], solanaMint?: string) {
-  const history = { pending: 0n, transferred: 0n, refund: 0n, rejected: 0n, success: 0n };
+  const history = { pending: 0n, transferred: 0n, refund: 0n, refunding: 0n, rejected: 0n, success: 0n };
   let awaitingLpCredit = 0n;
   for (const { amount, status, depositFinalized, tokenAddress } of deposits) {
     switch (status as string) {
@@ -19,6 +19,9 @@ export function sumPoolDepositHistory(deposits: readonly UserTransaction[], sola
         break;
       case "rejected":
         history.rejected += amount;
+        break;
+      case "refunding":
+        history.refunding += amount;
         break;
       case "success":
         history.success += amount;

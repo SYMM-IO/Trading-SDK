@@ -135,7 +135,7 @@ export function calculatePoolPortfolio(input: CalculatePoolPortfolioParameters):
       // Seed the projection, so every derived amount uses the same authoritative fallback.
       depositHistory:
         depositsComplete && !groups.has(id) && deposited != null
-          ? { pending: 0n, transferred: 0n, success: deposited, rejected: 0n, refund: 0n }
+          ? { pending: 0n, transferred: 0n, success: deposited, rejected: 0n, refunding: 0n, refund: 0n }
           : undefined,
       priceUsd: price?.priceUsd,
       gaps: positionGaps,

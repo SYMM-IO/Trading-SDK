@@ -67,7 +67,7 @@ Use `chainId` to select the deployment that serves the request. It defaults to t
   `tokenDecimals`, `chainId`), `wallet`, `refundAddress`, `transactionHash`, and `time` (Unix seconds).
 </Returns>
 
-Match the accepted deposit UUID to `transactionId`. A successful deposit with `depositFinalized === true` has received LP shares. For pending or successful deposits, `false` means LP credit is pending. A rejected deposit requires recovery through a retry or refund. Refunded and canceled deposits are terminal. Withdrawals return `null`. The SDK omits missing or malformed values, leaving credit unconfirmed.
+Match the accepted deposit UUID to `transactionId`. A successful deposit with `depositFinalized === true` has received LP shares. For pending or successful deposits, `false` means LP credit is pending. A rejected deposit requires recovery through a retry or refund. A `REFUNDING` deposit has an accepted refund whose payment is in flight; it becomes `REFUND` when paid, or `REJECTED` again when the payment fails. Refunded and canceled deposits are terminal. Withdrawals return `null`. The SDK omits missing or malformed values, leaving credit unconfirmed.
 
 ## Query options
 

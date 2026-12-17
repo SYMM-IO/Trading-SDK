@@ -17,17 +17,26 @@ describe("scoped position snapshots", () => {
     expect(calculatePoolPosition({ ...sources, profit: {} }).shareFraction).toBeNull();
   });
   it("preserves a complete history without inventing a profit or pool identity", () => {
-    const history = { pending: wei, transferred: 2n * wei, success: 3n * wei, rejected: 5n * wei, refund: 4n * wei };
+    const history = {
+      pending: wei,
+      transferred: 2n * wei,
+      success: 3n * wei,
+      rejected: 5n * wei,
+      refunding: 2n * wei,
+      refund: 4n * wei,
+    };
     expect(calculatePoolPosition({ ...sources, depositHistory: history, priceUsd: 2 })).toMatchObject({
       tokenContractAddress: null,
       depositChain: null,
       depositHistory: history,
       depositedToken: 5n * wei,
       currentDepositToken: 6n * wei,
-      uncreditedDepositToken: 2n * wei,
-      refundableToken: 6n * wei,
+      uncreditedDepositToken: 8n * wei,
+      refundableToken: 5n * wei,
+      refundingToken: 2n * wei,
+      fullyRefunded: false,
       currentDepositUsd: 12,
-      refundableValueUsd: 12,
+      refundableValueUsd: 10,
       balanceUsd: null,
       totalLp: null,
     });
