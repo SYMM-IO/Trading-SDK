@@ -47,7 +47,8 @@ export type UseClaimProfitReturnType = UseMutationResult<
  * `claimedReward` rise.
  *
  * Cap `amount` at the pool's `claimableReward` from {@link useUserProfit} — the
- * service rejects an over-claim. Pools is **chain-level** — `mutate` /
+ * service rejects an over-claim — and, where `useListingConfig` reports
+ * `minimumClaimUsdc`, do not send less than it. Pools is **chain-level** — `mutate` /
  * `mutateAsync` reject with a normalized {@link SymmioRequestError}
  * (`LISTING_NOT_CONFIGURED`) on a chain with no listing backend, and a bad or
  * expired token comes back as a `CLAIM_PROFIT_FAILED` `401`. Failures are

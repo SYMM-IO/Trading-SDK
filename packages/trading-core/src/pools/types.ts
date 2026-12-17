@@ -931,7 +931,7 @@ export interface ListingRateLimits {
  * listing fee, supported deposit chains, rate limits, and protocol reward share
  * a create-listing flow needs.
  *
- * The three USDC figures are `bigint` at {@link LISTING_VALUE_DECIMALS} (18),
+ * The USDC figures are `bigint` at {@link LISTING_VALUE_DECIMALS} (18),
  * independent of the collateral token's own decimals; format them with
  * `formatUnits(value, LISTING_VALUE_DECIMALS)` at the display edge.
  */
@@ -952,6 +952,15 @@ export interface ListingConfig {
   reportedListingFeeUsdc?: bigint | null;
   /** Inclusive accepted leverage range; null when missing or invalid. */
   maxLeverageBounds?: { minimum: number; maximum: number } | null;
+  /**
+   * Inclusive minimum for one profit claim (one `claimProfit` call), USD at
+   * {@link LISTING_VALUE_DECIMALS} (18) as a bigint: the service rejects a
+   * smaller claim amount. `null` when the service does not report it or the
+   * value is not a number; any other value (including `0`) is reported as
+   * sent. The SDK never invents a default here — choose your own fallback; the
+   * service stays the final check.
+   */
+  minimumClaimUsdc?: bigint | null;
   /** Recommended initial USDC deposit to start a listing, USD at LISTING_VALUE_DECIMALS (18) as a bigint. */
   recommendedInitialDepositUsdc: bigint;
   /** Minimum accepted initial USDC deposit after slippage, USD 18-dec bigint. */
