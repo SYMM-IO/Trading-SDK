@@ -198,6 +198,8 @@ describe("RefundCard follows a request", () => {
     fireEvent.click(submit());
     expect(shown("refund-failed")).toBe(false);
     expect(screen.getByTestId("refund-error").textContent).toContain("Refunds are paused");
+    // A refused request is not followed.
+    expect(lastInterval()).toBe(false);
   });
 
   it("stops after the watch window and lets the user check again", () => {
@@ -211,6 +213,25 @@ describe("RefundCard follows a request", () => {
     fireEvent.click(screen.getByTestId("refund-check-again"));
     expect(refetch).toHaveBeenCalledOnce();
     expect(lastInterval()).toBe(REFUND_POLL_MS);
+  });
+
+  it("follows a new request sent after the watch window ended", () => {
+    vi.useFakeTimers();
+    answer = { refundId: "refund-1" };
+    const view = requestRefund();
+    // The history never shows the first request as refunding.
+    view.rerender(<RefundCard />);
+    act(() => vi.advanceTimersByTime(REFUND_WATCH_LIMIT_MS));
+    expect(shown("refund-unresolved")).toBe(true);
+    expect(submit().disabled).toBe(false);
+
+    answer = { refundId: "refund-2" };
+    fireEvent.click(submit());
+    expect(mutate).toHaveBeenCalledTimes(2);
+    expect(submit().disabled).toBe(true);
+    expect(lastInterval()).toBe(REFUND_POLL_MS);
+    expect(shown("refund-unresolved")).toBe(false);
+    expect(screen.getByTestId("refund-success").textContent).toContain("refund-2");
   });
 });
 

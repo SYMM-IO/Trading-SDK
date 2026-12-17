@@ -49,6 +49,8 @@ interface Attempt {
 
 interface Watch {
   scope: string;
+  /** The request this window follows; undefined when only the history shows a refund in progress. */
+  attemptId: number | undefined;
   since: number;
 }
 
@@ -130,12 +132,16 @@ export function RefundCard() {
 
   // Reread while this card follows a request or the history shows a refund in progress.
   const needsWatch = attemptActive || inProgress;
+  // Each request gets its own window, so a request sent after an expired one is followed too.
+  const watchedAttemptId = attemptActive ? current.id : undefined;
   useEffect(() => {
     setWatch((prev) => {
       if (!needsWatch) return null;
-      return prev !== null && prev.scope === scope ? prev : { scope, since: Date.now() };
+      return prev !== null && prev.scope === scope && prev.attemptId === watchedAttemptId
+        ? prev
+        : { scope, attemptId: watchedAttemptId, since: Date.now() };
     });
-  }, [needsWatch, scope]);
+  }, [needsWatch, scope, watchedAttemptId]);
   useEffect(() => {
     if (watch === null) return;
     const left = Math.max(0, watch.since + REFUND_WATCH_LIMIT_MS - Date.now());
@@ -192,7 +198,7 @@ export function RefundCard() {
   }
 
   function checkAgain() {
-    setWatch({ scope, since: Date.now() });
+    setWatch({ scope, attemptId: watchedAttemptId, since: Date.now() });
     void position.refetch();
   }
 
