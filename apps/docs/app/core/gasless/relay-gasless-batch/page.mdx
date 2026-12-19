@@ -4,6 +4,11 @@ import { Callout } from "nextra/components";
 
 Relay **several gasless actions as one request**: one `relay-instant` submit, one atomic transaction the relayer broadcasts and pays gas for. Describe each action by name — the SDK encodes it, resolves its contract, sequences the nonces, prices the batch and asks for the signatures.
 
+<Callout type="info">
+  Every call in a batch runs under one `account`. To move free balance between two sub-accounts — one operation signed
+  for each — use [`transferBetweenSubAccounts`](/core/account-layer/transfer-between-sub-accounts).
+</Callout>
+
 ```ts
 import { relayGaslessBatch, waitForGaslessRequest } from "@symmio/trading-core";
 import { parseUnits } from "viem";

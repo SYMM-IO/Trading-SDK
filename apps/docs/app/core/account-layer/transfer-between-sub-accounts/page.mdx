@@ -1,0 +1,216 @@
+import { Callout } from "nextra/components";
+
+# transferBetweenSubAccounts
+
+Move **free balance from one sub-account to another** of the same owner as one atomic
+[gasless](/core/gasless/relayable-writes) transaction. Preview it first with
+[`previewSubAccountTransfer`](#previewsubaccounttransfer).
+
+The batch always includes two balance operations. Each is signed for its own account.
+
+1. the **source** runs Core `internalTransfer(target, amount − sourceFee)`, which lands in the target's
+   **allocated** balance;
+2. the **target** runs Core `deallocate(amount − sourceFee, uPnL)`, which moves it to the target's
+   **free** balance.
+
+Each step runs as `executeTimelockOp(approvals, _call(account, [coreCall]))` — the relayable route for these calls.
+A step whose selector is [timelocked](/core/account-layer/timelocks/approval) gets one solver approval bound to its
+exact calldata; an unlocked step needs none. Each account pays its own operational fee after the batch executes, so
+`amount` is **what leaves the source** and the target gains `amount − sourceFee − targetFee`. At the source's full free
+balance (Max) the source ends at zero.
+
+```ts
+import {
+  generateGaslessIdempotencyKey,
+  previewSubAccountTransfer,
+  transferBetweenSubAccounts,
+} from "@symmio/trading-core";
+
+const preview = await previewSubAccountTransfer(config, { source, target, from: sessionKey });
+if (preview.blockers.length > 0) throw new Error(preview.blockers.map((b) => b.code).join(", "));
+
+const receipt = await transferBetweenSubAccounts(config, {
+  source,
+  target,
+  amount: preview.maxAmount, // 18 decimals; Max here
+  from: sessionKey,
+  idempotencyKey: generateGaslessIdempotencyKey(),
+  onPrepared: (prepared) => store.save(prepared), // persist before the POST
+});
+```
+
+<Callout type="warning">
+  The batch is **atomic**. A revert rolls back the transfer, all setup operations and every fee. There is no wallet
+  fallback — two wallet transactions could not be atomic — so a refused relay simply leaves both balances unchanged.
+</Callout>
+
+## Receiver setup
+
+Pass the missing permissions in `targetSetup` to both preview and execution. Omit it for an authorized target.
+The SDK inserts one owner-signed grant and the fee approval, when requested, before deallocation.
+It installs a requested policy last. The target pays for those operations from its resulting balance.
+The SDK checks both accounts and uses consecutive nonces for all operations on the target.
+Authentication and permission reads belong outside the batch.
+
+```ts
+import type { SubAccountTransferSetup } from "@symmio/trading-core";
+
+const targetSetup: SubAccountTransferSetup = {
+  sessionGrant: { selectors: ["0xbd367d8e"], durationSeconds: 604800 }, // AccountLayer _call
+};
+const input = { chainId, source, target, from: sessionKey, amount, targetSetup };
+const preview = await previewSubAccountTransfer(config, input);
+if (preview.blockers.length) throw new Error("Transfer unavailable");
+await transferBetweenSubAccounts(config, { ...input, expectedFees: preview.fees });
+```
+
+The example assumes the receiver has sufficient fee allowance and its policy is ready. Scope grants to the
+actions the user authorized. Resolve each requested signer via `config.getWalletClient`. A protected receiving
+call needing approval before the session grant takes effect uses the owner for the approval request.
+
+Both plain transfers and transfers with receiver setup use the deployment's effective Muon account-management
+validity. The SDK reserves 18 seconds for relay processing. If any authorization has less time
+remaining before the initial POST, the SDK stops with `SUB_ACCOUNT_TRANSFER_WINDOW_TOO_SHORT` or
+`GASLESS_BATCH_DEADLINE_EXPIRED`. Review a new quote before retrying.
+
+## Allocation limit
+
+Core temporarily allocates `amount − fees.source` on the receiver. The SDK reads
+`effectiveAllocatedBalance(target)`, including reserved opening fees, and compares that amount with the
+remaining capacity under `getBalanceLimitPerUser()`. The largest gross transfer is the lesser of the source
+free balance and `headroom + fees.source`, provided it covers all fees.
+
+When the diamond explicitly reports that the getter is missing, the SDK simulates the exact
+`internalTransfer` read-only from the source. A limit revert gives `TARGET_ALLOCATION_LIMIT` without a numeric
+`headroom`. Check the chosen amount again before signing. Other RPC failures propagate.
+
+## Parameters
+
+<Properties>
+  <Property name="source" type="Address" required>
+    The sub-account the amount leaves.
+  </Property>
+  <Property name="target" type="Address" required>
+    The sub-account that receives it. Same owner and same SYMMIO core as `source`.
+  </Property>
+  <Property name="amount" type="bigint" required>
+    What leaves the source, in **18 decimals**. Must be above both fees together.
+  </Property>
+  <Property name="from" type="Address" optional>
+    Owner or session key signing the two balance operations. The session needs AccountLayer `_call` on both accounts. A
+    direct Core fee approval also requires `approveOperationalFee` on the receiver. A timelocked fee approval runs
+    through `_call`. The SDK combines active selectors with grants to the same signer earlier in the batch. The target
+    can receive that permission in this batch. Defaults to the configured wallet.
+  </Property>
+  <Property name="targetSetup" type="SubAccountTransferSetup" optional>
+    `sessionGrant` accepts `selectors` and `durationSeconds`. `additionalGrant` also requires the `delegate` address.
+    `feeAllowance` replaces the receiver's gateway allowance in 18-decimal units. `policy.callData` is the preflighted
+    `setupTimelocks` payload for the receiver. For submission also supply `policy.signer`, a temporary signer scoped to
+    that call, and a batch deadline within five minutes.
+  </Property>
+  <Property name="expectedFees" type="SubAccountTransferFees" optional>
+    Submission only. Pass the preview fees to reject changes before signing. `fees.setup` is included in `fees.target`
+    and `fees.total`.
+  </Property>
+  <Property name="timelock" type="SubAccountTransferTimelock" optional>
+    Solver approval settings. Every field is optional: an omitted `capability` is read from the selected solver's
+    `/info`, and an omitted `provider` posts to that solver's `/timelock-approval`. `approvalSigner` signs the approval
+    requests (default `from`); `onApproval` persists each issued approval.
+  </Property>
+  <Property name="idempotencyKey" type="string" optional>
+    One key per user action. With it, a repeat call that this config saw accepted returns that receipt instead of
+    signing again.
+  </Property>
+  <Property name="onPrepared" type="(prepared: PreparedSubAccountTransfer) => void | Promise<void>" optional>
+    Receives the signed, JSON-safe request before it is posted. Throwing stops the transfer before the POST.
+  </Property>
+  <Property name="deadline" type="bigint" optional>
+    Absolute signature expiry in Unix seconds; default and maximum call time + 20 minutes. Approvals and the uPnL
+    signature expire sooner on their own, so the transfer fetches them last, right before signing.
+  </Property>
+  <Property name="operationType" type="string" optional>
+    Workflow label stored with the request. Defaults to `"subAccountTransfer"`.
+  </Property>
+  <Property name="metadata" type="Record<string, unknown>" optional>
+    Non-secret correlation data stored with the request.
+  </Property>
+  <Property name="signal" type="AbortSignal" optional>
+    Cancels pending approval requests.
+  </Property>
+  <Property name="chainId" type="number" optional>
+    Optional chain override.
+  </Property>
+</Properties>
+
+## Returns
+
+<Returns type="GaslessSubmitReceipt & { prepared?: PreparedSubAccountTransfer }">
+  The acceptance receipt — persist its `requestId` and follow it with
+  [`confirmGaslessRequest`](/core/gasless/confirm-gasless-request) — plus the prepared request. `prepared` is absent
+  only when an earlier submit under the same caller-owned key is returned as is.
+</Returns>
+
+## Order of work
+
+1. Validate the amount and deadline, read both accounts, quote both fees and read both fee allowances. Any problem
+   throws `SubAccountTransferBlockedError` (`SUB_ACCOUNT_TRANSFER_BLOCKED`) with every
+   [blocker](#blockers) — before anything is signed.
+2. Hold both nonce locks, sign any receiver grant once and request fee and source approvals as needed.
+3. Fetch fresh uPnL and request any target deallocation approval against that exact call. Build the batch with
+   the original grant and check the exact fees. A change throws `SUB_ACCOUNT_TRANSFER_FEE_CHANGED`.
+4. Sign the remaining operations, check the remaining time, call `onPrepared`, check time again and POST once.
+
+## Resume after a lost response
+
+A `GASLESS_SUBMIT_UNCONFIRMED` error means the outcome is unknown. Replay the persisted request **unchanged** — never
+prepare the transfer again under a new key, which would request new approvals and could move the funds twice:
+
+```ts
+import { resubmitGaslessRequest } from "@symmio/trading-core";
+
+const receipt = await resubmitGaslessRequest(config, prepared.submit);
+```
+
+Check `prepared.deploymentKey` against `getGaslessDeploymentKey(config, { chainId })` before replaying.
+
+# previewSubAccountTransfer
+
+Reads only: the Max, both operational fees, what moves on-chain and what the target receives, and every reason the
+transfer could not be sent now. Omit `amount` to preview Max. Pass `from` to check a session key's delegation on both
+accounts; omitted, the owner is assumed.
+
+```ts
+const preview = await previewSubAccountTransfer(config, { source, target, amount: 400_000000000000000000n });
+// preview.fees.total, preview.receivedAmount, preview.blockers
+```
+
+## Returns
+
+<Returns type="PreviewSubAccountTransferReturnType">
+  `maxAmount` (source free balance), `amount`, `fees` (`source`, `target`, `total`, optional `setup`), `transferAmount`
+  (`amount − fees.source`, the on-chain `InternalTransfer` value), `receivedAmount` (`amount − fees.total`), `protected`
+  (whether each step needs a solver approval) and `blockers`. All amounts are 18-decimal. Fees are a quote and can
+  change before execution; a failed read throws rather than reporting zero.
+</Returns>
+
+## Blockers
+
+| Code                         | Meaning                                                                                              |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `SAME_ACCOUNT`               | `source` and `target` are the same account.                                                          |
+| `ACCOUNT_NOT_FOUND`          | One account does not exist on the AccountLayer.                                                      |
+| `OWNER_MISMATCH`             | The accounts belong to different owners.                                                             |
+| `CORE_MISMATCH`              | The accounts are not both on this chain's SYMMIO core.                                               |
+| `AMOUNT_NOT_ABOVE_FEES`      | The amount does not cover both fees; `minimumAmount` would.                                          |
+| `INSUFFICIENT_FREE_BALANCE`  | The amount is above the source's free balance.                                                       |
+| `TARGET_ALLOCATION_LIMIT`    | The transfer exceeds the allocation limit. `headroom` is absent when only a simulation is available. |
+| `SIGNER_NOT_DELEGATED`       | `selectors` lists the missing permissions on that account after applying any grants.                 |
+| `FEE_ALLOWANCE_TOO_LOW`      | That account's operational-fee allowance does not cover its fee.                                     |
+| `TIMELOCK_OUTER_CALL_LOCKED` | The AccountLayer `_call` entry point itself is timelocked on that account.                           |
+
+<Callout type="info">
+  The target's `deallocate` restarts its withdraw cooldown (`getWithdrawCooldownOf`): withdrawals the target starts
+  afterwards wait the full cooldown. Withdraw requests it already submitted keep their own unlock time.
+</Callout>
+
+React: [`useSubAccountTransferPreview` and `useTransferBetweenSubAccounts`](/react/account-layer#usesubaccounttransferpreview).
