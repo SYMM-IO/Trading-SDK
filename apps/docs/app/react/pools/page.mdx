@@ -1216,26 +1216,39 @@ Every field is optional. The hook takes the core query options plus `config`.
 
 ## `useRefundMarket`
 
-Reclaim a deposit on a **rejected** market. The authed **write** for the rejected-market flow: the mutation POSTs the rejected `marketAddress`, its `depositChain`, and the `recipientAddress` to send the deposit to, and resolves to a `PoolRefundResult` carrying the transfer's transaction hash.
+Request a refund of the wallet's **rejected deposits** on a market. An authed **write**: the mutation POSTs the `marketAddress`, its `depositChain`, and the `recipientAddress` to send the deposit to, and resolves to a `PoolRefundResult` carrying the accepted request's `refundId`. The payment is sent later.
 
 ```tsx
 const refund = useRefundMarket();
 
 refund.mutate({
   accessToken, // from useAuthenticateListing
-  marketAddress: rejectedMarket.contractAddress,
-  depositChain: rejectedMarket.chainId,
+  marketAddress: market.contractAddress,
+  depositChain: market.chainId,
   recipientAddress: account.address,
 });
 ```
 
-Use it only for a market whose `marketStatus` is `REJECTED` (from [`useUserListingMarkets`](#useuserlistingmarkets)). On success the hook invalidates `getUserTransactions`, `getPoolTransactions` and `getUserListingMarkets`, so mounted views refetch.
+The market can have any `marketStatus`; offer it when [`usePoolPosition`](#composed-pool-reads)'s `refundableToken` is above zero and its `refundingToken` is zero. On success the hook invalidates `getUserTransactions`, `getPoolTransactions` and `getUserListingMarkets`, so mounted views refetch and show the deposits as `refunding`.
+
+A `409` / `54` error means a refund is already in progress, for example when a retry follows a lost response. The hook invalidates the same queries for it; check it with `isRefundInProgressError(refund.error)`, exported from `@symmio/trading-react` as well as core, and show it like an accepted request, not as a failure.
+
+Success means the refund was **accepted**, not paid. The outcome arrives later: the deposits become `refund` when paid, or `rejected` again when the payment fails. Poll for it while `refundingToken` is above zero, for example with `usePoolPosition({ ..., refetchInterval: 15_000 })`. An unchanged read right after acceptance may be stale, so treat the deposits as failed only after they were seen `refunding` and went back to `rejected`. Polling reads only the position's history, so call [`invalidateRefundReads`](#invalidaterefundreads) once the refund settles to bring the other transaction lists along. [`useListingNotifications`](/react/notifications#uselistingnotifications) (`refund_completed`, `refund_failed`, `refund_manual_review`) can refresh a view sooner, but delivery is best effort and missed events are not resent. See [`refundMarket`](/core/pools/refund#reading-the-outcome) for the lifecycle.
 
 <Callout type="info">
   **Enigma-only.** `mutate` rejects with `LISTING_NOT_CONFIGURED` off a chain with no listing backend, a bad or expired
-  token as a `REFUND_MARKET_FAILED` `401`, and a non-refundable market (not rejected, or already refunded) by the
-  service.
+  token as a `REFUND_MARKET_FAILED` `401`, and a market with nothing to refund (no rejected deposit, or already
+  refunded) by the service.
 </Callout>
+
+## `invalidateRefundReads`
+
+Mark the reads a refund changes as stale: `getUserTransactions`, `getPoolTransactions` and `getUserListingMarkets`. [`useRefundMarket`](#userefundmarket) calls it when a request is accepted. Call it again when the refund settles, paid or failed, or on a `refund_completed` / `refund_failed` notification.
+
+```tsx
+const queryClient = useQueryClient();
+if (settled) await invalidateRefundReads(queryClient);
+```
 
 ## `useRetryListingInfo`
 
@@ -1691,6 +1704,8 @@ Sides the backend reported nothing for are omitted, so an empty array means no i
 
 The same response carries the pool's **lock**: `isLocked` and `lockReasons` (a `MarketLockReason[]`). A lock pauses deposits only — trading, withdrawals and claims stay available — so surface it next to the status badge rather than as a lifecycle state, and gate the deposit flow on it. A reason this SDK release does not know arrives as `MarketLockReason.UNKNOWN`; it is still a lock. The catalogue row from `useListingMarkets` has the flag but not the reasons, so this is the read to explain a lock with.
 
+It also carries `delistReason`: why the pool was delisted, as free text written by an operator, or `null` when the backend has no reason. It can be set while a delisting is still in progress, so check that `marketStatus` is `DELISTED` before presenting the pool as delisted. Catalogue rows do not have it.
+
 ### Fetch only the visible tab
 
 Each table is a separate backend with its own latency and its own way of failing. Gate the hooks on the open tab so a tab nobody is looking at is not holding a request open:
@@ -1707,7 +1722,7 @@ const history = usePoolTradeHistory({ symbolId, query: { enabled: tab === "trade
 
 ### Limit orders are not protocol LIMIT orders
 
-The limit-orders tab is `useSearchTpSlOrders` with `conditionalOrderType: TpSlSearchOrderType.SEND_QUOTE` and **no** `account` or `subAccount` — that omission is what makes it pool-wide.
+The limit-orders tab is `useSearchTpSlOrders` with `conditionalOrderType: TpSlSearchOrderType.SEND_QUOTE` and **no** `account`, `subAccount` or `quoteIds` — that omission is what makes it pool-wide.
 
 A `send_quote` order opens a quote when a trigger fires, which is a different mechanism from a protocol LIMIT order. The lowcap solver declares `limitOrder: false` and can still have them, so do not gate this tab on that capability.
 

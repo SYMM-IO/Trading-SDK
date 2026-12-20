@@ -400,12 +400,18 @@ export interface PoolCancelWithdrawResult {
 }
 
 /**
- * The receipt returned by `refundMarket` — the outcome of refunding a deposit on
- * a rejected market.
+ * The receipt returned by `refundMarket` — an **accepted** refund request, not a
+ * paid one.
+ *
+ * The service queues the refund and sends the payment later. Read the outcome
+ * from the wallet's deposit history (rows move `rejected` → `refunding` →
+ * `refund`, or back to `rejected` when the payment fails) or from the listing
+ * notifications `refund_completed`, `refund_failed` and `refund_manual_review`,
+ * which carry this `refundId`.
  */
 export interface PoolRefundResult {
-  /** On-chain hash of the refund transfer. */
-  transactionHash: string;
+  /** Id of the accepted refund request; the refund notifications echo it as `refundId`. */
+  refundId: string;
 }
 
 /**
@@ -720,6 +726,14 @@ export interface ListingMarketDetail {
    * {@link MarketLockReason.UNKNOWN}.
    */
   lockReasons: MarketLockReason[];
+  /**
+   * Why the pool was delisted, as free text written by an operator — not a code,
+   * so wording varies between pools with the same cause. `null` when the backend
+   * has no reason. It can be set before {@link ListingMarketDetail.marketStatus}
+   * becomes `DELISTED`, while a delisting is in progress, so check the status
+   * before presenting the pool as delisted.
+   */
+  delistReason: string | null;
   /** Maximum leverage the market allows, as a whole multiplier. */
   maxLeverage: number;
   /** Share of revenue routed to token buybacks, as a percentage (`50` = 50%). */
@@ -763,11 +777,17 @@ export enum PoolTransactionType {
 /**
  * Where a pool transaction sits in its lifecycle, as the backend reports it to
  * users.
+ *
+ * A deposit on a rejected market moves `REJECTED` → `REFUNDING` (a refund was
+ * accepted and its payment is in flight) → `REFUND` (paid). When the payment
+ * fails it returns to `REJECTED`.
  */
 export enum PoolTransactionStatus {
   PENDING = "pending",
   SUCCESS = "success",
   REJECTED = "rejected",
+  /** A refund was accepted for this rejected deposit and its payment is in flight. */
+  REFUNDING = "refunding",
   REFUND = "refund",
   CANCELED = "canceled",
 }

@@ -12,6 +12,7 @@
  *
  * @see Source of truth — SYMMIO `perps-core`, branch `version_0.8.6`, commit
  * `3e25e6e`: {@link https://github.com/SYMM-IO/perps-core/blob/3e25e6e2130702e92668aeb2dec68395ac25129f/abis/symmio.json}.
+ * Includes the pending ViewFacet effectiveAllocatedBalance(address) getter.
  * Upgrading to a new contracts version means swapping the fragments in this
  * folder in place as part of a new SDK release — see `ARCHITECTURE.md` §2.
  */
@@ -9715,6 +9716,25 @@ export const symmioAbi = [
   {
     inputs: [],
     name: "deallocateCooldown",
+    outputs: [
+      {
+        internalType: "uint256",
+        name: "",
+        type: "uint256",
+      },
+    ],
+    stateMutability: "view",
+    type: "function",
+  },
+  {
+    inputs: [
+      {
+        internalType: "address",
+        name: "partyA",
+        type: "address",
+      },
+    ],
+    name: "effectiveAllocatedBalance",
     outputs: [
       {
         internalType: "uint256",

@@ -1,9 +1,9 @@
-import { ListingDepositChainId } from "@symmio/trading-core";
+import { ListingDepositChainId, SymmApiError } from "@symmio/trading-core";
 import { act, waitFor } from "@testing-library/react";
 import { arbitrum, base } from "viem/chains";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SymmioRequestError } from "../errors/symmio-request-error";
-import { createMockSymmioConfig, renderHookWithProviders } from "../test/test-utils";
+import { createMockSymmioConfig, createTestQueryClient, renderHookWithProviders } from "../test/test-utils";
 
 const refundMarketMutationOptions = vi.hoisted(() => vi.fn());
 
@@ -14,7 +14,7 @@ vi.mock("@symmio/trading-core", async (importOriginal) => {
 
 import { useRefundMarket } from "./use-refund-market";
 
-const RECEIPT = { transactionHash: "0xabc" };
+const RECEIPT = { refundId: "refund-1" };
 
 const VARIABLES = {
   accessToken: "eyJhbGc.header.sig",
@@ -58,6 +58,45 @@ describe("useRefundMarket", () => {
     });
 
     expect(mutationFn).toHaveBeenCalledWith({ ...VARIABLES, chainId: base.id });
+  });
+
+  function refusal(errorCode: number) {
+    return new SymmApiError({
+      code: "REFUND_MARKET_FAILED",
+      message: "Refused",
+      status: 409,
+      statusText: "Conflict",
+      responseData: { error_code: errorCode },
+      url: "/v2/market/refund",
+      method: "post",
+    });
+  }
+
+  const REFRESHED = [["getUserTransactions"], ["getPoolTransactions"], ["getUserListingMarkets"]];
+
+  async function settle(mutationFn: ReturnType<typeof vi.fn>) {
+    const { config } = createMockSymmioConfig();
+    mockMutationFn(mutationFn);
+    const queryClient = createTestQueryClient();
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    const { result } = renderHookWithProviders(() => useRefundMarket({ config }), { queryClient });
+    await act(async () => {
+      await result.current.mutateAsync(VARIABLES).catch(() => undefined);
+    });
+    await waitFor(() => expect(result.current.isIdle).toBe(false));
+    return invalidate.mock.calls.map(([filters]) => filters?.queryKey);
+  }
+
+  it("refreshes the transaction lists and pools view once the refund is accepted", async () => {
+    expect(await settle(vi.fn().mockResolvedValue(RECEIPT))).toEqual(REFRESHED);
+  });
+
+  it("refreshes them too when a refund is already in progress (409 / 54)", async () => {
+    expect(await settle(vi.fn().mockRejectedValue(refusal(54)))).toEqual(REFRESHED);
+  });
+
+  it("refreshes nothing on any other refusal", async () => {
+    expect(await settle(vi.fn().mockRejectedValue(refusal(51)))).toEqual([]);
   });
 
   it("normalizes a rejected mutationFn to a SymmioRequestError", async () => {

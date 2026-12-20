@@ -147,12 +147,14 @@ Each `PoolTransaction`:
     `DEPOSIT` or `WITHDRAW`.
   </Property>
   <Property name="status" type="PoolTransactionStatus">
-    `PENDING`, `SUCCESS`, `REJECTED`, `REFUND` or `CANCELED`.
+    `PENDING`, `SUCCESS`, `REJECTED`, `REFUNDING`, `REFUND` or `CANCELED`. A rejected deposit moves `REJECTED` →
+    `REFUNDING` (refund accepted, payment in flight) → `REFUND` (paid), or back to `REJECTED` when the payment fails.
   </Property>
   <Property name="depositFinalized" type="boolean | null" optional>
     A successful deposit with `true` has received LP shares. For pending or successful deposits, `false` means LP credit
-    is pending. Rejected deposits require recovery through a retry or refund. Refunded and canceled deposits are
-    terminal. Withdrawals return `null`. The SDK omits missing or malformed values.
+    is pending. Rejected deposits require recovery through a retry or refund; refunding deposits are waiting for the
+    refund payment. Refunded and canceled deposits are terminal. Withdrawals return `null`. The SDK omits missing or
+    malformed values.
   </Property>
   <Property name="time" type="number">
     When the transaction happened, Unix **seconds**.

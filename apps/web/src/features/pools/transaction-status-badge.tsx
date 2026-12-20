@@ -5,6 +5,7 @@ const STATUS_VARIANT: Record<PoolTransactionStatus, "positive" | "warning" | "de
   [PoolTransactionStatus.SUCCESS]: "positive",
   [PoolTransactionStatus.PENDING]: "warning",
   [PoolTransactionStatus.REJECTED]: "destructive",
+  [PoolTransactionStatus.REFUNDING]: "warning",
   [PoolTransactionStatus.REFUND]: "outline",
   [PoolTransactionStatus.CANCELED]: "outline",
 };

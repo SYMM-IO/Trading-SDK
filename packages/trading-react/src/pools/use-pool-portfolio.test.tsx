@@ -90,16 +90,9 @@ describe("portfolio hook composition", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     catalog([market("Funded"), market("Empty", 0n), market("Refunded", wei, ListingMarketStatus.REJECTED)]);
+    // A refunded deposit is one row that moved rejected -> refunding -> refund.
     reads.deposits.mockResolvedValue({
       items: [
-        {
-          transactionId: "rejected",
-          tokenAddress: "Refunded",
-          chainId: 0,
-          type: "deposit",
-          status: "rejected",
-          amount: wei,
-        },
         {
           transactionId: "refund",
           tokenAddress: "Refunded",
@@ -109,7 +102,7 @@ describe("portfolio hook composition", () => {
           amount: wei,
         },
       ],
-      count: 2,
+      count: 1,
     });
     reads.profit.mockResolvedValue(profit);
     reads.detail.mockResolvedValue({});

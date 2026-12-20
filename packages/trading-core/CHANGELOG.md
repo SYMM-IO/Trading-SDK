@@ -1,5 +1,53 @@
 # @symmio/trading-core
 
+## 4.17.0
+
+### Minor Changes
+
+- 87f0710: `transferBetweenSubAccounts` moves free balance from one sub-account to another of the same owner as one atomic gasless batch: the source's `internalTransfer` and the target's `deallocate`, each signed for its own account and run through `executeTimelockOp`, with one solver approval for each timelocked step. `amount` is what leaves the source; each account pays its own operational fee, so the target gains `amount` minus both fees. There is no wallet fallback. `timelock` is optional: omitted, the capability comes from the selected solver's `/info` and approvals are posted to that solver. `onPrepared` receives the signed, JSON-safe request before it is posted; replay `prepared.submit` with `resubmitGaslessRequest` after a lost response.
+
+  `previewSubAccountTransfer` reads the Max, both fees, the moved and received amounts and every blocker (`SubAccountTransferBlocker`) without signing. `useSubAccountTransferPreview` and `useTransferBetweenSubAccounts` wrap them in React; the hook reads the solver's timelock capability through the query cache when the variables carry none, and after confirmation refreshes both accounts' balances, nonces and fee allowances, previews, transfer history, and the target's withdraw cooldown and withdrawable time.
+
+  Optional `targetSetup` includes missing receiver grants, fee allowance and protection in the same transfer. Preview includes the setup portion in the total. Submit with `expectedFees` to reject a changed quote before signing.
+
+  Preview and submission check effective selector permissions and include reserved opening fees in the receiver's allocation. Older deployments simulate the exact balance move and can return `TARGET_ALLOCATION_LIMIT` without `headroom`. Every initial transfer checks the effective Muon validity and reserves 18 seconds for relay.
+
+## 4.16.0
+
+### Minor Changes
+
+- 8755ec3: Async refunds. `refundMarket` and `useRefundMarket` now resolve once the listing service accepts the request (`202`) and return `PoolRefundResult { refundId }` instead of `{ transactionHash }`; the payment is sent later. Deposits gain the `PoolTransactionStatus.REFUNDING` status (`rejected` → `refunding` → `refund`, or back to `rejected` when the payment fails), and `PoolDepositHistory` gains a required `refunding` bucket. `calculatePoolPosition` now reports `refundableToken` as the rejected deposits only, adds `refundingToken`, counts refunding deposits as uncredited, and sets `fullyRefunded` only when nothing is rejected, refunding or live. Listing notifications add the `refund_completed`, `refund_failed` and `refund_manual_review` kinds with `refundId`, `refundAmount`, `refundStatus` and `refundTransactionHash`; `refundAmount` is set only when the service sends an exact integer.
+
+  Also in this release:
+  - `toRefundResult` now takes the `{ refund_id }` response body instead of `{ tx_hash }`.
+  - `refundMarket` throws `REFUND_MARKET_FAILED` when a success response carries no `refund_id`, such as a synchronous `200 { tx_hash }`, instead of resolving without an id.
+  - New `isRefundInProgressError(error)`: `true` for the service's `409` / `54` (a refund is already in progress), which callers should treat like an accepted request. `useRefundMarket` refreshes the same queries on that error as on success. `@symmio/trading-react` exports it too.
+  - New `invalidateRefundReads(queryClient)` in `@symmio/trading-react`: refreshes the transaction lists and pools view a refund changes. Call it when a refund settles; `useRefundMarket` calls it on acceptance.
+  - `calculatePoolPosition` counts a `depositHistory` without the `refunding` bucket as zero instead of throwing.
+  - The deprecated settlement-loss APIs from 4.12.0 (`calculateExpectedSettlementLoss` and the `expectedSettlementLoss` fields) are not removed in this release; they stay deprecated and will go in a later major.
+
+## 4.15.0
+
+### Minor Changes
+
+- bb8441f: `ListingMarketDetail` gains `delistReason: string | null`: why a pool was delisted, as free text written by an operator. It is `null` when the backend sends no reason or a blank one. It is not a code, so wording varies between pools with the same cause. Only the detail read returns it, not catalogue rows. An object literal typed as `ListingMarketDetail` must now include it.
+
+## 4.14.0
+
+### Minor Changes
+
+- 9b511b6: `searchTpSlOrders` takes an optional `quoteIds: readonly bigint[]`, sent to the TP/SL handler as `quote_ids` (JSON integers): one request returns the orders of every listed quote, on-chain or temporary (negative) ids as the handler stores them. An empty list returns an empty, complete page without a request; a `0n` id, or one beyond `Number.MAX_SAFE_INTEGER` either way, throws `INVALID_TPSL_QUOTE_ID`. `searchTpSlOrdersQueryOptions` treats it as a scope (its key sorts and de-duplicates the ids), and `useSearchTpSlOrders` accepts and forwards it.
+
+  A handler build that does not serve the filter may ignore it, so a caller that cannot rule that out keeps only rows on the ids it asked for.
+
+- 3912c39: `searchTpSlOrders` takes an optional `subAccount`, sent to the TP/SL handler as `sub_account`: one request returns the orders on every Virtual Account under a SubAccount. `searchTpSlOrdersQueryOptions` treats it as a scope, like `account` and `symbolId`, and `useSearchTpSlOrders` accepts and forwards it.
+
+  Only use it against a handler that supports the filter: a handler that does not serve it may ignore the field and return every account's orders. Orders created before the handler stored the SubAccount match only after its backfill, so absence from any search that carries `subAccount` never proves an order is gone.
+
+### Patch Changes
+
+- 8544207: Remove the unused per-market TVL request and its types from the generated inventory client.
+
 ## 4.13.0
 
 ### Minor Changes

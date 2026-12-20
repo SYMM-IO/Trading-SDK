@@ -2,12 +2,12 @@ import { Callout } from "nextra/components";
 
 # refundMarket
 
-Refund a deposit on a **rejected** market — reclaim the funds a user deposited into a market whose listing was rejected.
+Request a refund of the caller's **rejected** deposits on a market — the funds the listing service received and did not accept.
 
 ```ts
 import { refundMarket } from "@symmio/trading-core";
 
-const receipt = await refundMarket(config, {
+const { refundId } = await refundMarket(config, {
   accessToken: token.accessToken,
   marketAddress: rejectedMarket.contractAddress,
   depositChain: rejectedMarket.chainId,
@@ -15,7 +15,60 @@ const receipt = await refundMarket(config, {
 });
 ```
 
-Use it only for a market whose `marketStatus` is [`REJECTED`](/core/pools/listing-market-type) — the service moves the deposit to `recipientAddress` and returns the transfer's transaction hash.
+The market can have any `marketStatus`: one that was rejected and listed later still refunds its old deposits. Offer it when [`refundableToken`](/core/pools/position#refunds) is above zero and `refundingToken` is zero: while a refund is in progress the service refuses another one with `409` / `54`. The service queues the refund and sends the payment to `recipientAddress` later.
+
+<Callout type="warning">
+  **Accepted is not paid.** The refund is asynchronous: the service answers `202 Accepted` with a `refundId`, and a
+  resolved `refundMarket` call means only that the request was accepted. Do not show the funds as returned until the
+  deposit history shows them as `refund`.
+</Callout>
+
+## What gets refunded
+
+A refund covers only the wallet's deposits on the market whose status is `rejected`. If the market was relisted, the new cycle's `pending`, `success` and `transferred` deposits are never refunded. [`calculatePoolPosition`](/core/pools/position#refunds) exposes that amount as `refundableToken`.
+
+## Reading the outcome
+
+Each refunded deposit moves through the deposit history:
+
+| Status      | Meaning                                                       |
+| ----------- | ------------------------------------------------------------- |
+| `rejected`  | Refundable. A failed payment also puts the deposit back here. |
+| `refunding` | The refund was accepted and the payment is in flight.         |
+| `refund`    | Paid. The row carries the `refundTransactionHash`.            |
+
+The deposit history is the source of truth. Poll [`getUserTransactions`](/core/pools/user-transactions) (or [`getPoolTransactions`](/core/pools/pool-transactions)) every 10–15 seconds while `calculatePoolPosition`'s `refundingToken` is above zero, and stop when none is left. Filter with `transactionStatus: PoolTransactionStatus.REFUNDING` to fetch only the refunds still in flight. A deposit that moves to `refund` was paid; one that moves back to `rejected` was not, and can be refunded again. There is no endpoint that reads a refund by its `refundId`.
+
+```ts
+import { getUserTransactions, PoolTransactionStatus } from "@symmio/trading-core";
+
+const { count } = await getUserTransactions(config, {
+  accessToken,
+  transactionStatus: PoolTransactionStatus.REFUNDING,
+});
+const stillRefunding = count > 0;
+```
+
+A refund in manual review keeps its deposits `refunding` for hours, until operations mark it paid or failed, so slow the polling down rather than treating it as stuck.
+
+The [listing notifications](/core/notifications/watch-notification-envelopes#refund-events) `refund_completed`, `refund_failed` and `refund_manual_review` can update a view sooner, but treat them as a hint, not the outcome:
+
+- Delivery is best effort. A missed event is not resent, for example while the page was closed, so refresh the history when one arrives instead of relying on it.
+- Events carry no unique id. Deduplicate on `refundId`, `refundStatus` and `timestamp`; the latest one wins.
+- `refund_manual_review` is not final: a `refund_completed` or `refund_failed` follows later.
+
+```ts
+import { watchListingNotifications } from "@symmio/trading-core";
+
+const stop = watchListingNotifications(config, {
+  subscriptions: [{ account, channel: listingChannel }],
+  onNotification: (event) => {
+    if (!event.kind.startsWith("refund_")) return;
+    // Any refund outcome: reread the history rather than trusting the event alone.
+    void refetchDepositHistory();
+  },
+});
+```
 
 <Callout type="info">
   This is a REST write against the listing backend, not a contract call, and it is **authed**: the `accessToken` from
@@ -36,7 +89,7 @@ Pool listing is **chain-level** — one listing backend is served per chain — 
     or expired token yields a `401` (see [Throws](#throws)).
   </Property>
   <Property name="marketAddress" type="string" required>
-    The rejected market's token contract address — an EVM `0x…` address, or a Solana base58 address for a
+    The market's token contract address — an EVM `0x…` address, or a Solana base58 address for a
     Solana-deposited listing.
   </Property>
   <Property name="depositChain" type="ListingDepositChainId" required>
@@ -55,7 +108,8 @@ Pool listing is **chain-level** — one listing backend is served per chain — 
 ## Returns
 
 <Returns type="Promise<PoolRefundResult>">
-  The refund receipt. `transactionHash` is the on-chain hash of the refund transfer.
+  The accepted refund request. `refundId` identifies it; the refund notifications echo it. There is no transaction hash
+  yet: the payment is sent later.
 </Returns>
 
 ## Mutation options
@@ -68,16 +122,51 @@ const { mutateAsync } = useMutation(refundMarketMutationOptions(config));
 await mutateAsync({ accessToken, marketAddress, depositChain, recipientAddress });
 ```
 
-`refundMarketMutationOptions(config)` returns a `{ mutationKey, mutationFn }` bag for `useMutation`. It is modeled as a mutation, not a query: it moves a deposit back to the user, so it is a one-shot write, not cached data.
+`refundMarketMutationOptions(config)` returns a `{ mutationKey, mutationFn }` bag for `useMutation`. It is modeled as a mutation, not a query: it submits a refund request, so it is a one-shot write, not cached data. The mutation succeeds once the request is accepted.
 
 ## Throws
 
 - `LISTING_NOT_CONFIGURED` — a `SymmError` (`kind: "config"`) when the chain has no `listing` backend configured. Gate with `supportsListingService` to hide the refund action instead of erroring.
-- `REFUND_MARKET_FAILED` — the request itself failed. Any axios failure becomes a `SymmApiError` carrying `status`, `statusText`, `responseData`, `url` and `method`; a non-axios throw becomes a plain `SymmError` (`kind: "api"`). A **`401`** means the `accessToken` was missing, malformed, or expired; the service also rejects a market that is not refundable (e.g. not rejected, or already refunded) — each surfaces with the service's message and status as-is.
+- `REFUND_MARKET_FAILED` — the request itself failed. Any axios failure becomes a `SymmApiError` carrying `status`, `statusText`, `responseData`, `url` and `method`; a non-axios throw becomes a plain `SymmError` (`kind: "api"`). A **`401`** means the `accessToken` was missing, malformed, or expired; the service also rejects a market with nothing to refund (e.g. no rejected deposit, or already refunded) — each surfaces with the service's message and status as-is. A success response without a `refund_id`, such as a synchronous `200 { tx_hash }` from a service that is not on the asynchronous contract, also throws it, without a `status`.
+
+Several refusals share a status, so read `error_code` in `responseData` (`{ error_code, error_message, error_detail }`):
+
+| Status / `error_code` | Meaning                                                                                               |
+| --------------------- | ----------------------------------------------------------------------------------------------------- |
+| `409` / `54`          | A refund of these deposits is already in progress. Treat it as accepted, for example after a timeout. |
+| `409` / `51`          | Refunds are paused (`error_detail: [{ "operation": "refunds" }]`). Try again later.                   |
+| `409` / `63`          | A deposit is still being transferred. Try again in about a minute.                                    |
+| `409` / `55`          | The market's listing fee is under review. Contact support.                                            |
+| `409` / `2`           | A temporary database error. Try again later.                                                          |
+| `400` / `62`          | `recipientAddress` is not an address on the deposit chain.                                            |
+| `400` / `33`          | `marketAddress` does not match the deposit chain.                                                     |
+| `400` / `31`          | Nothing is left to refund after fees.                                                                 |
+| `404` / `30`          | The wallet has no rejected deposit to refund.                                                         |
+| `404` / `23`          | The wallet has no deposit on this market.                                                             |
+| `404` / `21`          | The market does not exist.                                                                            |
+
+[`isRefundInProgressError`](#isrefundinprogresserror) recognizes `409` / `54` on a `SymmApiError` or React's normalized error.
+
+## isRefundInProgressError
+
+```ts
+import { isRefundInProgressError, refundMarket } from "@symmio/trading-core";
+
+try {
+  await refundMarket(config, parameters);
+} catch (error) {
+  if (!isRefundInProgressError(error)) throw error;
+  // Already in progress: the deposits are `refunding`, exactly as after an accepted request.
+}
+```
+
+Returns `true` only when the error carries `status` `409` and `responseData.error_code` `54`.
 
 ## Related
 
 - [`getUserListingMarkets`](/core/pools/get-user-listing-markets) — surfaces the user's markets and their `marketStatus`, including `REJECTED`.
+- [Pool position](/core/pools/position#refunds) — `refundableToken`, `refundingToken` and `fullyRefunded`.
+- [Listing events](/core/notifications/watch-notification-envelopes#refund-events) — the refund outcome notifications.
 - [Listing auth](/core/pools/listing-auth) — mints the `accessToken` this write requires.
 - [`useRefundMarket`](/react/pools#userefundmarket) — the React hook.
 - [Pools](/core/pools) — the slice overview.

@@ -13,6 +13,7 @@ import { NotificationsSocketPanel } from "./notifications-socket-panel";
 import { PricesSocketPanel } from "./prices-socket-panel";
 import { QuoteLivePanel } from "./quote-panel";
 import { TpSlNotificationsSocketPanel } from "./tpsl-notifications-socket-panel";
+import { TpSlSearchPanel } from "./tpsl-search-panel";
 
 /** Build TanStack `query` overrides for a polled live source. */
 function pollOptions(active: boolean, intervalMs: number) {
@@ -75,6 +76,28 @@ export const MAGIC_CATALOG: MagicMethod[] = [
     source: "poll",
     keywords: ["markets", "symbols", "contract symbols", "leverage", "fees"],
     Panel: MarketsLivePanel,
+  },
+  {
+    id: "tpsl-search-by-quote-ids",
+    label: "TP/SL by quote ids",
+    description:
+      "Live take-profit / stop-loss legs of the listed quotes, in one TP/SL handler search (useSearchTpSlOrders with quoteIds).",
+    group: "solver",
+    source: "poll",
+    keywords: [
+      "tpsl",
+      "tp",
+      "sl",
+      "take profit",
+      "stop loss",
+      "conditional",
+      "coh",
+      "search",
+      "quote ids",
+      "useSearchTpSlOrders",
+    ],
+    bodyMaxHeight: 460,
+    Panel: TpSlSearchPanel,
   },
   {
     id: "party-a-open-positions",

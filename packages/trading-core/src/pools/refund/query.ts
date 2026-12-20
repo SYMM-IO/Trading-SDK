@@ -3,7 +3,8 @@ import { refundMarket, type RefundMarketParameters, type RefundMarketReturnType 
 
 /**
  * Build TanStack Mutation options for {@link refundMarket}. Modeled as a mutation:
- * it moves a deposit back to the user, so it is a one-shot write, not cached data.
+ * it submits a refund request, so it is a one-shot write, not cached data. The
+ * mutation resolves once the request is accepted; the payment follows later.
  *
  * @param config - The SDK config.
  * @returns Options to pass to `useMutation`.

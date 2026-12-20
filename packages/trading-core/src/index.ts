@@ -2771,6 +2771,38 @@ export {
 } from "./transfers";
 
 /**
+ * Transfer between sub-accounts (gasless)
+ * ---------------------------------------
+ * `transferBetweenSubAccounts` moves free balance from one sub-account to another
+ * of the same owner as one atomic gasless batch: the source's `internalTransfer`
+ * and the target's `deallocate`, each wrapped in `executeTimelockOp` with a solver
+ * approval when its selector is timelocked. `previewSubAccountTransfer` reports
+ * the Max, both fees, the received amount and every blocker before anything is
+ * signed. Resume a lost response with `resubmitGaslessRequest(config, prepared.submit)`.
+ */
+export {
+  SubAccountTransferBlockedError,
+  getPreviewSubAccountTransferQueryKey,
+  previewSubAccountTransfer,
+  previewSubAccountTransferQueryOptions,
+  transferBetweenSubAccounts,
+  transferBetweenSubAccountsMutationOptions,
+  type PreparedSubAccountTransfer,
+  type PreviewSubAccountTransferData,
+  type PreviewSubAccountTransferOptions,
+  type PreviewSubAccountTransferParameters,
+  type PreviewSubAccountTransferQueryKey,
+  type PreviewSubAccountTransferQueryOptions,
+  type PreviewSubAccountTransferReturnType,
+  type SubAccountTransferBlocker,
+  type SubAccountTransferFees,
+  type SubAccountTransferSetup,
+  type SubAccountTransferTimelock,
+  type TransferBetweenSubAccountsParameters,
+  type TransferBetweenSubAccountsReturnType,
+} from "./transfers";
+
+/**
  * Candles slice
  * -------------
  * Chart data, decoupled from any chart library. A `CandleSource` supplies the
@@ -2979,6 +3011,7 @@ export {
   getWeeklyListingLimitQueryKey,
   getWeeklyListingLimitQueryOptions,
   isListMarketDepositChain,
+  isRefundInProgressError,
   listMarket,
   listMarketMutationOptions,
   parseListingValue,

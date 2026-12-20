@@ -4,6 +4,10 @@ Public approvals authorize exact raw calldata once. Neither the SDK nor an injec
 transport may automatically repeat issuance after a timeout. Import from
 `@symmio/trading-core`; see the [setup guide](.) before requesting approval.
 
+An approval is bound to one root account. A flow that spans two roots, such as
+[`transferBetweenSubAccounts`](/core/account-layer/transfer-between-sub-accounts), requests
+one approval per timelocked step, each against its own account's root.
+
 ## `earlyWithdraw`
 
 ```ts

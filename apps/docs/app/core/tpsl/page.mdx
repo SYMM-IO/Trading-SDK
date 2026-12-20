@@ -21,7 +21,7 @@ For a brand-new order that should ship with a TP and/or SL attached, the flow is
 
 1. Call [`instantOpen`](/core/solvers/instant-open) (or `instantOpenAuto`). The solver responds with a `tempQuoteId` (negative integer) that identifies the pending trade **before** it anchors on-chain.
 2. Immediately POST [`setQuoteTpSl`](/core/tpsl/set-quote-tpsl) using that `tempQuoteId` as the `quoteId` argument. The handler creates the conditional order against the pre-chain identity.
-3. When the position anchors on-chain and gets its real positive `quoteId`, the handler transparently maps `tempQuoteId ↔ quoteId`. **The TP/SL row survives the transition** — you can read it back with either id.
+3. When the position anchors on-chain and gets its real positive `quoteId`, the handler transparently maps `tempQuoteId ↔ quoteId`. **The TP/SL row survives the transition** — you can read it back with either id through [`getQuoteTpSl`](/core/tpsl/get-quote-tpsl).
 
 The React layer wraps this in [`useInstantOpenWithTpSl`](/react/tpsl), which orchestrates both POSTs and stitches the state into one mutation. Directly in `core`, it's two sequential calls: `instantOpenAuto` → `setQuoteTpSl` with the returned `tempQuoteId`.
 
@@ -29,7 +29,7 @@ The React layer wraps this in [`useInstantOpenWithTpSl`](/react/tpsl), which orc
 
 **Conditional order** — one leg of a TP/SL, addressed by a handler-issued `cohQuoteId` (e.g. `"coh4213"`). A quote has at most one active TP and one active SL at a time.
 
-**Quote id vs temp quote id** — a pre-chain instant-open exists at the handler under a hedger-issued `tempQuoteId` (negative integer). Once it anchors on-chain, the same order gains a positive `quoteId`. **TP/SL orders are addressable by either id** — the handler maps them, so reads and writes can use whichever id the caller has. [`getQuoteTpSl`](/core/tpsl/get-quote-tpsl) accepts a negative `tempQuoteId` so a pre-chain quote's TP/SL can be read the moment the hedger accepts an instant open.
+**Quote id vs temp quote id** — a pre-chain instant-open exists at the handler under a hedger-issued `tempQuoteId` (negative integer). Once it anchors on-chain, the same order gains a positive `quoteId`. **TP/SL orders are addressable by either id** — the handler maps them, so single-quote reads and writes can use whichever id the caller has. A [`searchTpSlOrders`](/core/tpsl/search-tpsl-orders) `quoteIds` filter is the exception: it matches ids as the handler stores them, so pass both ids for a quote that resolved moments ago. [`getQuoteTpSl`](/core/tpsl/get-quote-tpsl) accepts a negative `tempQuoteId` so a pre-chain quote's TP/SL can be read the moment the hedger accepts an instant open.
 
 **Notification frame** — a `report` on the WebSocket, normalized into a [`TpSlNotification`](/core/tpsl/tpsl-notification). Carries `primaryIdentifier` (on-chain id or `0`), `secondaryIdentifier` (temp id or `0`), `conditionalOrderType` (`take_profit` | `stop_loss`), `state`, `successful`, and — on some frames — `details.trigger_price`. This is the source of truth for state transitions; the SDK does **not** poll after mutations.
 

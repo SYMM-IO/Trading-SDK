@@ -34,6 +34,30 @@ function stripGaslessProtocolInstance(spec: OpenApiDocument): OpenApiDocument {
   ) as OpenApiDocument;
 }
 
+/**
+ * The listing service's asynchronous refund contract (VIBE-2566): `POST
+ * /v2/market/refund` answers `202 { refund_id }`, and deposits gain the
+ * `refunding` status. The published spec does not describe it yet, so patch it
+ * here instead of editing the generated file. Each step is a no-op once the
+ * spec carries it; remove this function when the deployed spec does.
+ */
+function applyAsyncRefundContract(spec: OpenApiDocument): void {
+  const schemas = spec.components?.schemas;
+  if (!schemas) return;
+  for (const name of ["TransactionStatus", "UserReadableTransactionStatus"]) {
+    const schema = schemas[name];
+    if (!schema || "$ref" in schema || !Array.isArray(schema.enum) || schema.enum.includes("refunding")) continue;
+    // Keep the spec's order: `refunding` sits between `rejected` and `refund`.
+    const at = schema.enum.indexOf("rejected");
+    schema.enum.splice(at < 0 ? schema.enum.length : at + 1, 0, "refunding");
+  }
+  const response = schemas.RefundResponseSchema;
+  if (response && !("$ref" in response) && !response.properties?.refund_id) {
+    response.properties = { refund_id: { type: "string", title: "Refund Id" } };
+    response.required = ["refund_id"];
+  }
+}
+
 export default defineConfig({
   enigmaSolver: {
     input: {
@@ -210,6 +234,14 @@ export default defineConfig({
               anyOf: [{ type: "string" }, { type: "null" }],
               title: "Sub Account",
             };
+            // Same for `quote_ids`: orders on any of the listed quote ids, as
+            // stored (on-chain ids, or temporary negative ids not yet moved).
+            // Defined by the staging handler's spec
+            // (https://tpsl-stage.enigma.bz/openapi.json, checked 2026-12-15).
+            searchRequest.properties.quote_ids ??= {
+              anyOf: [{ type: "array", items: { type: "integer" } }, { type: "null" }],
+              title: "Quote Ids",
+            };
           }
           return spec;
         },
@@ -290,6 +322,7 @@ export default defineConfig({
         // name before orval derives anything from it.
         transformer: (spec) => {
           if (spec.info) spec.info.title = "Lowcap Permissionless Listing";
+          applyAsyncRefundContract(spec);
           return spec;
         },
       },

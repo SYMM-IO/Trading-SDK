@@ -15,7 +15,11 @@ export interface PoolDepositHistory {
   pending: bigint;
   transferred: bigint;
   success: bigint;
+  /** Deposits on a rejected listing that are not refunded yet; these are what a refund covers. */
   rejected: bigint;
+  /** Rejected deposits whose refund was accepted and whose payment is in flight. */
+  refunding: bigint;
+  /** Deposits already refunded. */
   refund: bigint;
 }
 
@@ -50,16 +54,21 @@ export interface PoolPositionData {
   /** Complete cumulative history; null for an incomplete or unavailable source. */
   depositHistory: PoolDepositHistory | null;
   currentDepositToken: bigint | null;
-  /** Uncredited history amount, including successful deposits explicitly awaiting LP shares. */
+  /** Uncredited history amount: pending, rejected and refunding deposits plus successful deposits explicitly awaiting LP shares. */
   uncreditedDepositToken: bigint | null;
   currentDepositUsd: number | null;
+  /** USD value of refundableToken; null without history or price. */
   refundableValueUsd: number | null;
   /** Known pending collateral plus priced pending tokens. */
   pendingValueUsd: number | null;
   pendingDepositToken: bigint | null;
   rejectedDepositToken: bigint | null;
   refundedToken: bigint | null;
+  /** Rejected deposits a refund request covers now, before any listing fee the service deducts: the `rejected` bucket. A new listing cycle's deposits are never refundable. */
   refundableToken: bigint | null;
+  /** Rejected deposits whose refund was accepted and whose payment is in flight: the `refunding` bucket. */
+  refundingToken: bigint | null;
+  /** True once something was refunded and nothing is left rejected, refunding, pending, successful or transferred. */
   fullyRefunded: boolean | null;
   claimableReward: bigint | null;
   claimedReward: bigint | null;
@@ -137,9 +146,11 @@ export function calculatePoolPosition(input: CalculatePoolPositionParameters): P
           input.depositChain === 0 ? input.tokenContractAddress : undefined,
         )
       : null;
-  const history = input.depositsComplete === false ? null : (input.depositHistory ?? rowTotals?.history ?? null);
+  const source = input.depositsComplete === false ? null : (input.depositHistory ?? rowTotals?.history ?? null);
+  // A caller built against the pre-refunding history shape omits the bucket; count it as zero.
+  const history = source && { ...source, refunding: (source.refunding as bigint | undefined) ?? 0n };
   const depositedToken = history ? history.success + history.transferred : (profit?.userDepositedTokenAmount ?? null);
-  const refundable = history ? history.success + history.transferred + history.rejected - history.refund : null;
+  const refundable = history?.rejected ?? null;
   const nonnegative = (value: bigint) => (value > 0n ? value : 0n);
   const currentDepositToken = history ? nonnegative(history.success + history.transferred + history.pending) : null;
   const pendingToken = totalToken == null || availableToken == null ? null : totalToken - availableToken;
@@ -197,7 +208,7 @@ export function calculatePoolPosition(input: CalculatePoolPositionParameters): P
     depositHistory: history,
     currentDepositToken,
     uncreditedDepositToken: history
-      ? nonnegative(history.pending + history.rejected - history.refund) + (rowTotals?.awaitingLpCredit ?? 0n)
+      ? history.pending + history.rejected + history.refunding + (rowTotals?.awaitingLpCredit ?? 0n)
       : null,
     currentDepositUsd: currentDepositToken == null || priceUsd == null ? null : units(currentDepositToken)! * priceUsd,
     refundableValueUsd: refundable == null || priceUsd == null ? null : units(nonnegative(refundable))! * priceUsd,
@@ -206,8 +217,14 @@ export function calculatePoolPosition(input: CalculatePoolPositionParameters): P
     pendingDepositToken: history?.pending ?? null,
     rejectedDepositToken: history?.rejected ?? null,
     refundedToken: history?.refund ?? null,
-    refundableToken: refundable == null ? null : refundable > 0n ? refundable : 0n,
-    fullyRefunded: history && refundable != null ? history.refund > 0n && refundable <= 0n : null,
+    refundableToken: refundable == null ? null : nonnegative(refundable),
+    refundingToken: history?.refunding ?? null,
+    fullyRefunded: history
+      ? history.refund > 0n &&
+        history.rejected === 0n &&
+        history.refunding === 0n &&
+        history.pending + history.success + history.transferred === 0n
+      : null,
     claimableReward: profit?.claimableReward ?? null,
     claimedReward: profit?.claimedReward ?? null,
     shareFraction: share == null ? null : Math.min(1, Math.max(0, share)),

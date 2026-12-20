@@ -734,6 +734,25 @@ export {
 export { useTransferHistory, type UseTransferHistoryParameters, type UseTransferHistoryReturnType } from "./transfers";
 
 /**
+ * Transfer between sub-accounts hooks
+ * -----------------------------------
+ * `useSubAccountTransferPreview` previews a free-balance transfer between two
+ * sub-accounts of the same owner (Max, fees, received amount, blockers);
+ * `useTransferBetweenSubAccounts` relays it as one atomic gasless batch, reading
+ * the solver's timelock capability itself when the variables carry none.
+ */
+export {
+  useSubAccountTransferPreview,
+  useTransferBetweenSubAccounts,
+  type TransferBetweenSubAccountsResult,
+  type TransferBetweenSubAccountsVariables,
+  type UseSubAccountTransferPreviewParameters,
+  type UseSubAccountTransferPreviewReturnType,
+  type UseTransferBetweenSubAccountsParameters,
+  type UseTransferBetweenSubAccountsReturnType,
+} from "./transfers";
+
+/**
  * Locked params hooks
  * -------------------
  * Fetch solver lock percentages for a market/leverage pair.
@@ -1258,6 +1277,8 @@ export {
  * rather than a re-view of an already-fetched page.
  */
 export {
+  invalidateRefundReads,
+  isRefundInProgressError,
   useAuthenticateListing,
   useCancelWithdraw,
   useClaimHistory,

@@ -13,7 +13,7 @@ import { toRefundResult } from "./to-refund-result";
  *
  * Pool listing is chain-level, so this takes only a `chainId`: the listing
  * backend is resolved from the chain. The endpoint is authed and scoped to the
- * caller — a user may only refund their own deposit on a rejected market.
+ * caller — a user may only refund their own `rejected` deposits.
  */
 export type RefundMarketParameters = Compute<
   ChainIdParameter & {
@@ -24,7 +24,7 @@ export type RefundMarketParameters = Compute<
      */
     accessToken: string;
     /**
-     * The rejected market's token contract address — the id that addresses a
+     * The market's token contract address — the id that addresses a
      * single market in the listing API. An EVM `0x…` address, or a Solana base58
      * address for a Solana-deposited listing.
      */
@@ -43,30 +43,44 @@ export type RefundMarketParameters = Compute<
 >;
 
 /**
- * Return type of {@link refundMarket}: the refund receipt — the on-chain transfer
- * hash.
+ * Return type of {@link refundMarket}: the accepted refund request's id. The
+ * payment is sent later.
  */
 export type RefundMarketReturnType = PoolRefundResult;
 
 /**
- * Refund a deposit on a **rejected** market — reclaim the funds a user deposited
- * into a market whose listing was rejected.
+ * Request a refund of the caller's **rejected** deposits on a market — the funds
+ * the listing service received and did not accept.
  *
- * POSTs to `/v2/market/refund` with the caller's bearer token. Use it only for a
- * market whose `marketStatus` is `REJECTED` (see {@link ListingMarketStatus}); the
- * service moves the deposit to `recipientAddress` and returns the transfer's
- * transaction hash. Enigma-only.
+ * POSTs to `/v2/market/refund` with the caller's bearer token. The market can
+ * have any `marketStatus`: one that was rejected and listed later still refunds
+ * its old deposits. Offer it when `calculatePoolPosition`'s `refundableToken` is
+ * above zero and its `refundingToken` is zero: while a refund is in progress the
+ * service refuses another one with `409` / `54` ({@link isRefundInProgressError}).
+ * The refund is **asynchronous**: the service answers `202 Accepted` with a
+ * `refundId` and sends the payment to `recipientAddress` later. A resolved call
+ * means the request was accepted, not that the funds were paid.
+ *
+ * The refund covers only the wallet's `rejected` deposits on the market; a new
+ * listing cycle's `pending`, `success` or `transferred` deposits are never
+ * refunded. Read the outcome from the deposit history: poll it while
+ * `calculatePoolPosition`'s `refundingToken` is above zero, until the rows move
+ * to `refund` (paid) or back to `rejected` (payment failed). The
+ * `refund_completed`, `refund_failed` and `refund_manual_review` listing
+ * notifications can update a view sooner, but delivery is best effort and missed
+ * events are not resent. Enigma-only.
  *
  * @param config - The SDK config.
- * @param parameters - The bearer token, the rejected market's address, its deposit chain, and the recipient.
- * @returns The refund receipt: the on-chain transfer transaction hash.
- * @throws {SymmApiError} `REFUND_MARKET_FAILED` when the endpoint request fails — including a `401` on a bad or expired token, and the service's rejection when the market is not refundable (e.g. not rejected, or already refunded), which surface with the service's message and status as-is.
+ * @param parameters - The bearer token, the market's address, its deposit chain, and the recipient.
+ * @returns The accepted refund request: its `refundId`.
+ * @throws {SymmApiError} `REFUND_MARKET_FAILED` when the endpoint request fails — including a `401` on a bad or expired token, and the service's rejection when there is nothing to refund (e.g. no rejected deposit, or already refunded), which surface with the service's message and status as-is. A success response
+ *   without a `refund_id` also throws it, without a `status`.
  * @throws {SymmError} `LISTING_NOT_CONFIGURED` when the chain has no listing
  *   backend. Gate with `supportsListingService` to hide the refund action instead.
  *
  * @example
  * ```ts
- * const receipt = await refundMarket(config, {
+ * const { refundId } = await refundMarket(config, {
  *   accessToken: token.accessToken,
  *   marketAddress: rejectedMarket.contractAddress,
  *   depositChain: rejectedMarket.chainId,
@@ -86,6 +100,17 @@ export async function refundMarket(
       headers: { Authorization: `Bearer ${parameters.accessToken}` },
     });
 
+    // Only the asynchronous contract is supported: a body without a refund id (for
+    // example a synchronous `200 { tx_hash }` from a backend not yet migrated) is
+    // not an accepted request.
+    const refundId = (response.data as { refund_id?: unknown } | null | undefined)?.refund_id;
+    if (typeof refundId !== "string" || !refundId.trim()) {
+      throw new SymmError(
+        "api",
+        "REFUND_MARKET_FAILED",
+        "Failed to refund market deposit: the listing service returned no refund_id",
+      );
+    }
     return toRefundResult(response.data);
   } catch (err) {
     if (err instanceof SymmError) throw err;

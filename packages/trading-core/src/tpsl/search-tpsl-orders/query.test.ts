@@ -39,6 +39,22 @@ describe("searchTpSlOrdersQueryKey", () => {
     expect(first).not.toEqual(second);
   });
 
+  it("carries the quote ids so two quote sets never share a cache entry", () => {
+    const first = searchTpSlOrdersQueryKey({ quoteIds: [1n, 2n], configKey: "arbitrum" });
+    const second = searchTpSlOrdersQueryKey({ quoteIds: [1n, 3n], configKey: "arbitrum" });
+
+    expect(first).not.toEqual(second);
+    expect(first[1]).toMatchObject({ quoteIds: ["1", "2"] });
+  });
+
+  it("shares one cache entry for the same quotes in another order or with duplicates", () => {
+    const ordered = searchTpSlOrdersQueryKey({ quoteIds: [-7n, 2n, 10n], configKey: "arbitrum" });
+    const shuffled = searchTpSlOrdersQueryKey({ quoteIds: [10n, 2n, -7n, 2n], configKey: "arbitrum" });
+
+    expect(shuffled).toEqual(ordered);
+    expect(ordered[1]).toMatchObject({ quoteIds: ["-7", "2", "10"] });
+  });
+
   it("separates entries that differ only by filter, so a narrowed search cannot serve a broad one", () => {
     const broad = searchTpSlOrdersQueryKey({ account: TEST_USER, configKey: "arbitrum" });
     const narrow = searchTpSlOrdersQueryKey({ account: TEST_USER, symbolId: 4, configKey: "arbitrum" });
@@ -87,6 +103,12 @@ describe("searchTpSlOrdersQueryOptions", () => {
       subAccount: "0x00000000000000000000000000000000000000c3",
     });
     expect(subAccountScoped.enabled).toBe(true);
+
+    /** Quote ids scope it too: the orders of those quotes only. */
+    const quoteScoped = searchTpSlOrdersQueryOptions(config, { quoteIds: [16611n] });
+    expect(quoteScoped.enabled).toBe(true);
+    /** An empty list is a scope too: it resolves to an empty page without a request, not a query stuck pending. */
+    expect(searchTpSlOrdersQueryOptions(config, { quoteIds: [] }).enabled).toBe(true);
 
     /** Still disabled with no scope at all, which would sweep the whole handler. */
     const unscoped = searchTpSlOrdersQueryOptions(config, {});

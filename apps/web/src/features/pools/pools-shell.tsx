@@ -118,7 +118,7 @@ export function PoolsShell() {
             lead={
               <PoolScopeBar
                 idPrefix="position-pool"
-                hint="Pick a pool — your balance, deposit address, withdrawal, claim, claim history and (if rejected) refund or retry below are for it."
+                hint="Pick a pool — your balance, deposit address, withdrawal, claim, claim history, refund (any pool with a rejected deposit) and retry (rejected pools) below are for it."
                 enabled={enigmaActive}
               />
             }
