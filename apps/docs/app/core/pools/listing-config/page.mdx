@@ -72,7 +72,7 @@ Both fields are optional — with neither, the config's default chain and that c
   <Property name="minimumClaimUsdc" type="bigint | null" optional>
     Inclusive minimum for one profit claim (one [`claimProfit`](/core/pools/claim) call), USD as a `bigint` at
     `LISTING_VALUE_DECIMALS` (18): the service rejects a smaller claim amount. `null` when the service does not report
-    it or the value is not a number; any other value, including `0`, is reported as sent. The SDK sets no default, so
+    it or the value is not a decimal string (a JSON number, for example); any other value, including `"0"`, is reported as sent. The SDK sets no default, so
     pick your own fallback and let the service stay the final check.
   </Property>
 </Returns>

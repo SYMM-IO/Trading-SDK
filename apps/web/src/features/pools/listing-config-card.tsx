@@ -135,7 +135,7 @@ export function ListingConfigCard() {
             <Stat
               size="sm"
               label="Claim minimum"
-              value={data.minimumClaimUsdc == null ? "Not reported" : formatListingUsd(data.minimumClaimUsdc)}
+              value={data.minimumClaimUsdc == null ? "Unknown" : formatListingUsd(data.minimumClaimUsdc)}
               hint="Per-claim minimum"
               testId="listing-config-claim-minimum"
             />

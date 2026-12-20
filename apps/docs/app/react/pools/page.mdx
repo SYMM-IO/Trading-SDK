@@ -139,15 +139,15 @@ Every field is optional. The hook takes the core query options plus `config`.
 
 `UseQueryResult<ListingConfig, SymmioRequestError>`. `data` is the [`ListingConfig`](../../core/pools/listing-config#returns):
 
-| Field                           | Type                    | Notes                                                                                                                               |
-| ------------------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `recommendedInitialDepositUsdc` | `bigint`                | Recommended deposit to seed a pool, USD at `LISTING_VALUE_DECIMALS` (18). The headline figure of a create-pool form.                |
-| `minimumInitialDepositUsdc`     | `bigint`                | Minimum accepted deposit (after slippage), USD at `LISTING_VALUE_DECIMALS` (18).                                                    |
-| `listingFeeUsdc`                | `bigint`                | The listing fee, USD at `LISTING_VALUE_DECIMALS` (18).                                                                              |
-| `supportedDepositChains`        | `ListingDepositChain[]` | Deposit chains new listings may use — each `{ chainId, chainName, usdToken? }`. **The source of truth for a deposit-chain picker.** |
-| `rateLimits`                    | `ListingRateLimits`     | `{ marketConfigUpdatesPerDay, profitClaimsPerDay }` — rolling-24h client mutation limits.                                           |
-| `protocolRewardSharePercent`    | `number`                | Whole-percent of market revenue to the protocol before buyback/LP (`10` = `10%`). A plain number — do not descale.                  |
-| `minimumClaimUsdc`              | `bigint \| null`        | Inclusive minimum for one profit claim, USD at `LISTING_VALUE_DECIMALS` (18). `null` when the service does not report it.           |
+| Field                           | Type                    | Notes                                                                                                                                                                   |
+| ------------------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `recommendedInitialDepositUsdc` | `bigint`                | Recommended deposit to seed a pool, USD at `LISTING_VALUE_DECIMALS` (18). The headline figure of a create-pool form.                                                    |
+| `minimumInitialDepositUsdc`     | `bigint`                | Minimum accepted deposit (after slippage), USD at `LISTING_VALUE_DECIMALS` (18).                                                                                        |
+| `listingFeeUsdc`                | `bigint`                | The listing fee, USD at `LISTING_VALUE_DECIMALS` (18).                                                                                                                  |
+| `supportedDepositChains`        | `ListingDepositChain[]` | Deposit chains new listings may use — each `{ chainId, chainName, usdToken? }`. **The source of truth for a deposit-chain picker.**                                     |
+| `rateLimits`                    | `ListingRateLimits`     | `{ marketConfigUpdatesPerDay, profitClaimsPerDay }` — rolling-24h client mutation limits.                                                                               |
+| `protocolRewardSharePercent`    | `number`                | Whole-percent of market revenue to the protocol before buyback/LP (`10` = `10%`). A plain number — do not descale.                                                      |
+| `minimumClaimUsdc`              | `bigint \| null`        | Inclusive minimum for one profit claim, USD at `LISTING_VALUE_DECIMALS` (18). `null` when the service does not report it or sends a value that is not a decimal string. |
 
 <Callout type="warning">
   The `*Usdc` figures are 18-decimal `bigint`s (USD) — descale with `formatUnits(value, LISTING_VALUE_DECIMALS)`

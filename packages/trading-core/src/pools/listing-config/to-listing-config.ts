@@ -35,7 +35,8 @@ function toListingDepositChain(raw: CompatibleDepositChain): ListingDepositChain
  * decimals are copied verbatim, independently of the 18-decimal money fields.
  * Missing or null USD-token metadata is omitted for older deployments.
  * `minimum_claim_usdc` is optional on the wire (not every deployment reports
- * it) and becomes `minimumClaimUsdc`: `null` when absent or not a number.
+ * it) and becomes `minimumClaimUsdc`: `null` when absent, not a string, or not
+ * a decimal number, so a value of the wrong type never fails the whole config.
  *
  * @param raw - The service's `/v2/configs` response body.
  * @returns The normalized listing config.
@@ -46,7 +47,8 @@ export function toListingConfig(
     rate_limits?: Partial<ClientConfigResponse["rate_limits"]>;
     minimum_initial_deposit_usdc?: string | null;
     recommended_initial_deposit_usdc?: string | null;
-    minimum_claim_usdc?: string | null;
+    /** Not in the generated schema yet, so its type is not trusted. */
+    minimum_claim_usdc?: unknown;
   },
 ): ListingConfig {
   const legacyMinimum =
@@ -76,7 +78,7 @@ export function toListingConfig(
     legacyUniversalDepositFloorUsdc: isLegacy ? toListingValue(raw.minimum_deposit_usdc) : null,
     reportedListingFeeUsdc: toListingValue(raw.listing_fee_usdc),
     maxLeverageBounds,
-    minimumClaimUsdc: toListingValue(raw.minimum_claim_usdc),
+    minimumClaimUsdc: typeof raw.minimum_claim_usdc === "string" ? toListingValue(raw.minimum_claim_usdc) : null,
     reportedMarketConfigUpdatesPerDay: raw.rate_limits?.market_config_updates_per_day ?? null,
     reportedProfitClaimsPerDay: raw.rate_limits?.profit_claims_per_day ?? null,
     reportedProtocolRewardSharePercent: raw.protocol_reward_share_percent ?? null,

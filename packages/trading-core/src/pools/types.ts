@@ -948,8 +948,8 @@ export interface ListingConfig {
    * Inclusive minimum for one profit claim (one `claimProfit` call), USD at
    * {@link LISTING_VALUE_DECIMALS} (18) as a bigint: the service rejects a
    * smaller claim amount. `null` when the service does not report it or the
-   * value is not a number; any other value (including `0`) is reported as
-   * sent. The SDK never invents a default here — choose your own fallback; the
+   * value is not a decimal string (a JSON number, for example); any other
+   * value (including `"0"`) is reported as sent. The SDK never invents a default here — choose your own fallback; the
    * service stays the final check.
    */
   minimumClaimUsdc?: bigint | null;
