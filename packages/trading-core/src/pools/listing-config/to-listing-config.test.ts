@@ -80,6 +80,28 @@ describe("toListingConfig", () => {
     expect(value.maxLeverageBounds).toBeNull();
     expect(value.supportedDepositChains).toEqual([]);
   });
+  it("reports the claim minimum as an 18-decimal bigint", () => {
+    const cfg = toListingConfig(makeConfig({ minimum_claim_usdc: "2000000000000000000" }));
+
+    expect(cfg.minimumClaimUsdc).toBe(2000000000000000000n);
+  });
+  it("keeps a missing or malformed claim minimum null, never a default", () => {
+    expect(toListingConfig(makeConfig()).minimumClaimUsdc).toBeNull();
+    expect(toListingConfig(makeConfig({ minimum_claim_usdc: null })).minimumClaimUsdc).toBeNull();
+    expect(toListingConfig(makeConfig({ minimum_claim_usdc: "" })).minimumClaimUsdc).toBeNull();
+    expect(toListingConfig(makeConfig({ minimum_claim_usdc: "two" })).minimumClaimUsdc).toBeNull();
+  });
+  it("keeps a claim minimum of the wrong type null without dropping the other settings", () => {
+    for (const wrong of [0, 2, true, {}, []]) {
+      const cfg = toListingConfig(makeConfig({ minimum_claim_usdc: wrong }));
+
+      expect(cfg.minimumClaimUsdc).toBeNull();
+      expect(cfg.recommendedInitialDepositUsdc).toBe(500000000000000000000n);
+    }
+  });
+  it("reports a zero claim minimum as sent, not as missing", () => {
+    expect(toListingConfig(makeConfig({ minimum_claim_usdc: "0" })).minimumClaimUsdc).toBe(0n);
+  });
   it("parses the three usdc strings into 18-decimal bigints", () => {
     const cfg = toListingConfig(makeConfig());
 

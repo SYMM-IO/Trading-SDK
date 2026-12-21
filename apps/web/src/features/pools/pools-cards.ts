@@ -103,8 +103,8 @@ export const POOLS_CARDS: readonly SearchCardMeta[] = [
     title: "getListingConfig",
     kind: "read",
     section: "Listing service",
-    summary: "Listing fee, deposit guidance, rate limits and supported deposit chains.",
-    keywords: ["useListingConfig", "listing fee", "deposit chains", "rate limits"],
+    summary: "Listing fee, deposit guidance, rate limits, claim minimum and supported deposit chains.",
+    keywords: ["useListingConfig", "listing fee", "deposit chains", "rate limits", "claim minimum", "minimumClaimUsdc"],
   },
   {
     id: "method-getWeeklyListingLimit",

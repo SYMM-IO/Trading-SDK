@@ -56,6 +56,19 @@ describe("ListingConfigCard", () => {
     expect(element.querySelector('[data-testid="listing-config-minimum"]')?.textContent).toContain("$1");
   });
 
+  it.each([
+    { minimumClaimUsdc: 2000000000000000000n, shown: "$2" },
+    { minimumClaimUsdc: 0n, shown: "$0" },
+    { minimumClaimUsdc: null, shown: "Unknown" },
+    { minimumClaimUsdc: undefined, shown: "Unknown" },
+  ])("shows a claim minimum of $minimumClaimUsdc as $shown", ({ minimumClaimUsdc, shown }) => {
+    mocks.config.mockReturnValue({ data: { ...config, minimumClaimUsdc }, isPending: false, error: null });
+    const element = document.createElement("div");
+    element.innerHTML = renderToStaticMarkup(<ListingConfigCard />);
+    const stat = element.querySelector('[data-testid="listing-config-claim-minimum"]');
+    expect(stat?.textContent).toContain(shown);
+  });
+
   it("renders missing metadata as unknown without inventing token precision", () => {
     const element = renderCard([{ chainId: 0, chainName: "solana" }]);
     const token = element.querySelector('[data-testid="listing-config-usd-token-0"]');
