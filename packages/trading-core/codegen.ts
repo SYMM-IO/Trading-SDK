@@ -28,9 +28,15 @@ const ANALYTICS_SUBGRAPH_URL = CHAIN_CONFIGS[SymmioSupportedChainId.ARBITRUM].su
 /**
  * The events subgraph (raw on-chain events, e.g. `internalTransfers`). A separate
  * deployed schema from analytics, so it gets its own codegen target + output dir
- * and its operations are scoped to `src/transfers/**` (the only events consumer).
+ * and its operations are scoped to {@link EVENTS_DOCUMENT_DIRS} (the events consumers).
  */
 const EVENTS_SUBGRAPH_URL = CHAIN_CONFIGS[SymmioSupportedChainId.ARBITRUM].subgraphs.events;
+/**
+ * Every directory whose `graphql("…")` operations query the events schema. Both
+ * targets read this list — the events target includes it, the analytics target
+ * excludes it — so the two globs cannot drift apart.
+ */
+const EVENTS_DOCUMENT_DIRS = ["src/transfers", "src/solvers/instant-open/find-instant-open-by-uuid"] as const;
 
 /**
  * Shared client-preset output config — identical for both schemas. See the
@@ -89,29 +95,33 @@ const config: CodegenConfig = {
      * share the name `graphql`, and the client preset scans by that identifier
      * (its `gqlTagName` does not isolate a target's documents in this version), so
      * the ONLY thing that routes an operation to the right schema is the
-     * `documents` globs below. **Every events operation MUST live under
-     * `src/transfers/**`** (the events target's scope). To add an events consumer
-     * in a new directory, add that directory to the events `documents` glob AND to
-     * this target's exclusions — otherwise its `graphql("…internalTransfers…")`
+     * `documents` globs below. **Every events operation MUST live under one of
+     * {@link EVENTS_DOCUMENT_DIRS}** (the events target's scope). To add an events
+     * consumer in a new directory, add that directory to `EVENTS_DOCUMENT_DIRS`
+     * (both targets read it) — otherwise its `graphql("…internalTransfers…")`
      * call is swept into this analytics scan and codegen aborts with a confusing
      * "Cannot query field" error against the wrong schema.
      */
     "./src/symmio-subgraph/types/generated/analytics/": {
       schema: ANALYTICS_SUBGRAPH_URL,
-      documents: ["src/**/*.ts", "!src/**/*.test.ts", "!src/symmio-subgraph/types/generated/**", "!src/transfers/**"],
+      documents: [
+        "src/**/*.ts",
+        "!src/**/*.test.ts",
+        "!src/symmio-subgraph/types/generated/**",
+        ...EVENTS_DOCUMENT_DIRS.map((dir) => `!${dir}/**`),
+      ],
       ...CLIENT_PRESET_TARGET,
     },
     /**
      * Events target. A separate deployed schema (raw on-chain events), so it gets
      * its own introspection + `graphql()` factory under a sibling `events/` output
      * dir (both schemas' generated code shares the one `types/generated/` parent).
-     * Scoped to `src/transfers/**`, the only events consumer — see the path-routing
-     * warning above; keep events operations under this glob and excluded from
-     * analytics.
+     * Scoped to {@link EVENTS_DOCUMENT_DIRS} — see the path-routing warning above;
+     * keep events operations under those directories and excluded from analytics.
      */
     "./src/symmio-subgraph/types/generated/events/": {
       schema: EVENTS_SUBGRAPH_URL,
-      documents: ["src/transfers/**/*.ts", "!src/transfers/**/*.test.ts"],
+      documents: EVENTS_DOCUMENT_DIRS.flatMap((dir) => [`${dir}/**/*.ts`, `!${dir}/**/*.test.ts`]),
       ...CLIENT_PRESET_TARGET,
     },
   },

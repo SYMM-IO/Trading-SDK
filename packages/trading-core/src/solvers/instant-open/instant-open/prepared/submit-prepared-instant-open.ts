@@ -3,7 +3,7 @@ import type { Config } from "../../../../core/config";
 import { SymmError } from "../../../../shared/errors/symm-error";
 import { accountLayerAbi } from "../../../../symmio-contracts/abi/v0.8.6/account-layer";
 import { symmioAbi } from "../../../../symmio-contracts/abi/v0.8.6/symmio";
-import { sendInstantOpen } from "../../shared/hedger-api";
+import { resolveSubmitTimeout, sendInstantOpen } from "../../shared/hedger-api";
 import { runInstantOpenSubmitGuard } from "../run-submit-guard";
 import type { EnigmaInstantOpenResult } from "../types";
 import type { SubmitPreparedInstantOpenParameters } from "./types";
@@ -11,7 +11,7 @@ import type { SubmitPreparedInstantOpenParameters } from "./types";
 /**
  * Submit the exact signed payload, without fetching a wallet, changing salts or issuing a public approval.
  * @param config - Same deployment configuration used at preparation.
- * @param parameters - Persisted prepared request. Reconcile ambiguous acceptance before retransmitting it.
+ * @param parameters - Persisted prepared request and an optional submit `timeoutMs`. Reconcile ambiguous acceptance (see `classifyInstantOpenSubmitError`) before retransmitting it.
  * @returns Admission acknowledgement, not proof of an opened position.
  * @example await submitPreparedInstantOpen(config, { prepared });
  */
@@ -19,6 +19,7 @@ export async function submitPreparedInstantOpen(
   config: Config,
   parameters: SubmitPreparedInstantOpenParameters,
 ): Promise<EnigmaInstantOpenResult> {
+  const timeoutMs = resolveSubmitTimeout(parameters.timeoutMs, "submitPreparedInstantOpen");
   const prepared = structuredClone(parameters.prepared);
   const solver = config.getSolver({ chainId: prepared.chainId, solverId: prepared.solverId });
   if (
@@ -69,6 +70,7 @@ export async function submitPreparedInstantOpen(
     chainId: prepared.chainId,
     solverId: prepared.solverId,
     request: prepared.request,
+    timeoutMs,
   });
   return {
     kind: "enigma",

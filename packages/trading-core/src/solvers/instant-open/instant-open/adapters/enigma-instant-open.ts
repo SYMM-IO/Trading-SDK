@@ -40,6 +40,7 @@ export async function submitEnigmaInstantOpen(
   return submitPreparedInstantOpen(context.config, {
     prepared: await prepareEnigmaInstantOpen(context, parameters),
     beforeSubmit,
+    timeoutMs: parameters.timeoutMs,
   });
 }
 
