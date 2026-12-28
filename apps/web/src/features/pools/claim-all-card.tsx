@@ -79,6 +79,8 @@ const COLUMNS: DataTableColumn<PoolClaimAllItem>[] = [
 export function ClaimAllCard() {
   const enigmaActive = useSolverKindActive("enigma");
   const { accessToken } = useListingAuth();
+  // Held here, because a sign-in that expires on the retry of a lost request must not lose its key.
+  const attempt = useClaimAttempt();
 
   return (
     <MethodCard
@@ -95,7 +97,7 @@ export function ClaimAllCard() {
           Sign in to claim your rewards from every pool.
         </SignInNote>
       ) : (
-        <ClaimAll key={accessToken} accessToken={accessToken} />
+        <ClaimAll key={accessToken} accessToken={accessToken} attempt={attempt} />
       )}
     </MethodCard>
   );
@@ -104,12 +106,14 @@ export function ClaimAllCard() {
 interface ClaimAllProps {
   /** The listing session's bearer token. */
   accessToken: string;
+  attempt: ReturnType<typeof useClaimAttempt>;
 }
 
 /** Keyed on the session: another wallet starts without this one's request or result. */
-function ClaimAll({ accessToken }: ClaimAllProps) {
+function ClaimAll({ accessToken, attempt }: ClaimAllProps) {
   const summary = useClaimSummary({ accessToken });
   const claimAll = useClaimAllProfits();
+  const operationIds = useFollowedOperations(summary.data, claimAll.data?.operationId);
 
   // A failed refresh keeps the last summary, so a running claim stays on screen.
   if (summary.data === undefined) {
@@ -129,13 +133,14 @@ function ClaimAll({ accessToken }: ClaimAllProps) {
     <div className="flex flex-col gap-5">
       <ClaimAllForm
         accessToken={accessToken}
+        attempt={attempt}
         claimAll={claimAll}
         summary={summary.data}
         isRefreshing={summary.isFetching}
         refreshFailed={summary.isError}
         onRefresh={() => void summary.refetch()}
       />
-      {operationsToFollow(summary.data, claimAll.data?.operationId).map((operationId) => (
+      {operationIds.map((operationId) => (
         <ClaimAllResult
           key={operationId}
           accessToken={accessToken}
@@ -150,18 +155,24 @@ function ClaimAll({ accessToken }: ClaimAllProps) {
 /**
  * The operation just started, the latest one, and every one still running. A later request,
  * from another tab for example, becomes the latest even when it skipped every pool, and
- * must not hide a claim whose payout is still on its way.
+ * must not hide a claim whose payout is still on its way. One that was running stays in the
+ * list after it ends, so its result is seen.
  */
-function operationsToFollow(summary: PoolClaimSummary, acceptedId: string | undefined): string[] {
-  const running = summary.items
-    .filter((item) => item.claimStatus !== null && !isPoolClaimSettled({ status: item.claimStatus }))
-    .map((item) => item.operationId);
-  const ids = [acceptedId, summary.latestOperationId, ...running].filter((id) => typeof id === "string");
-  return [...new Set(ids)];
+function useFollowedOperations(summary: PoolClaimSummary | undefined, acceptedId: string | undefined): string[] {
+  const [seenRunning, setSeenRunning] = useState<string[]>([]);
+  const running = (summary?.items ?? []).flatMap(({ claimStatus, operationId }) =>
+    operationId !== null && claimStatus !== null && !isPoolClaimSettled({ status: claimStatus }) ? [operationId] : [],
+  );
+  const added = [...new Set(running)].filter((id) => !seenRunning.includes(id));
+  if (added.length > 0) setSeenRunning([...added, ...seenRunning]);
+
+  const ids = [acceptedId, summary?.latestOperationId, ...added, ...seenRunning];
+  return [...new Set(ids.filter((id) => typeof id === "string"))];
 }
 
 interface ClaimAllFormProps {
   accessToken: string;
+  attempt: ReturnType<typeof useClaimAttempt>;
   claimAll: ReturnType<typeof useClaimAllProfits>;
   summary: PoolClaimSummary;
   /** `summary` is being read again: right after a claim it still shows the claimed rewards. */
@@ -171,27 +182,37 @@ interface ClaimAllFormProps {
   onRefresh: () => void;
 }
 
-function ClaimAllForm({ accessToken, claimAll, summary, isRefreshing, refreshFailed, onRefresh }: ClaimAllFormProps) {
+function ClaimAllForm({
+  accessToken,
+  attempt,
+  claimAll,
+  summary,
+  isRefreshing,
+  refreshFailed,
+  onRefresh,
+}: ClaimAllFormProps) {
   const [accountAddress, setAccountAddress] = useState("");
-  const attempt = useClaimAttempt();
+  const [latestAtSubmit, setLatestAtSubmit] = useState(summary.latestOperationId);
 
   const accountValid = isAddress(accountAddress);
   const hasEligible = summary.totalEligibleReward > 0n;
   const eligible = formatListingRewardAmount(summary.totalEligibleReward);
   const isOutdated = isRefreshing || refreshFailed;
+  // A newer operation means a request with a lost answer went through: its result replaces the error.
+  const error = summary.latestOperationId === latestAtSubmit ? claimAll.error : null;
 
   function onSubmit() {
     const expectedFee = summary.claimFeeUsdc;
+    setLatestAtSubmit(summary.latestOperationId);
     claimAll.mutate(
       {
         accessToken,
         accountAddress,
         expectedFee,
-        // A new latest operation means a request with a lost answer went through after all:
-        // its key would only bring that operation back.
+        // The key of a request that went through after all would only bring its operation back.
         idempotencyKey: attempt.keyFor(accountAddress, expectedFee, summary.latestOperationId ?? ""),
       },
-      { onSettled: (_operation, error) => attempt.settle(error) },
+      { onSettled: (_operation, refusal) => attempt.settle(refusal) },
     );
   }
 
@@ -240,13 +261,13 @@ function ClaimAllForm({ accessToken, claimAll, summary, isRefreshing, refreshFai
         )}
       </Button>
 
-      {isClaimFeeChangedError(claimAll.error) ? (
+      {isClaimFeeChangedError(error) ? (
         <ResultWarning testId="claim-all-fee-changed">
           The claim fee changed, so nothing was claimed.{" "}
           {isOutdated ? "Wait for the new amounts, then claim again." : "Check the new amounts above and claim again."}
         </ResultWarning>
-      ) : claimAll.error ? (
-        <ResultError kind={claimAll.error.kind} message={claimAll.error.message} testId="claim-all-error" />
+      ) : error ? (
+        <ResultError kind={error.kind} message={error.message} testId="claim-all-error" />
       ) : null}
       {refreshFailed ? (
         <ResultWarning testId="claim-all-summary-stale">
@@ -287,7 +308,7 @@ interface ClaimAllResultProps {
 /** Keyed on the operation, so its rows and page never carry over to the next one. */
 function ClaimAllResult({ accessToken, operationId, accepted }: ClaimAllResultProps) {
   const pager = useServerPage(10);
-  const { data, error, isPlaceholderData } = useClaimAllOperation({
+  const { data, error, isFetching, isPlaceholderData, refetch } = useClaimAllOperation({
     accessToken,
     operationId,
     start: pager.start,
@@ -311,9 +332,12 @@ function ClaimAllResult({ accessToken, operationId, accepted }: ClaimAllResultPr
     <div className="flex flex-col gap-3" data-testid="claim-all-result">
       <ClaimAllOutcome operation={operation} />
       {error ? (
-        <ResultNote testId="claim-all-status-stale">
-          The latest status could not be read. This is the last known result.
-        </ResultNote>
+        <ResultWarning testId="claim-all-status-stale">
+          The latest status could not be read. This is the last known result.{" "}
+          <Button type="button" size="xs" variant="outline" disabled={isFetching} onClick={() => void refetch()}>
+            Check again
+          </Button>
+        </ResultWarning>
       ) : null}
       <p className="text-muted-foreground text-xs">
         Started {timestamp(operation.time)}, destination {shortAddress(operation.accountAddress)}

@@ -452,7 +452,7 @@ export interface ClientConfigResponse {
   rate_limits: ClientRateLimits;
   /** Inclusive bounds accepted for market configuration max_leverage. */
   max_leverage_bounds: IntegerBounds;
-  /** Whole percentage of market revenue allocated to the lowcap treasury, read from config.lowcap_profit_ratio. */
+  /** Whole percentage of market revenue allocated to the lowcap treasury. */
   protocol_reward_share_percent: number;
 }
 

@@ -52,7 +52,10 @@ function neutralizeListingSpec(spec: OpenApiDocument): OpenApiDocument {
   const texts = new Set(["title", "summary", "description"]);
   return JSON.parse(
     JSON.stringify(spec, (key, value: unknown) =>
-      texts.has(key) && typeof value === "string" ? value.replace(/vibe(\s?caps)?(?![a-z])/gi, "lowcap") : value,
+      texts.has(key) && typeof value === "string"
+        ? // A description may also name a field of the service's own config, which means nothing here.
+          value.replace(/,? read from config\.\w+/g, "").replace(/vibe(\s?caps)?(?![a-z])/gi, "lowcap")
+        : value,
     ),
   ) as OpenApiDocument;
 }

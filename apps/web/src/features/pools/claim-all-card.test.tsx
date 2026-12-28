@@ -165,6 +165,32 @@ describe("ClaimAllCard request", () => {
     expect(sent(1).idempotencyKey).not.toBe(sent(0).idempotencyKey);
   });
 
+  it("keeps the key of a lost request when the sign-in expires on its retry", () => {
+    const view = render(<ClaimAllCard />);
+    pickAccount();
+    mutate.mockImplementation((_variables, options) => options.onSettled(undefined, { status: 0 }));
+    fireEvent.click(submit());
+
+    // The session clears the token on a 401, and signing in again brings a new one.
+    for (const accessToken of [null, "token-new"]) {
+      mocks.auth = { accessToken };
+      view.rerender(<ClaimAllCard />);
+    }
+    pickAccount();
+    fireEvent.click(submit());
+    expect(sent(1)).toMatchObject({ accessToken: "token-new", idempotencyKey: sent(0).idempotencyKey });
+  });
+
+  it("drops the error of a lost request once its operation is there", () => {
+    mutation({ error: { status: 0, kind: "api", message: "Network Error" } });
+    const view = render(<ClaimAllCard />);
+    expect(shown("claim-all-error")).toBe(true);
+    summary({ latestOperationId: "operation-1" });
+    view.rerender(<ClaimAllCard />);
+    expect(shown("claim-all-error")).toBe(false);
+    expect(shown("claim-all-processing")).toBe(true);
+  });
+
   it("uses a new key when the account or the fee changes", () => {
     const view = render(<ClaimAllCard />);
     pickAccount();
@@ -258,14 +284,28 @@ describe("ClaimAllCard result", () => {
         { ...item, walletId: "4", claimStatus: "processing", operationId: null },
       ],
     });
-    render(<ClaimAllCard />);
+    const view = render(<ClaimAllCard />);
+    expect(followed()).toEqual(["operation-3", "operation-1"]);
+
+    // It ends: the summary no longer calls it running, and its result is still to be seen.
+    summary({ latestOperationId: "operation-3", items: [{ ...item, claimStatus: "failed" }] });
+    mocks.operation.mockClear();
+    view.rerender(<ClaimAllCard />);
     expect(followed()).toEqual(["operation-3", "operation-1"]);
   });
 
   it("says submitted when the claim was accepted but its status cannot be read yet", () => {
     mutation({ data: ACCEPTED });
-    mocks.operation.mockReturnValue({ data: undefined, error: { status: 503, kind: "api", message: "down" } });
+    const checkAgain = vi.fn();
+    mocks.operation.mockReturnValue({
+      data: undefined,
+      error: { status: 404, kind: "api", message: "Claim not found" },
+      refetch: checkAgain,
+    });
     render(<ClaimAllCard />);
+    // Polling stops after a first 404, so the user can ask again.
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    expect(checkAgain).toHaveBeenCalledOnce();
     expect(screen.getByTestId("claim-all-processing").textContent).toContain("Claim submitted. 3 of 3 pools");
     expect(shown("claim-all-status-stale")).toBe(true);
     expect(shown("claim-all-status-error")).toBe(false);
