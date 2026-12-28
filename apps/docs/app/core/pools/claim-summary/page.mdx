@@ -28,6 +28,8 @@ The totals cover every page, so one request is enough for a headline figure. Pag
 
 `latestOperationId` is the user's most recent Claim All, running or finished. Pass it to [`getClaimAllOperation`](/core/pools/claim-all-operation) after a page reload or in a second tab to show the same claim again without sending a new one.
 
+An older Claim All can still be running, for example while its payout is in review. Find those in `items`: an item whose `claimStatus` is not settled (`isPoolClaimSettled({ status: item.claimStatus })`) names its Claim All in `operationId`, or `null` when the pool was claimed on its own.
+
 ## Parameters
 
 <Properties>
@@ -86,7 +88,7 @@ import { useQuery } from "@tanstack/react-query";
 useQuery(getClaimSummaryQueryOptions(config, { accessToken }));
 ```
 
-The query is disabled while `accessToken` is empty. The token is dropped from the key, so the key does not name the user: clear the query when the signed-in wallet changes.
+The query is disabled while `accessToken` is empty. The token is dropped from the key, so the key does not name the user: reset the query (`queryClient.resetQueries`) when the signed-in wallet changes.
 
 ## Throws
 

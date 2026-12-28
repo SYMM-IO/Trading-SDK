@@ -60,6 +60,19 @@ describe("getClaimAllOperationQueryOptions", () => {
     expect(key).toEqual(["getClaimAllOperation", { operationId: "op", start: 100 }]);
   });
 
+  it("reads the operation and the page it was asked for", async () => {
+    const { config } = mockConfig();
+    const getClaimAllOperation = vi
+      .spyOn(await import("./get-claim-all-operation"), "getClaimAllOperation")
+      .mockResolvedValue(operation(PoolClaimAllStatus.PROCESSING));
+    const parameters = { chainId: 42161, accessToken: "t", operationId: "op", start: 20, size: 10 } as const;
+
+    await getClaimAllOperationQueryOptions(config, parameters).queryFn();
+
+    expect(getClaimAllOperation).toHaveBeenCalledWith(config, parameters);
+    getClaimAllOperation.mockRestore();
+  });
+
   it("stays off until there is a token and an operation", () => {
     const { config } = mockConfig();
 
@@ -86,8 +99,8 @@ describe("getClaimAllOperationQueryOptions", () => {
     const { DELAYED, COMPLETED } = PoolClaimAllItemStatus;
 
     expect(interval(operation(PoolClaimAllStatus.PROCESSING, 1, [DELAYED, COMPLETED]))).toBe(60_000);
-    // Another page still holds a claim in progress: `processing` counts every page.
-    expect(interval(operation(PoolClaimAllStatus.PROCESSING, 2, [DELAYED, COMPLETED]))).toBe(5_000);
+    // 11 delayed claims read 10 at a time: `processing` counts the other page too.
+    expect(interval(operation(PoolClaimAllStatus.PROCESSING, 11, Array(10).fill(DELAYED)))).toBe(60_000);
   });
 
   it("keeps following a running claim through failed reads, but more slowly", () => {

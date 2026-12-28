@@ -66,7 +66,7 @@ const ListingAuthContext = createContext<ListingAuthValue | null>(null);
  * derives the user from the token server-side, so these keys carry neither the
  * token nor the wallet address. This set is therefore how the provider finds
  * the family: to match a `401` back to the session, to refetch after a token
- * swap, and to evict cached rows when the signed-in account changes. Keep in
+ * swap, and to empty the cached rows when the signed-in account changes. Keep in
  * sync with the core pools reads that require `accessToken`.
  */
 const AUTHED_LISTING_QUERY_KEYS = new Set([
@@ -93,7 +93,7 @@ function isAuthedListingQueryKey(queryKey: readonly unknown[]): boolean {
  * The slot the authed listing cache was last populated under. Module-scoped on
  * purpose: the shared query cache outlives the Pools page, so a wallet switch
  * that happens while no {@link ListingAuthProvider} is mounted must still be
- * detected — and the stale account's rows evicted — on the next mount.
+ * detected — and the stale account's rows emptied — on the next mount.
  */
 let lastSeenAuthedSlot: string | null | undefined;
 
@@ -111,7 +111,7 @@ function getServerSnapshot(): null {
  * or chain resolves a different slot, so a token is never presented for an
  * account it was not minted for, and switching back restores the earlier
  * session. Because authed query keys carry no user identity, the cached authed
- * rows are evicted whenever the slot changes — one account's data is never
+ * rows are emptied whenever the slot changes — one account's data is never
  * shown under another. The first client render matches the server (signed out)
  * and the stored token lands right after hydration.
  *
@@ -155,11 +155,15 @@ export function ListingAuthProvider({ children }: { children: ReactNode }) {
    * Authed listing rows are cached under keys with no user identity (see
    * {@link AUTHED_LISTING_QUERY_KEYS}), so after a wallet or chain switch the
    * previous account's balances would be served verbatim to the next one until
-   * its refetch resolves. Evict the whole family the moment the slot changes.
+   * its refetch resolves. Empty the whole family the moment the slot changes.
+   *
+   * Reset, not remove: the next account's cards may already be reading these
+   * queries, and a card whose query is removed keeps showing the old rows and
+   * never hears of the new ones.
    */
   useEffect(() => {
     if (lastSeenAuthedSlot !== undefined && lastSeenAuthedSlot !== slot) {
-      queryClient.removeQueries({ predicate: (query) => isAuthedListingQueryKey(query.queryKey) });
+      void queryClient.resetQueries({ predicate: (query) => isAuthedListingQueryKey(query.queryKey) });
     }
     lastSeenAuthedSlot = slot;
   }, [queryClient, slot]);

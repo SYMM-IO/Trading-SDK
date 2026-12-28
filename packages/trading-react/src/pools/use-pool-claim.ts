@@ -2,7 +2,7 @@
 
 import {
   getPoolClaimQueryOptions,
-  PoolClaimStatus,
+  isPoolClaimSettled,
   type ConfigParameter,
   type GetPoolClaimOptions,
   type PoolClaim,
@@ -59,11 +59,8 @@ export function usePoolClaim(parameters: UsePoolClaimParameters): UsePoolClaimRe
   }) as UsePoolClaimReturnType;
 
   // Placeholder data can belong to the claim shown before this one.
-  const status = result.isPlaceholderData ? undefined : result.data?.status;
-  useInvalidateSettledClaim(
-    parameters.claimRequestId,
-    status === PoolClaimStatus.COMPLETED || status === PoolClaimStatus.FAILED,
-  );
+  const claim = result.isPlaceholderData ? undefined : result.data;
+  useInvalidateSettledClaim(parameters.claimRequestId, claim !== undefined && isPoolClaimSettled(claim));
 
   return result;
 }

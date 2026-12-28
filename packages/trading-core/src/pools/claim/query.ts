@@ -18,6 +18,8 @@ import { claimProfit, type ClaimProfitParameters, type ClaimProfitReturnType } f
  *   depositChain: market.chainId,
  *   accountAddress: "0xSubAccount…",
  *   amount: profit.claimableReward,
+ *   expectedFee: listingConfig.claimFeeUsdc, // the fee the user confirmed
+ *   idempotencyKey, // created when the user confirmed, and sent again on a retry
  * });
  * ```
  */

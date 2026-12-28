@@ -1,9 +1,13 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
-import { ListingAuthProvider } from "./listing-auth-context";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { act, cleanup, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { ListingAuthProvider, useListingAuth } from "./listing-auth-context";
+import { listingTokenStorageKey, writeListingToken } from "./listing-token-storage";
 
-const wallet = vi.hoisted(() => ({ address: "0xA" }));
+const WALLET_A = "0x00000000000000000000000000000000000000aa";
+const WALLET_B = "0x00000000000000000000000000000000000000bb";
+
+const wallet = vi.hoisted(() => ({ address: "" }));
 
 vi.mock("@symmio/trading-react", () => ({
   SymmioRequestError: class extends Error {},
@@ -12,27 +16,75 @@ vi.mock("@symmio/trading-react", () => ({
 }));
 vi.mock("wagmi", () => ({ useChainId: () => 42161 }));
 
-afterEach(cleanup);
+const answers = vi.fn();
+
+/** A signed-in read, keyed on the session like the claim cards: the query key does not name the user. */
+function ClaimableReader({ accessToken }: { accessToken: string }) {
+  const { data } = useQuery({ queryKey: ["getClaimSummary", {}], queryFn: () => answers(accessToken), retry: false });
+  return <p data-testid="claimable">{data === undefined ? "loading" : String(data)}</p>;
+}
+
+function Card() {
+  const { accessToken } = useListingAuth();
+  return accessToken ? <ClaimableReader key={accessToken} accessToken={accessToken} /> : <p>signed out</p>;
+}
+
+let queryClient: QueryClient;
+const tree = (children: React.ReactNode) => (
+  <QueryClientProvider client={queryClient}>
+    <ListingAuthProvider>{children}</ListingAuthProvider>
+  </QueryClientProvider>
+);
+
+beforeEach(() => {
+  const stored = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => void stored.set(key, value),
+    removeItem: (key: string) => void stored.delete(key),
+  });
+  queryClient = new QueryClient();
+  wallet.address = WALLET_A;
+  for (const [address, accessToken] of [
+    [WALLET_A, "token-a"],
+    [WALLET_B, "token-b"],
+  ] as const) {
+    writeListingToken(listingTokenStorageKey(42161, address), { accessToken, tokenType: "bearer" } as never);
+  }
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  answers.mockReset();
+});
 
 it("drops one wallet's claims when another wallet connects", () => {
-  const queryClient = new QueryClient();
   const claimReads = ["getClaimSummary", "getClaimAllOperation", "getPoolClaim", "getClaimHistory"];
-  const tree = () => (
-    <QueryClientProvider client={queryClient}>
-      <ListingAuthProvider>{null}</ListingAuthProvider>
-    </QueryClientProvider>
-  );
-  const view = render(tree());
+  const view = render(tree(null));
   for (const key of [...claimReads, "getListingConfig"]) queryClient.setQueryData([key, {}], "wallet A");
 
-  wallet.address = "0xB";
-  view.rerender(tree());
+  wallet.address = WALLET_B;
+  view.rerender(tree(null));
 
-  expect(claimReads.map((key) => queryClient.getQueryData([key, {}]))).toEqual([
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-  ]);
+  for (const key of claimReads) expect(queryClient.getQueryData([key, {}])).toBeUndefined();
   expect(queryClient.getQueryData(["getListingConfig", {}])).toBe("wallet A");
+});
+
+it("shows the second wallet's rewards on a card that is on screen during the switch", async () => {
+  let answerB: (value: string) => void = () => {};
+  answers.mockImplementation((token: string) =>
+    token === "token-a" ? Promise.resolve("5 USDC of A") : new Promise((resolve) => (answerB = resolve)),
+  );
+  const view = render(tree(<Card />));
+  await screen.findByText("5 USDC of A");
+
+  answers.mockClear();
+  wallet.address = WALLET_B;
+  view.rerender(tree(<Card />));
+  // While B's answer is on its way, A's rewards must be gone already.
+  await vi.waitFor(() => expect(screen.getByTestId("claimable").textContent).toBe("loading"));
+
+  await act(async () => answerB("7 USDC of B"));
+  await screen.findByText("7 USDC of B");
+  expect(new Set(answers.mock.calls.map(([token]) => token))).toEqual(new Set(["token-b"]));
 });

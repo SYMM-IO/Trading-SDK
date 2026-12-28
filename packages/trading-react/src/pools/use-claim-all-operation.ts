@@ -24,7 +24,7 @@ export type UseClaimAllOperationReturnType = UseQueryResult<GetClaimAllOperation
  * Follow a Claim All operation to its outcome.
  *
  * **Polls on its own**: every 5 seconds while a claim is in progress, every 60 seconds when
- * the only claims left are `delayed` (manual review) or after a failed read, and not at all
+ * the claims left on the page are `delayed` (manual review) or after a failed read, and not at all
  * once the operation has settled. A failed read is not a failed claim: the last known result
  * stays in `data`. Pass `query.refetchInterval` only to override the cadence.
  *
@@ -41,7 +41,8 @@ export type UseClaimAllOperationReturnType = UseQueryResult<GetClaimAllOperation
  * ```tsx
  * const claimAll = useClaimAllProfits();
  * const { data: summary } = useClaimSummary({ accessToken });
- * // The one just started, or the latest one after a page reload.
+ * // The one just started, or the latest one after a page reload. An older one can still be
+ * // running: the summary's `items` name it in `operationId`, with its `claimStatus`.
  * const operationId = claimAll.data?.operationId ?? summary?.latestOperationId ?? "";
  * const { data: operation } = useClaimAllOperation({ accessToken, operationId });
  * ```

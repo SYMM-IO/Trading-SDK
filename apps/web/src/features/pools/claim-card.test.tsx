@@ -43,6 +43,7 @@ const RECEIPT = {
   netAmount: null as bigint | null,
 };
 
+const refetchConfig = vi.fn();
 let mutate: ReturnType<typeof vi.fn>;
 function mutation(rest: object = {}) {
   mocks.claim.mockReturnValue({
@@ -55,7 +56,14 @@ function mutation(rest: object = {}) {
   });
 }
 function config(claimFeeUsdc: bigint | null, rest: object = {}) {
-  mocks.config.mockReturnValue({ data: { claimFeeUsdc }, isPending: false, isError: false, error: null, ...rest });
+  mocks.config.mockReturnValue({
+    data: { claimFeeUsdc },
+    isPending: false,
+    isError: false,
+    error: null,
+    refetch: refetchConfig,
+    ...rest,
+  });
 }
 const accepted = (receipt = RECEIPT) => mutation({ variables: VARIABLES, data: receipt });
 const status = (value?: string) => mocks.poolClaim.mockReturnValue({ data: value ? { status: value } : undefined });
@@ -65,6 +73,7 @@ const shown = (testId: string) => screen.queryByTestId(testId) !== null;
 const pickAccount = () => fireEvent.change(screen.getByTestId("account"), { target: { value: ACCOUNT } });
 
 beforeEach(() => {
+  mocks.auth = { ...mocks.auth, accessToken: "token-a" };
   mocks.scope = { contractAddress: "0xPool", market: { chainId: 8453 } };
   mutate = vi.fn();
   mutation();
@@ -107,6 +116,38 @@ describe("ClaimCard request", () => {
     render(<ClaimCard />);
     pickAccount();
     expect(submit().disabled).toBe(true);
+  });
+});
+
+describe("ClaimCard retry", () => {
+  const key = (call: number) => mutate.mock.calls[call]![0].idempotencyKey;
+
+  it("sends the same key again after a lost answer, and a new one after an answer", () => {
+    config(0n);
+    render(<ClaimCard />);
+    pickAccount();
+    mutate.mockImplementation((_variables, options) => options.onSettled(undefined, { status: 0 }));
+    fireEvent.click(submit());
+    mutate.mockImplementation((_variables, options) => options.onSettled(RECEIPT, null));
+    fireEvent.click(submit());
+    fireEvent.click(submit());
+
+    expect(key(1)).toBe(key(0));
+    expect(key(2)).not.toBe(key(0));
+  });
+
+  it("reads the new fee on request, and confirms that one", () => {
+    config(UNIT / 10n);
+    mutation({ variables: VARIABLES, error: { code: 64, kind: "api", message: "Fee changed" } });
+    const view = render(<ClaimCard />);
+    pickAccount();
+    fireEvent.click(screen.getByRole("button", { name: "Read the new fee" }));
+    expect(refetchConfig).toHaveBeenCalledOnce();
+
+    config(UNIT / 5n);
+    view.rerender(<ClaimCard />);
+    fireEvent.click(submit());
+    expect(mutate.mock.calls[0]![0]).toMatchObject({ expectedFee: UNIT / 5n });
   });
 });
 
@@ -161,6 +202,27 @@ describe("ClaimCard outcome", () => {
     view.rerender(<ClaimCard />);
     expect(shown("claim-success")).toBe(false);
     expect(mocks.poolClaim).toHaveBeenLastCalledWith({ accessToken: "token-a", claimRequestId: "" });
+  });
+
+  it("does not show one wallet's claim under another", () => {
+    accepted();
+    status("completed");
+    const view = render(<ClaimCard />);
+    expect(shown("claim-success")).toBe(true);
+    mocks.auth = { ...mocks.auth, accessToken: "token-b" };
+    view.rerender(<ClaimCard />);
+    expect(shown("claim-success")).toBe(false);
+  });
+
+  it("says when the status cannot be read, and reads it again", () => {
+    accepted();
+    const refetch = vi.fn();
+    mocks.poolClaim.mockReturnValue({ data: undefined, error: { status: 404 }, isFetching: false, refetch });
+    render(<ClaimCard />);
+    expect(shown("claim-submitted")).toBe(true);
+    expect(shown("claim-status-stale")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    expect(refetch).toHaveBeenCalledOnce();
   });
 
   it.each([

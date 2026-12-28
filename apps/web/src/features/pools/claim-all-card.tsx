@@ -2,6 +2,7 @@
 
 import { ResultError, ResultNote, ResultSuccess, ResultWarning } from "@/components/result";
 import {
+  isPoolClaimSettled,
   PoolClaimAllStatus,
   type PoolClaimAllItem,
   type PoolClaimAllOperation,
@@ -72,8 +73,8 @@ const COLUMNS: DataTableColumn<PoolClaimAllItem>[] = [
  * a sub-account, then follow it pool by pool.
  *
  * An accepted request is not a payout: the card says "submitted" until the service reports
- * a final status. The latest operation comes back from the claim summary, so a reload picks
- * up a claim that is still running.
+ * a final status. The claim summary names the latest operation and the ones still running,
+ * so a reload picks them up.
  */
 export function ClaimAllCard() {
   const enigmaActive = useSolverKindActive("enigma");
@@ -110,7 +111,7 @@ function ClaimAll({ accessToken }: ClaimAllProps) {
   const summary = useClaimSummary({ accessToken });
   const claimAll = useClaimAllProfits();
 
-  /** A failed refresh keeps the last summary, so a running claim stays on screen. */
+  // A failed refresh keeps the last summary, so a running claim stays on screen.
   if (summary.data === undefined) {
     if (isClaimSummaryUnavailable(summary.error)) {
       return <ResultNote testId="claim-all-unavailable">This deployment does not offer Claim All yet.</ResultNote>;
@@ -124,36 +125,60 @@ function ClaimAll({ accessToken }: ClaimAllProps) {
     );
   }
 
-  const operationId = claimAll.data?.operationId ?? summary.data.latestOperationId;
-
   return (
     <div className="flex flex-col gap-5">
       <ClaimAllForm
         accessToken={accessToken}
         claimAll={claimAll}
         summary={summary.data}
-        isOutdated={summary.isFetching || summary.isError}
+        isRefreshing={summary.isFetching}
+        refreshFailed={summary.isError}
+        onRefresh={() => void summary.refetch()}
       />
-      {operationId ? <ClaimAllResult key={operationId} accessToken={accessToken} operationId={operationId} /> : null}
+      {operationsToFollow(summary.data, claimAll.data?.operationId).map((operationId) => (
+        <ClaimAllResult
+          key={operationId}
+          accessToken={accessToken}
+          operationId={operationId}
+          accepted={claimAll.data?.operationId === operationId ? claimAll.data : undefined}
+        />
+      ))}
     </div>
   );
+}
+
+/**
+ * The operation just started, the latest one, and every one still running. A later request,
+ * from another tab for example, becomes the latest even when it skipped every pool, and
+ * must not hide a claim whose payout is still on its way.
+ */
+function operationsToFollow(summary: PoolClaimSummary, acceptedId: string | undefined): string[] {
+  const running = summary.items
+    .filter((item) => item.claimStatus !== null && !isPoolClaimSettled({ status: item.claimStatus }))
+    .map((item) => item.operationId);
+  const ids = [acceptedId, summary.latestOperationId, ...running].filter((id) => typeof id === "string");
+  return [...new Set(ids)];
 }
 
 interface ClaimAllFormProps {
   accessToken: string;
   claimAll: ReturnType<typeof useClaimAllProfits>;
   summary: PoolClaimSummary;
-  /** Whether `summary` is being read again, or could not be: right after a claim it still shows the claimed rewards. */
-  isOutdated: boolean;
+  /** `summary` is being read again: right after a claim it still shows the claimed rewards. */
+  isRefreshing: boolean;
+  /** The last read failed, so `summary` is an older answer. */
+  refreshFailed: boolean;
+  onRefresh: () => void;
 }
 
-function ClaimAllForm({ accessToken, claimAll, summary, isOutdated }: ClaimAllFormProps) {
+function ClaimAllForm({ accessToken, claimAll, summary, isRefreshing, refreshFailed, onRefresh }: ClaimAllFormProps) {
   const [accountAddress, setAccountAddress] = useState("");
   const attempt = useClaimAttempt();
 
   const accountValid = isAddress(accountAddress);
   const hasEligible = summary.totalEligibleReward > 0n;
   const eligible = formatListingRewardAmount(summary.totalEligibleReward);
+  const isOutdated = isRefreshing || refreshFailed;
 
   function onSubmit() {
     const expectedFee = summary.claimFeeUsdc;
@@ -162,7 +187,9 @@ function ClaimAllForm({ accessToken, claimAll, summary, isOutdated }: ClaimAllFo
         accessToken,
         accountAddress,
         expectedFee,
-        idempotencyKey: attempt.keyFor(accountAddress, expectedFee),
+        // A new latest operation means a request with a lost answer went through after all:
+        // its key would only bring that operation back.
+        idempotencyKey: attempt.keyFor(accountAddress, expectedFee, summary.latestOperationId ?? ""),
       },
       { onSettled: (_operation, error) => attempt.settle(error) },
     );
@@ -215,10 +242,19 @@ function ClaimAllForm({ accessToken, claimAll, summary, isOutdated }: ClaimAllFo
 
       {isClaimFeeChangedError(claimAll.error) ? (
         <ResultWarning testId="claim-all-fee-changed">
-          The claim fee changed, so nothing was claimed. Check the new amounts above and claim again.
+          The claim fee changed, so nothing was claimed.{" "}
+          {isOutdated ? "Wait for the new amounts, then claim again." : "Check the new amounts above and claim again."}
         </ResultWarning>
       ) : claimAll.error ? (
         <ResultError kind={claimAll.error.kind} message={claimAll.error.message} testId="claim-all-error" />
+      ) : null}
+      {refreshFailed ? (
+        <ResultWarning testId="claim-all-summary-stale">
+          The amounts above could not be refreshed, so claiming is paused.{" "}
+          <Button type="button" size="xs" variant="outline" disabled={isRefreshing} onClick={onRefresh}>
+            Try again
+          </Button>
+        </ResultWarning>
       ) : null}
     </div>
   );
@@ -244,10 +280,12 @@ function Row({ label, value, testId }: RowProps) {
 interface ClaimAllResultProps {
   accessToken: string;
   operationId: string;
+  /** The service's answer to the request that started it, when that happened on this page. */
+  accepted?: PoolClaimAllOperation;
 }
 
 /** Keyed on the operation, so its rows and page never carry over to the next one. */
-function ClaimAllResult({ accessToken, operationId }: ClaimAllResultProps) {
+function ClaimAllResult({ accessToken, operationId, accepted }: ClaimAllResultProps) {
   const pager = useServerPage(10);
   const { data, error, isPlaceholderData } = useClaimAllOperation({
     accessToken,
@@ -257,38 +295,42 @@ function ClaimAllResult({ accessToken, operationId }: ClaimAllResultProps) {
     query: { placeholderData: (previous) => previous },
   });
 
-  if (data === undefined) {
+  const operation = data ?? accepted;
+
+  if (operation === undefined) {
     return error ? (
       <ResultError kind={error.kind} message={error.message} testId="claim-all-status-error" />
     ) : (
       <ResultNote testId="claim-all-status-loading" loading>
-        Reading your latest Claim All…
+        Reading your last Claim All…
       </ResultNote>
     );
   }
 
   return (
     <div className="flex flex-col gap-3" data-testid="claim-all-result">
-      <ClaimAllOutcome operation={data} />
+      <ClaimAllOutcome operation={operation} />
       {error ? (
         <ResultNote testId="claim-all-status-stale">
           The latest status could not be read. This is the last known result.
         </ResultNote>
       ) : null}
       <p className="text-muted-foreground text-xs">
-        Started {timestamp(data.time)}, paid to {shortAddress(data.accountAddress)}
-        {data.transactionHash ? `, transaction ${shortAddress(data.transactionHash)}` : ""}
+        Started {timestamp(operation.time)}, destination {shortAddress(operation.accountAddress)}
+        {operation.transactionHash ? `, transaction ${shortAddress(operation.transactionHash)}` : ""}
       </p>
-      <DataTable
-        testId="claim-all-table"
-        columns={COLUMNS}
-        data={data.items}
-        getRowId={(row) => row.walletId}
-        hidePagination
-        className={cn("transition-opacity", isPlaceholderData && "opacity-50")}
-        emptyMessage="This Claim All had no pools."
-      />
-      {data.count > 0 ? (
+      {data ? (
+        <DataTable
+          testId="claim-all-table"
+          columns={COLUMNS}
+          data={data.items}
+          getRowId={(row) => row.walletId}
+          hidePagination
+          className={cn("transition-opacity", isPlaceholderData && "opacity-50")}
+          emptyMessage="This Claim All had no pools."
+        />
+      ) : null}
+      {data && data.count > 0 ? (
         <Pagination
           page={pager.page}
           pageCount={pager.pageCount(data.count)}

@@ -6,8 +6,8 @@ import type { QueryClient } from "@tanstack/react-query";
  * (`getClaimHistory`).
  *
  * The claim hooks call it for you, twice per claim. {@link useClaimProfit} and
- * {@link useClaimAllProfits} call it when a claim is accepted, because the rewards are
- * reserved at once. {@link usePoolClaim} and {@link useClaimAllOperation} call it when
+ * {@link useClaimAllProfits} call it when a claim is accepted, or may have been, because the
+ * rewards are reserved at once. {@link usePoolClaim} and {@link useClaimAllOperation} call it when
  * the claim settles, because only then are the rewards paid, or claimable again. Call it
  * yourself when you follow a claim without those hooks.
  *

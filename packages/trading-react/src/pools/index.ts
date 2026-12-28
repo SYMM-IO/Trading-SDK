@@ -34,6 +34,7 @@ export {
   isClaimAllSettled,
   isClaimFeeChangedError,
   isClaimInProgressError,
+  isPoolClaimSettled,
   isRefundInProgressError,
 } from "@symmio/trading-core";
 export * from "./use-retry-listing";

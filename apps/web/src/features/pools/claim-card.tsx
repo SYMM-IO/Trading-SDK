@@ -190,7 +190,23 @@ export function ClaimCard() {
       ) : claimError ? (
         <ResultError kind={claimError.kind} message={claimError.message} testId="claim-error" />
       ) : receipt && status ? (
-        <ClaimOutcome receipt={receipt} status={status} />
+        <>
+          <ClaimOutcome receipt={receipt} status={status} />
+          {isRunning && followed.error ? (
+            <ResultWarning testId="claim-status-stale">
+              The latest status could not be read.{" "}
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                disabled={followed.isFetching}
+                onClick={() => void followed.refetch()}
+              >
+                Check again
+              </Button>
+            </ResultWarning>
+          ) : null}
+        </>
       ) : signedIn && config.error ? (
         <ResultError kind={config.error.kind} message={config.error.message} testId="claim-config-error" />
       ) : signedIn && selectedContractAddress.length > 0 && profit.error ? (

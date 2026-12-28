@@ -81,7 +81,7 @@ useQuery(getClaimAllOperationQueryOptions(config, { accessToken, operationId }))
 **The query polls by default**, because an operation is a workflow and not a value:
 
 - every 5 seconds while a claim is in progress;
-- every 60 seconds when the only claims left are delayed, or after a failed read (later if the service sent a longer `Retry-After`);
+- every 60 seconds when the claims left on the page are delayed, or after a failed read (later if the service sent a longer `Retry-After`);
 - not at all once the operation has settled.
 
 A failed read is not a failed claim: the last known result stays in `data`. Pass `query.refetchInterval` to use your own cadence. The query is disabled while `accessToken` or `operationId` is empty.

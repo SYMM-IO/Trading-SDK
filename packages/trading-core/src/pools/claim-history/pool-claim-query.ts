@@ -5,6 +5,7 @@ import { filterQueryOptions } from "../../shared/utils/query";
 import { claimPollDelay, type ClaimPollPhase } from "../claim-poll-delay";
 import { PoolClaimStatus, type PoolClaim } from "../types";
 import { getPoolClaim, type GetPoolClaimParameters } from "./get-pool-claim";
+import { isPoolClaimSettled } from "./is-pool-claim-settled";
 
 /** Data resolved by the {@link getPoolClaimQueryOptions} query. */
 export type GetPoolClaimData = PoolClaim;
@@ -41,7 +42,7 @@ export type GetPoolClaimQueryOptions = SymmioQueryOptions<
 
 function pollPhase(claim: PoolClaim | undefined): ClaimPollPhase | undefined {
   if (!claim) return undefined;
-  if (claim.status === PoolClaimStatus.COMPLETED || claim.status === PoolClaimStatus.FAILED) return "settled";
+  if (isPoolClaimSettled(claim)) return "settled";
   return claim.status === PoolClaimStatus.DELAYED ? "delayed" : "moving";
 }
 

@@ -71,22 +71,23 @@ export type GetClaimAllOperationQueryOptions = SymmioQueryOptions<
 >;
 
 /**
- * An operation's polling phase. `processing` counts the delayed claims of every page, so
- * the operation is only `delayed` when this page's delayed claims account for all of it.
+ * An operation's polling phase. `items` is one page while the counters cover every page, so
+ * the page decides: one payout covers every pool, so a page with delayed claims and none in
+ * progress means the payout is in review.
  */
 function pollPhase(operation: PoolClaimAllOperation | undefined): ClaimPollPhase | undefined {
   if (!operation) return undefined;
   if (isClaimAllSettled(operation)) return "settled";
-  const delayed = operation.items.filter((item) => item.status === PoolClaimAllItemStatus.DELAYED).length;
-  return delayed > 0 && delayed === operation.processing ? "delayed" : "moving";
+  const shows = (status: PoolClaimAllItemStatus) => operation.items.some((item) => item.status === status);
+  return shows(PoolClaimAllItemStatus.DELAYED) && !shows(PoolClaimAllItemStatus.PROCESSING) ? "delayed" : "moving";
 }
 
 /**
  * Build TanStack Query options for {@link getClaimAllOperation}.
  *
  * **Polls by default**, because an operation is a workflow and not a value: every 5
- * seconds while a claim is in progress, every 60 seconds when the only claims left are
- * `delayed` (manual review) or after a failed read, and not at all once the operation
+ * seconds while a claim is in progress, every 60 seconds when the claims left on the page
+ * are `delayed` (manual review) or after a failed read, and not at all once the operation
  * has settled. A failed read is not a failed claim: the last known result stays in
  * `data`. Pass `query.refetchInterval` to use your own cadence.
  *

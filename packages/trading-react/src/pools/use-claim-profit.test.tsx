@@ -81,12 +81,12 @@ describe("useClaimProfit", () => {
     return invalidate.mock.calls.map(([filters]) => filters?.queryKey);
   }
 
-  function refusal(errorCode: number) {
+  function refusal(errorCode: number, status = 409) {
     return new SymmApiError({
       code: "CLAIM_PROFIT_FAILED",
       message: "Refused",
-      status: 409,
-      statusText: "Conflict",
+      status,
+      statusText: "",
       responseData: { error_code: errorCode },
       url: "/v2/claim",
       method: "post",
@@ -103,8 +103,13 @@ describe("useClaimProfit", () => {
     expect(await settle(vi.fn().mockRejectedValue(refusal(52)))).toEqual(REFRESHED);
   });
 
+  it.each([0, 408, 500, 503])("refreshes them after a %i: the claim may have been accepted", async (status) => {
+    expect(await settle(vi.fn().mockRejectedValue(refusal(0, status)))).toEqual(REFRESHED);
+  });
+
   it("refreshes nothing on any other refusal", async () => {
     expect(await settle(vi.fn().mockRejectedValue(refusal(51)))).toEqual([]);
+    expect(await settle(vi.fn().mockRejectedValue(refusal(25, 429)))).toEqual([]);
   });
 
   it("normalizes a rejected mutationFn to a SymmioRequestError", async () => {

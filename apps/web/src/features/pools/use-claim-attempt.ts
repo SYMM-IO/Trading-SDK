@@ -1,13 +1,16 @@
 import type { SymmioRequestError } from "@symmio/trading-react";
 import { useRef } from "react";
 
+/** Answers that say nothing about the claim itself: signed out, timed out, too many requests. */
+const UNDECIDED_STATUSES = new Set([401, 408, 429]);
+
 /**
  * The idempotency key of the claim the user is confirming.
  *
  * `keyFor` returns the same key for the same values, so pressing Claim again after a
  * timeout or a server error repeats the first request instead of starting a second
  * payout. Another account, amount or fee is another confirmation and gets a new key. So
- * does the next claim once the service has answered this one: call `settle` with the
+ * does the next claim once the service has decided this one: call `settle` with the
  * outcome.
  */
 export function useClaimAttempt() {
@@ -21,10 +24,14 @@ export function useClaimAttempt() {
       }
       return attempt.current.key;
     },
-    /** `null` for an accepted claim. Without a 4xx answer the outcome is unknown, so the key is kept. */
+    /**
+     * `null` for an accepted claim. The key is kept unless the service decided: an earlier
+     * request with it may have been accepted, even when this one hit a rate limit.
+     */
     settle(error: SymmioRequestError | null): void {
-      const status = error?.status;
-      if (error === null || (status !== undefined && status >= 400 && status < 500)) attempt.current = null;
+      const status = error?.status ?? 0;
+      const refused = status >= 400 && status < 500 && !UNDECIDED_STATUSES.has(status);
+      if (error === null || refused) attempt.current = null;
     },
   };
 }

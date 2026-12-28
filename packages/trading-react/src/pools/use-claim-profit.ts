@@ -13,6 +13,7 @@ import type { SymmioRequestError } from "../errors/symmio-request-error";
 import { useSymmioChainId } from "../provider/use-symmio-chain-id";
 import { useSymmioConfig } from "../provider/use-symmio-config";
 import { invalidateClaimReads } from "./invalidate-claim-reads";
+import { isClaimOutcomeUnknown } from "./is-claim-outcome-unknown";
 
 /** Parameters for {@link useClaimProfit}: just an optional `config`. */
 export type UseClaimProfitParameters = ConfigParameter;
@@ -51,8 +52,9 @@ export type UseClaimProfitReturnType = UseMutationResult<
  *
  * On success the hook refreshes the claim summary, the pool balances and the claim history
  * ({@link invalidateClaimReads}). It does the same when a claim for this pool is already
- * running ({@link isClaimInProgressError}), for example after a retry, so the running claim
- * shows up instead of a stale balance.
+ * running ({@link isClaimInProgressError}), and when no answer came back (a timeout or a
+ * `5xx`), because the claim may have been accepted. A running claim then shows up instead of
+ * a stale balance.
  *
  * Cap `amount` at the pool's `claimableReward` from {@link useUserProfit} — the
  * service rejects an over-claim — and, where `useListingConfig` reports
@@ -65,6 +67,7 @@ export type UseClaimProfitReturnType = UseMutationResult<
  * @example
  * ```tsx
  * const claim = useClaimProfit();
+ * const { data: listing } = useListingConfig();
  * const { data: profit } = useUserProfit({ accessToken, tokenContractAddress });
  *
  * claim.mutate({
@@ -73,6 +76,8 @@ export type UseClaimProfitReturnType = UseMutationResult<
  *   depositChain: market.chainId,
  *   accountAddress: "0xSubAccount…",
  *   amount: profit?.claimableReward ?? 0n,
+ *   expectedFee: listing?.claimFeeUsdc ?? undefined, // the fee the user confirmed
+ *   idempotencyKey, // created when the user confirmed, and sent again on a retry
  * });
  * ```
  */
@@ -95,7 +100,7 @@ export function useClaimProfit(parameters: UseClaimProfitParameters = {}): UseCl
     // running (409 / 52) leaves the same state behind.
     onSuccess: () => void invalidateClaimReads(queryClient),
     onError: (error) => {
-      if (isClaimInProgressError(error)) void invalidateClaimReads(queryClient);
+      if (isClaimInProgressError(error) || isClaimOutcomeUnknown(error)) void invalidateClaimReads(queryClient);
     },
   }) as UseClaimProfitReturnType;
 }

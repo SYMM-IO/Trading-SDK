@@ -37,6 +37,7 @@ const SUMMARY = {
   totalEligibleReward: 5n * UNIT,
   totalFee: 0n,
   totalNetAmount: 5n * UNIT,
+  items: [] as object[],
 };
 
 function summary(data: Partial<typeof SUMMARY> | undefined, rest: object = {}) {
@@ -45,6 +46,7 @@ function summary(data: Partial<typeof SUMMARY> | undefined, rest: object = {}) {
     error: null,
     isError: false,
     isFetching: false,
+    refetch,
     ...rest,
   });
 }
@@ -71,6 +73,22 @@ function operation(status: string, rest: object = {}) {
   });
 }
 
+const ACCEPTED = {
+  operationId: "operation-2",
+  status: "processing",
+  transactionHash: null,
+  accountAddress: ACCOUNT,
+  totalNetAmount: 5n * UNIT,
+  processing: 3,
+  succeeded: 0,
+  failed: 0,
+  skipped: 0,
+  count: 3,
+  time: 1_800_000_000,
+  items: [],
+};
+
+const refetch = vi.fn();
 let mutate: ReturnType<typeof vi.fn>;
 function mutation(rest: object = {}) {
   mocks.claimAll.mockReturnValue({ mutate, data: undefined, error: null, isPending: false, ...rest });
@@ -133,6 +151,20 @@ describe("ClaimAllCard request", () => {
     expect(sent(3).idempotencyKey).not.toBe(sent(0).idempotencyKey);
   });
 
+  it("starts a new claim once the lost request turns out to have gone through", () => {
+    summary({ latestOperationId: "operation-1" });
+    const view = render(<ClaimAllCard />);
+    pickAccount();
+    mutate.mockImplementation((_variables, options) => options.onSettled(undefined, { status: 0 }));
+    fireEvent.click(submit());
+
+    // The refreshed summary names the lost request's operation. Its key would only replay it.
+    summary({ latestOperationId: "operation-2" });
+    view.rerender(<ClaimAllCard />);
+    fireEvent.click(submit());
+    expect(sent(1).idempotencyKey).not.toBe(sent(0).idempotencyKey);
+  });
+
   it("uses a new key when the account or the fee changes", () => {
     const view = render(<ClaimAllCard />);
     pickAccount();
@@ -152,6 +184,29 @@ describe("ClaimAllCard request", () => {
     expect(shown("claim-all-fee-changed")).toBe(true);
     expect(shown("claim-all-error")).toBe(false);
     expect(mutate).not.toHaveBeenCalled();
+    expect(screen.getByTestId("claim-all-fee-changed").textContent).toContain("Check the new amounts above");
+  });
+
+  it("does not point at the new amounts before they are there", () => {
+    mutation({ error: { code: 64, kind: "api", message: "Fee changed" } });
+    summary({}, { isFetching: true });
+    render(<ClaimAllCard />);
+    expect(screen.getByTestId("claim-all-fee-changed").textContent).not.toContain("above");
+  });
+
+  it("says why claiming is paused when the amounts could not be refreshed, and reads them again", () => {
+    summary({}, { isError: true, error: { status: 500 } });
+    render(<ClaimAllCard />);
+    expect(screen.getByTestId("claim-all-summary-stale").textContent).toContain("could not be refreshed");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(refetch).toHaveBeenCalledOnce();
+  });
+
+  it("reports a summary that never loaded", () => {
+    summary(undefined, { isError: true, error: { status: 500, kind: "api", message: "down" } });
+    render(<ClaimAllCard />);
+    expect(screen.getByTestId("claim-all-summary-error").textContent).toContain("down");
+    expect(shown("claim-all-submit")).toBe(false);
   });
 
   it.each([
@@ -184,11 +239,63 @@ describe("ClaimAllCard result", () => {
     expect(mutate).not.toHaveBeenCalled();
   });
 
-  it("follows the operation just started, not the previous one", () => {
-    summary({ latestOperationId: "operation-1" });
-    mutation({ data: { operationId: "operation-2" } });
+  const followed = () => [...new Set(mocks.operation.mock.calls.map(([parameters]) => parameters.operationId))];
+
+  it("follows the operation just started", () => {
+    mutation({ data: ACCEPTED });
     render(<ClaimAllCard />);
-    expect(mocks.operation).toHaveBeenLastCalledWith(expect.objectContaining({ operationId: "operation-2" }));
+    expect(followed()).toEqual(["operation-2"]);
+  });
+
+  it("does not let a later request hide a claim that is still running", () => {
+    const item = { walletId: "1", claimStatus: "delayed", operationId: "operation-1" };
+    summary({
+      latestOperationId: "operation-3",
+      items: [
+        item,
+        { ...item, walletId: "2" },
+        { ...item, walletId: "3", claimStatus: "completed", operationId: "operation-0" },
+        { ...item, walletId: "4", claimStatus: "processing", operationId: null },
+      ],
+    });
+    render(<ClaimAllCard />);
+    expect(followed()).toEqual(["operation-3", "operation-1"]);
+  });
+
+  it("says submitted when the claim was accepted but its status cannot be read yet", () => {
+    mutation({ data: ACCEPTED });
+    mocks.operation.mockReturnValue({ data: undefined, error: { status: 503, kind: "api", message: "down" } });
+    render(<ClaimAllCard />);
+    expect(screen.getByTestId("claim-all-processing").textContent).toContain("Claim submitted. 3 of 3 pools");
+    expect(shown("claim-all-status-stale")).toBe(true);
+    expect(shown("claim-all-status-error")).toBe(false);
+  });
+
+  it("reports the status of an earlier claim that cannot be read", () => {
+    summary({ latestOperationId: "operation-1" });
+    mocks.operation.mockReturnValue({ data: undefined, error: { status: 503, kind: "api", message: "down" } });
+    render(<ClaimAllCard />);
+    expect(screen.getByTestId("claim-all-status-error").textContent).toContain("down");
+  });
+
+  it("asks the service for the next page of pools", () => {
+    summary({ latestOperationId: "operation-1" });
+    const pool = { tokenContractAddress: "0xPool", tokenTicker: "DEMO", depositChain: 8453, errorMessage: null };
+    operation("completed", {
+      count: 25,
+      items: [{ ...pool, walletId: "1", status: "completed", reason: null, amount: UNIT }],
+    });
+    render(<ClaimAllCard />);
+    expect(mocks.operation).toHaveBeenLastCalledWith(expect.objectContaining({ start: 0, size: 10 }));
+    fireEvent.click(screen.getByRole("button", { name: /next page/i }));
+    expect(mocks.operation).toHaveBeenLastCalledWith(expect.objectContaining({ start: 10, size: 10 }));
+  });
+
+  it("does not say paid when nothing was", () => {
+    summary({ latestOperationId: "operation-1" });
+    operation("failed");
+    render(<ClaimAllCard />);
+    expect(screen.getByTestId("claim-all-result").textContent).not.toMatch(/\bpaid to\b/i);
   });
 
   it.each([

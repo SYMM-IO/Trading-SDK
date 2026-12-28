@@ -104,6 +104,9 @@ export type ClaimProfitReturnType = PoolClaimResult;
  *   depositChain: market.chainId,
  *   accountAddress: "0xSubAccount…",
  *   amount: profit.claimableReward, // never more than this
+ *   // Where `claimFeeUsdc` is not `null`:
+ *   expectedFee: listingConfig.claimFeeUsdc, // the fee the user confirmed
+ *   idempotencyKey, // created when the user confirmed, and sent again on a retry
  * });
  * const claim = await getPoolClaim(config, {
  *   accessToken: token.accessToken,

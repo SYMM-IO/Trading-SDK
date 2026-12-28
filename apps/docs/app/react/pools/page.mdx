@@ -143,15 +143,16 @@ Every field is optional. The hook takes the core query options plus `config`.
 
 `UseQueryResult<ListingConfig, SymmioRequestError>`. `data` is the [`ListingConfig`](../../core/pools/listing-config#returns):
 
-| Field                           | Type                    | Notes                                                                                                                                                                   |
-| ------------------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `recommendedInitialDepositUsdc` | `bigint`                | Recommended deposit to seed a pool, USD at `LISTING_VALUE_DECIMALS` (18). The headline figure of a create-pool form.                                                    |
-| `minimumInitialDepositUsdc`     | `bigint`                | Minimum accepted deposit (after slippage), USD at `LISTING_VALUE_DECIMALS` (18).                                                                                        |
-| `listingFeeUsdc`                | `bigint`                | The listing fee, USD at `LISTING_VALUE_DECIMALS` (18).                                                                                                                  |
-| `supportedDepositChains`        | `ListingDepositChain[]` | Deposit chains new listings may use — each `{ chainId, chainName, usdToken? }`. **The source of truth for a deposit-chain picker.**                                     |
-| `rateLimits`                    | `ListingRateLimits`     | `{ marketConfigUpdatesPerDay, profitClaimsPerDay }` — rolling-24h client mutation limits.                                                                               |
-| `protocolRewardSharePercent`    | `number`                | Whole-percent of market revenue to the protocol before buyback/LP (`10` = `10%`). A plain number — do not descale.                                                      |
-| `minimumClaimUsdc`              | `bigint \| null`        | Inclusive minimum for one profit claim, USD at `LISTING_VALUE_DECIMALS` (18). `null` when the service does not report it or sends a value that is not a decimal string. |
+| Field                           | Type                    | Notes                                                                                                                                                                     |
+| ------------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `recommendedInitialDepositUsdc` | `bigint`                | Recommended deposit to seed a pool, USD at `LISTING_VALUE_DECIMALS` (18). The headline figure of a create-pool form.                                                      |
+| `minimumInitialDepositUsdc`     | `bigint`                | Minimum accepted deposit (after slippage), USD at `LISTING_VALUE_DECIMALS` (18).                                                                                          |
+| `listingFeeUsdc`                | `bigint`                | The listing fee, USD at `LISTING_VALUE_DECIMALS` (18).                                                                                                                    |
+| `supportedDepositChains`        | `ListingDepositChain[]` | Deposit chains new listings may use — each `{ chainId, chainName, usdToken? }`. **The source of truth for a deposit-chain picker.**                                       |
+| `rateLimits`                    | `ListingRateLimits`     | `{ marketConfigUpdatesPerDay, profitClaimsPerDay, claimAllPerDay }` — rolling-24h client mutation limits. `claimAllPerDay` is `null` when the service does not report it. |
+| `protocolRewardSharePercent`    | `number`                | Whole-percent of market revenue to the protocol before buyback/LP (`10` = `10%`). A plain number — do not descale.                                                        |
+| `claimFeeUsdc`                  | `bigint \| null`        | Fixed fee per claim payout, once for a Claim All, USD at `LISTING_VALUE_DECIMALS` (18). `null` when the service does not report it: it predates claim fees and Claim All. |
+| `minimumClaimUsdc`              | `bigint \| null`        | Inclusive minimum for one profit claim, USD at `LISTING_VALUE_DECIMALS` (18). `null` when the service does not report it or sends a value that is not a decimal string.   |
 
 <Callout type="warning">
   The `*Usdc` figures are 18-decimal `bigint`s (USD) — descale with `formatUnits(value, LISTING_VALUE_DECIMALS)`
@@ -1108,7 +1109,7 @@ claim.mutate({
 });
 ```
 
-Pair it with [`useUserProfit`](#useuserprofit): its `claimableReward` is the ceiling `amount` may take. On success the hook invalidates `getClaimSummary`, `getUserProfit` and `getClaimHistory`, so mounted views refetch. It does the same on `409` / `52` (`isClaimInProgressError(claim.error)`): a claim for this pool is already running, for example after a retry, so show that claim instead of a failure. Like [`useWithdrawLp`](#usewithdrawlp) it takes the Bearer `accessToken` from [`useAuthenticateListing`](#useauthenticatelisting), and it is a mutation, so it stays inert until you call `mutate` / `mutateAsync`.
+Pair it with [`useUserProfit`](#useuserprofit): its `claimableReward` is the ceiling `amount` may take. On success the hook invalidates `getClaimSummary`, `getUserProfit` and `getClaimHistory`, so mounted views refetch. It does the same on `409` / `52` (`isClaimInProgressError(claim.error)`): a claim for this pool is already running, for example after a retry, so show that claim instead of a failure. It also does so when no answer came back (a timeout or a `5xx`), because the claim may have been accepted. Like [`useWithdrawLp`](#usewithdrawlp) it takes the Bearer `accessToken` from [`useAuthenticateListing`](#useauthenticatelisting), and it is a mutation, so it stays inert until you call `mutate` / `mutateAsync`.
 
 ### Variables
 
@@ -1184,7 +1185,17 @@ claimAll.mutate({
 
 Success means the request was **accepted** and resolves to a `PoolClaimAllOperation`, usually `processing`. Follow it with [`useClaimAllOperation`](#useclaimalloperation).
 
-On success the hook invalidates `getClaimSummary`, `getUserProfit` and `getClaimHistory`. It does the same when the fee changed (`isClaimFeeChangedError(claimAll.error)`), so the new fee is on screen before the user confirms again. Read [Retrying safely](/core/pools/claim-all#retrying-safely) before you add a retry.
+On success the hook invalidates `getClaimSummary`, `getUserProfit` and `getClaimHistory`. It does the same when the fee changed (`isClaimFeeChangedError(claimAll.error)`), so the new fee is on screen before the user confirms again, and when no answer came back (a timeout or a `5xx`), because the claim may have been accepted. Read [Retrying safely](/core/pools/claim-all#retrying-safely) before you add a retry.
+
+### Variables
+
+| Name             | Type     | Notes                                                                                                    |
+| ---------------- | -------- | -------------------------------------------------------------------------------------------------------- |
+| `accessToken`    | `string` | **Required.** Bearer token from `useAuthenticateListing`. A bad or expired token yields a `401`.         |
+| `accountAddress` | `string` | **Required.** The sub-account that receives the one payout.                                              |
+| `idempotencyKey` | `string` | **Required.** A UUID for this confirmation. Reuse it when you retry after a timeout.                     |
+| `expectedFee`    | `bigint` | **Required.** The fee the user confirmed, from `useClaimSummary`'s `claimFeeUsdc`. `0n` when it is free. |
+| `chainId?`       | `number` | Which deployment's listing backend to write to. Defaults to the connected chain.                         |
 
 ### Return type
 
@@ -1200,7 +1211,9 @@ const operationId = claimAll.data?.operationId ?? summary?.latestOperationId ?? 
 const { data: operation } = useClaimAllOperation({ accessToken, operationId });
 ```
 
-It polls on its own: every 5 seconds while a claim is in progress, every 60 seconds when the only claims left are delayed or after a failed read, and not at all once the operation has settled. A failed read is not a failed claim: the last known result stays in `data`. When it first sees the operation settled, it invalidates `getClaimSummary`, `getUserProfit` and `getClaimHistory` once.
+An older operation can still be running behind the latest one. [Restoring a claim](/core/pools/claim-summary#restoring-a-claim) says how to find it.
+
+It polls on its own: every 5 seconds while a claim is in progress, every 60 seconds when the claims left on the page are delayed or after a failed read, and not at all once the operation has settled. A failed read is not a failed claim: the last known result stays in `data`. When it first sees the operation settled, it invalidates `getClaimSummary`, `getUserProfit` and `getClaimHistory` once.
 
 `isClaimAllSettled(operation)` is also `true` for `failed` and `skipped` operations, which paid nothing. See [the statuses](/core/pools/claim-all-operation#statuses).
 

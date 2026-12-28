@@ -1282,6 +1282,7 @@ export {
   isClaimAllSettled,
   isClaimFeeChangedError,
   isClaimInProgressError,
+  isPoolClaimSettled,
   isRefundInProgressError,
   useAuthenticateListing,
   useCancelWithdraw,

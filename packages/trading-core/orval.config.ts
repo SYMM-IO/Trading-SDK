@@ -35,15 +35,26 @@ function stripGaslessProtocolInstance(spec: OpenApiDocument): OpenApiDocument {
 }
 
 /**
- * Give the listing spec neutral names before orval derives anything from it.
+ * Prepare the listing spec before orval derives anything from it.
  *
- * Its `info.title` and some descriptions carry the vendor's app-product brand,
- * which the repo vocabulary rule keeps out of `packages/*` source. The product
- * is called "lowcap" here.
+ * - Its texts carry the vendor's app-product brand, which the repo vocabulary rule keeps out
+ *   of `packages/*` source. The product is called "lowcap" here. Only texts change, never a
+ *   field name.
+ * - `/v2/market-reports/daily` is an internal, API-key endpoint the SDK does not use, and
+ *   one of its fields is named after the brand. Orval also emits unreferenced schemas, so its
+ *   two models go with it.
  */
 function neutralizeListingSpec(spec: OpenApiDocument): OpenApiDocument {
-  if (spec.info) spec.info.title = "Lowcap Permissionless Listing";
-  return JSON.parse(JSON.stringify(spec).replace(/vibe\s?caps/gi, "lowcap")) as OpenApiDocument;
+  delete spec.paths?.["/v2/market-reports/daily"];
+  delete spec.components?.schemas?.MarketDailyReportSchema;
+  delete spec.components?.schemas?.MarketDailyReportItemSchema;
+
+  const texts = new Set(["title", "summary", "description"]);
+  return JSON.parse(
+    JSON.stringify(spec, (key, value: unknown) =>
+      texts.has(key) && typeof value === "string" ? value.replace(/vibe(\s?caps)?(?![a-z])/gi, "lowcap") : value,
+    ),
+  ) as OpenApiDocument;
 }
 
 export default defineConfig({

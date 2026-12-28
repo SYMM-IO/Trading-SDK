@@ -13,6 +13,9 @@ const receipt = await claimProfit(config, {
   depositChain: market.chainId,
   accountAddress: "0xSubAccount…",
   amount: profit.claimableReward, // never more than this
+  // Send both where `claimFeeUsdc` is not `null`, and neither where it is.
+  expectedFee: listingConfig.claimFeeUsdc, // the fee the user confirmed
+  idempotencyKey, // one UUID per confirmation, sent again on a retry
 });
 
 const claim = await getPoolClaim(config, { accessToken: token.accessToken, claimRequestId: receipt.claimRequestId });
@@ -28,7 +31,7 @@ Read the pool position with [`getUserProfit`](/core/pools/user-profit) first —
 
 ## Following the claim
 
-Read the claim by its `claimRequestId` with `getPoolClaim(config, { accessToken, claimRequestId })`. `getPoolClaimQueryOptions` does it on a schedule: every 5 seconds while `processing`, every 60 seconds while `delayed` or after a failed read, and not at all once the claim is final.
+Read the claim by its `claimRequestId` with `getPoolClaim(config, { accessToken, claimRequestId })`. `getPoolClaimQueryOptions` does it on a schedule: every 5 seconds while `processing`, every 60 seconds while `delayed` or after a failed read, and not at all once the claim is final. `isPoolClaimSettled(claim)` tells when it is.
 
 | `PoolClaimStatus` | Final | Meaning                                                                               |
 | ----------------- | ----- | ------------------------------------------------------------------------------------- |
@@ -112,6 +115,8 @@ const receipt = await mutateAsync({
   depositChain: market.chainId,
   accountAddress: "0xSubAccount…",
   amount,
+  expectedFee, // the fee the user confirmed
+  idempotencyKey, // one UUID per confirmation, sent again on a retry
 });
 ```
 

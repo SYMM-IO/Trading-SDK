@@ -13,6 +13,7 @@ import type { SymmioRequestError } from "../errors/symmio-request-error";
 import { useSymmioChainId } from "../provider/use-symmio-chain-id";
 import { useSymmioConfig } from "../provider/use-symmio-config";
 import { invalidateClaimReads } from "./invalidate-claim-reads";
+import { isClaimOutcomeUnknown } from "./is-claim-outcome-unknown";
 
 /** Parameters for {@link useClaimAllProfits}: just an optional `config`. */
 export type UseClaimAllProfitsParameters = ConfigParameter;
@@ -51,7 +52,8 @@ export type UseClaimAllProfitsReturnType = UseMutationResult<
  * On success the hook refreshes the claim summary, the pool balances and the claim history
  * ({@link invalidateClaimReads}). It does the same when the service refuses the claim because
  * the fee changed ({@link isClaimFeeChangedError}), so the new fee is on screen before the
- * user confirms again.
+ * user confirms again, and when no answer came back (a timeout or a `5xx`), because the claim
+ * may have been accepted.
  *
  * Pools is **chain-level** — `mutate` / `mutateAsync` reject with a normalized
  * {@link SymmioRequestError} (`LISTING_NOT_CONFIGURED`) on a chain with no listing
@@ -89,7 +91,7 @@ export function useClaimAllProfits(parameters: UseClaimAllProfitsParameters = {}
     // The rewards are reserved as soon as the claim is accepted.
     onSuccess: () => void invalidateClaimReads(queryClient),
     onError: (error) => {
-      if (isClaimFeeChangedError(error)) void invalidateClaimReads(queryClient);
+      if (isClaimFeeChangedError(error) || isClaimOutcomeUnknown(error)) void invalidateClaimReads(queryClient);
     },
   }) as UseClaimAllProfitsReturnType;
 }

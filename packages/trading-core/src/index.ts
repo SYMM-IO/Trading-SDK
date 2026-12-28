@@ -3027,6 +3027,7 @@ export {
   isClaimFeeChangedError,
   isClaimInProgressError,
   isListMarketDepositChain,
+  isPoolClaimSettled,
   isRefundInProgressError,
   listMarket,
   listMarketMutationOptions,
