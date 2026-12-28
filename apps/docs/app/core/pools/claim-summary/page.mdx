@@ -18,9 +18,10 @@ const leftOut = summary.items.filter((pool) => !pool.eligible);
 The totals cover every page, so one request is enough for a headline figure. Page with `start` until `count` rows are read to list every pool.
 
 <Callout type="warning">
-  **A `404` is not an empty summary.** Not every deployment serves this endpoint yet. A `404` means Claim All is not
-  available there; [`claimProfit`](/core/pools/claim) still works per pool. A failed read, or one with a missing amount,
-  throws. It is never reported as zero.
+  **A `422` or `404` is not an empty summary.** Not every deployment serves this endpoint yet. One that does not reads
+  the path as a claim id and answers `422` (or `404`): Claim All is not available there;
+  [`claimProfit`](/core/pools/claim) still works per pool. A failed read, or one with a missing amount, throws. It is
+  never reported as zero.
 </Callout>
 
 ## Restoring a claim

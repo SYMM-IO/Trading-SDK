@@ -60,13 +60,13 @@ describe("getClaimSummary", () => {
     expect(getClaimSummaryV2ClaimSummaryGet).toHaveBeenCalledWith({ start: 100, size: 20 }, expect.anything());
   });
 
-  it("keeps the 404 status of a deployment that does not serve the summary", async () => {
+  it.each([404, 422])("keeps the %i status of a deployment that does not serve the summary", async (status) => {
     const { config } = mockConfig();
     getClaimSummaryV2ClaimSummaryGet.mockRejectedValue(
-      new AxiosError("Not Found", "ERR_BAD_REQUEST", undefined, undefined, {
-        status: 404,
-        statusText: "Not Found",
-        data: { detail: "Not Found" },
+      new AxiosError("Refused", "ERR_BAD_REQUEST", undefined, undefined, {
+        status,
+        statusText: "Refused",
+        data: { detail: "Refused" },
         headers: {},
         config: { headers: new AxiosHeaders() },
       }),
@@ -74,7 +74,7 @@ describe("getClaimSummary", () => {
 
     await expect(getClaimSummary(config, { accessToken: "t" })).rejects.toMatchObject({
       code: "FETCH_CLAIM_SUMMARY_FAILED",
-      status: 404,
+      status,
     });
   });
 

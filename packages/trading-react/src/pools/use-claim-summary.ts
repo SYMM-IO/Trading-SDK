@@ -31,8 +31,8 @@ export type UseClaimSummaryReturnType = UseQueryResult<GetClaimSummaryReturnType
  * {@link useClaimAllOperation}. The claim hooks refetch this read when a claim is accepted
  * and when it settles.
  *
- * A `404` means the deployment does not offer Claim All, not that there is nothing to
- * claim. Errors are normalized to {@link SymmioRequestError}.
+ * A `422` or `404` means the deployment does not offer Claim All, not that there is
+ * nothing to claim. Errors are normalized to {@link SymmioRequestError}.
  *
  * @example
  * ```tsx

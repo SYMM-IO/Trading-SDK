@@ -12,6 +12,7 @@ import { MethodCard } from "../inspector/method-card";
 import { useSolverKindActive } from "../solvers/solver-target";
 import { claimReasonLabel, ClaimStatusBadge } from "./claim-status-display";
 import { ABSENT, depositChainLabel, formatListingRewardAmount, formatListingRewardUsd } from "./format-listing-value";
+import { isClaimSummaryUnavailable } from "./is-claim-summary-unavailable";
 import { useListingAuth } from "./listing-auth-context";
 import { SignInNote } from "./sign-in-note";
 import { useServerPage } from "./use-server-page";
@@ -68,8 +69,8 @@ const COLUMNS: DataTableColumn<PoolClaimSummaryItem>[] = [
  * current fee, and for each pool whether Claim All includes it and why not.
  *
  * The service decides what is eligible, so the card shows its answer instead of comparing
- * balances with the claim minimum. A deployment without the endpoint answers `404`, which
- * reads as "not available" and never as "nothing to claim".
+ * balances with the claim minimum. A deployment without the endpoint reads as
+ * "not available" and never as "nothing to claim".
  */
 export function ClaimSummaryCard() {
   const enigmaActive = useSolverKindActive("enigma");
@@ -112,7 +113,7 @@ function ClaimSummary({ accessToken }: Props) {
   });
 
   if (error) {
-    return error.status === 404 ? (
+    return isClaimSummaryUnavailable(error) ? (
       <ResultNote testId="claim-summary-unavailable">This deployment does not offer a claim summary yet.</ResultNote>
     ) : (
       <ResultError kind={error.kind} message={error.message} testId="claim-summary-error" />

@@ -1160,7 +1160,7 @@ const { data: summary, error } = useClaimSummary({ accessToken });
 const canClaim = (summary?.totalEligibleReward ?? 0n) > 0n;
 ```
 
-The totals cover every page; `count` is what a pager divides. A `404` (`error.status`) means the deployment does not offer Claim All, not that there is nothing to claim. The fields are listed under [`getClaimSummary`](/core/pools/claim-summary#returns).
+The totals cover every page; `count` is what a pager divides. A `422` or `404` (`error.status`) means the deployment does not offer Claim All, not that there is nothing to claim. The fields are listed under [`getClaimSummary`](/core/pools/claim-summary#returns).
 
 ### Return type
 

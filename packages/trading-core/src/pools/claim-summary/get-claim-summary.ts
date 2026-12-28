@@ -43,13 +43,14 @@ export type GetClaimSummaryReturnType = PoolClaimSummary;
  * `latestOperationId` is the wallet's most recent Claim All. Pass it to
  * `getClaimAllOperation` to restore a running claim after a page reload.
  *
- * Not every deployment serves this endpoint yet: a `404` means Claim All is not
- * available there, not that there is nothing to claim. Enigma-only.
+ * Not every deployment serves this endpoint yet. One that does not reads the path as a
+ * claim id and answers `422` (or `404`): Claim All is not available there, which is not
+ * the same as nothing to claim. Enigma-only.
  *
  * @param config - The SDK config.
  * @param parameters - The bearer token and paging.
  * @returns The normalized {@link PoolClaimSummary}.
- * @throws {SymmApiError} `FETCH_CLAIM_SUMMARY_FAILED` when the request fails, including a `401` on a bad or expired token and a `404` where the deployment does not serve it.
+ * @throws {SymmApiError} `FETCH_CLAIM_SUMMARY_FAILED` when the request fails, including a `401` on a bad or expired token and a `422` or `404` where the deployment does not serve it.
  * @throws {SymmError} `FETCH_CLAIM_SUMMARY_FAILED` when an amount is missing or malformed, and `LISTING_NOT_CONFIGURED` when the chain has no listing backend.
  *
  * @example

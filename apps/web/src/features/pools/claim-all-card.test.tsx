@@ -166,8 +166,8 @@ describe("ClaimAllCard request", () => {
     expect(submit().disabled).toBe(true);
   });
 
-  it("reads a 404 as unavailable, not as nothing to claim", () => {
-    summary(undefined, { isError: true, error: { status: 404, kind: "api", message: "Not Found" } });
+  it.each([404, 422])("reads a %i as unavailable, not as nothing to claim", (status) => {
+    summary(undefined, { isError: true, error: { status, kind: "api", message: "Not Found" } });
     render(<ClaimAllCard />);
     expect(shown("claim-all-unavailable")).toBe(true);
     expect(shown("claim-all-submit")).toBe(false);

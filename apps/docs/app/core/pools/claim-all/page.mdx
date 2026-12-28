@@ -83,7 +83,7 @@ Several refusals share a status, so read `error_code` in `responseData`:
 | `409` / `64`          | The fee changed. Show the new one and ask again, with a new key. Nothing was claimed.              |
 | `409` / `65`          | The key was already used with another account or fee.                                              |
 | `429`                 | The daily limit was reached (`rateLimits.claimAllPerDay`). `retryAfterMs` holds the wait, if sent. |
-| `404`                 | The deployment does not offer Claim All.                                                           |
+| `404`, `405`          | The deployment does not offer Claim All.                                                           |
 
 ## isClaimFeeChangedError
 

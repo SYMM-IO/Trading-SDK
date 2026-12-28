@@ -26,6 +26,7 @@ import { useSolverKindActive } from "../solvers/solver-target";
 import { claimReasonLabel, ClaimStatusBadge } from "./claim-status-display";
 import { shortAddress, timestamp } from "./detail-tables/shared";
 import { ABSENT, depositChainLabel, formatListingRewardAmount } from "./format-listing-value";
+import { isClaimSummaryUnavailable } from "./is-claim-summary-unavailable";
 import { useListingAuth } from "./listing-auth-context";
 import { SignInNote } from "./sign-in-note";
 import { useClaimAttempt } from "./use-claim-attempt";
@@ -111,7 +112,7 @@ function ClaimAll({ accessToken }: ClaimAllProps) {
 
   /** A failed refresh keeps the last summary, so a running claim stays on screen. */
   if (summary.data === undefined) {
-    if (summary.error?.status === 404) {
+    if (isClaimSummaryUnavailable(summary.error)) {
       return <ResultNote testId="claim-all-unavailable">This deployment does not offer Claim All yet.</ResultNote>;
     }
     return summary.error ? (
