@@ -57,10 +57,10 @@ Two inputs are required — the endpoint returns nothing without either.
     The LP balance valued in USDC. 18-decimal `bigint` (USD).
   </Property>
   <Property name="claimableReward" type="bigint">
-    Rewards the user can claim now. 18-decimal `bigint` (USD).
+    Rewards the user can claim now, without the part a running claim holds. 18-decimal `bigint` (USD).
   </Property>
   <Property name="claimedReward" type="bigint">
-    Rewards the user has already claimed. 18-decimal `bigint` (USD).
+    Rewards already paid out. 18-decimal `bigint` (USD).
   </Property>
   <Property name="userDepositedTokenAmount" type="bigint">
     The token amount the user deposited into the pool. 18-decimal `bigint`.
@@ -106,6 +106,7 @@ The rest of the factory's types are exported too: `GetUserProfitData` is what th
 
 ## Related
 
+- [`getClaimSummary`](/core/pools/claim-summary) — what the user can claim across every pool.
 - [`getUserListingMarkets`](/core/pools/get-user-listing-markets) — **Your Pools**, the list this drills into: every pool holding a deposit address for the wallet, with a coarse per-row position. This action is the per-pool detail of one of those rows.
 - [Listing auth](/core/pools/listing-auth) — mints the `accessToken` this read requires.
 - [`useUserProfit`](/react/pools#useuserprofit) — the React hook.

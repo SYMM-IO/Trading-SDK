@@ -15,12 +15,12 @@ import { useSymmioConfig } from "../provider/use-symmio-config";
 /** Parameters for {@link useClaimHistory}: the core query options plus an optional `config`. */
 export type UseClaimHistoryParameters = GetClaimHistoryOptions & ConfigParameter;
 
-/** Return type of {@link useClaimHistory}: one page of the user's past claims. */
+/** Return type of {@link useClaimHistory}: one page of the user's claims. */
 export type UseClaimHistoryReturnType = UseQueryResult<GetClaimHistoryReturnType, SymmioRequestError>;
 
 /**
- * Read the signed-in user's claim history — their past pool-reward claims,
- * newest first.
+ * Read the signed-in user's claim history — their pool-reward claims, newest first.
+ * Running and failed claims are rows too: count only `completed` ones as paid.
  *
  * Authed and scoped to the caller: it only ever returns claims the user owns, so
  * pass the Bearer `accessToken` from {@link useAuthenticateListing}. Optionally

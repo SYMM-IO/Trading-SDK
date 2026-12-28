@@ -1,0 +1,100 @@
+import { Callout } from "nextra/components";
+
+# getClaimSummary
+
+Fetch what the signed-in user can claim across **every** pool: the totals, the current fee, and for each position whether [`claimAllProfits`](/core/pools/claim-all) would include it and why not.
+
+```ts
+import { getClaimSummary } from "@symmio/trading-core";
+
+const summary = await getClaimSummary(config, { accessToken: token.accessToken });
+
+const canClaim = summary.totalEligibleReward > 0n;
+const leftOut = summary.items.filter((pool) => !pool.eligible);
+```
+
+**The service decides what is eligible.** Do not work it out from a pool's `claimableReward` and the claim minimum: a pool can also be paused, unavailable, or already have a claim running. Listed, delisted and ineligible positions are all returned.
+
+The totals cover every page, so one request is enough for a headline figure. Page with `start` until `count` rows are read to list every pool.
+
+<Callout type="warning">
+  **A `404` is not an empty summary.** Not every deployment serves this endpoint yet. A `404` means Claim All is not
+  available there; [`claimProfit`](/core/pools/claim) still works per pool. A failed read, or one with a missing amount,
+  throws. It is never reported as zero.
+</Callout>
+
+## Restoring a claim
+
+`latestOperationId` is the user's most recent Claim All, running or finished. Pass it to [`getClaimAllOperation`](/core/pools/claim-all-operation) after a page reload or in a second tab to show the same claim again without sending a new one.
+
+## Parameters
+
+<Properties>
+  <Property name="accessToken" type="string" required>
+    Bearer token from [`authenticateListing`](/core/pools/listing-auth). Sent as `Authorization: Bearer <token>`. A bad
+    or expired token yields a `401`.
+  </Property>
+  <Property name="start" type="number" optional>
+    Row offset. Defaults to `0`.
+  </Property>
+  <Property name="size" type="number" optional>
+    Page size, at most `100`. Defaults to `100`.
+  </Property>
+  <Property name="chainId" type="number" optional>
+    Target chain id. Defaults to the config's `defaultChainId`. There is **no `solverId`**: listing is resolved at chain
+    level.
+  </Property>
+</Properties>
+
+## Returns
+
+`Promise<PoolClaimSummary>`. Every amount is an 18-decimal `bigint` in USD.
+
+| Field                    | Meaning                                                                         |
+| ------------------------ | ------------------------------------------------------------------------------- |
+| `latestOperationId`      | The most recent Claim All operation, or `null`.                                 |
+| `minimumClaimUsdc`       | Smallest gross claim accepted per pool.                                         |
+| `claimFeeUsdc`           | Current fee per payout, charged once for a Claim All. Send it as `expectedFee`. |
+| `totalOutstandingReward` | Reward not paid out yet.                                                        |
+| `totalReservedReward`    | Reward held by running claims.                                                  |
+| `totalClaimableReward`   | Reward free to claim, pools that are not eligible included.                     |
+| `totalEligibleReward`    | What Claim All would claim now, before the fee.                                 |
+| `totalFee`               | The fee Claim All would charge now.                                             |
+| `totalNetAmount`         | What Claim All would pay now, after the fee.                                    |
+| `count`                  | Positions across all pages, what a pager divides.                               |
+| `items`                  | One page of `PoolClaimSummaryItem`, ordered by market.                          |
+
+Each item names its pool (`marketId`, `tokenContractAddress`, `tokenTicker`, `depositChain`) and carries `outstandingReward`, `reservedReward`, `claimableReward`, `fee`, `netAmount`, `eligible` and `reason`. `claimRequestId`, `operationId` and `claimStatus` describe the running claim, or otherwise the latest one. A token can have a pool on more than one chain, so match on `tokenContractAddress` **and** `depositChain`.
+
+### PoolClaimSkipReason
+
+| Reason                | Meaning                                           |
+| --------------------- | ------------------------------------------------- |
+| `OPERATION_PAUSED`    | Claims are paused, for the service or this pool.  |
+| `MARKET_NOT_LISTED`   | The pool is neither listed nor delisted.          |
+| `CLAIM_IN_PROGRESS`   | A claim for this pool is already running.         |
+| `NO_CLAIMABLE_AMOUNT` | Nothing to claim.                                 |
+| `CLAIM_BELOW_MINIMUM` | The claimable reward is below `minimumClaimUsdc`. |
+
+## Query options
+
+```ts
+import { getClaimSummaryQueryOptions } from "@symmio/trading-core";
+import { useQuery } from "@tanstack/react-query";
+
+useQuery(getClaimSummaryQueryOptions(config, { accessToken }));
+```
+
+The query is disabled while `accessToken` is empty. The token is dropped from the key, so the key does not name the user: clear the query when the signed-in wallet changes.
+
+## Throws
+
+- `LISTING_NOT_CONFIGURED`: a `SymmError` (`kind: "config"`) when the chain has no `listing` backend.
+- `FETCH_CLAIM_SUMMARY_FAILED`: the request failed. Any axios failure becomes a `SymmApiError` with the service's `status` and `responseData`. A response with a missing or malformed amount throws a plain `SymmError` with the same code.
+
+## Related
+
+- [`claimAllProfits`](/core/pools/claim-all): claims everything `eligible` here.
+- [`getClaimAllOperation`](/core/pools/claim-all-operation): follows the claim in `latestOperationId`.
+- [`getUserProfit`](/core/pools/user-profit): one pool's full LP position.
+- [`useClaimSummary`](/react/pools#useclaimsummary): the React hook.

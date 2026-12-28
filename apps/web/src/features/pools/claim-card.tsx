@@ -1,7 +1,15 @@
 "use client";
 
-import { ResultError, ResultNote, ResultSuccess } from "@/components/result";
-import { useClaimProfit, useUserProfit } from "@symmio/trading-react";
+import { ResultError, ResultNote, ResultSuccess, ResultWarning } from "@/components/result";
+import { PoolClaimStatus, type PoolClaimResult } from "@symmio/trading-core";
+import {
+  isClaimFeeChangedError,
+  isClaimInProgressError,
+  useClaimProfit,
+  useListingConfig,
+  usePoolClaim,
+  useUserProfit,
+} from "@symmio/trading-react";
 import { Button } from "@symmio/ui/components/button";
 import { Spinner } from "@symmio/ui/components/spinner";
 import { useState } from "react";
@@ -12,6 +20,7 @@ import { useSolverKindActive } from "../solvers/solver-target";
 import { formatListingRewardAmount } from "./format-listing-value";
 import { useListingAuth } from "./listing-auth-context";
 import { usePoolScope } from "./pool-scope";
+import { useClaimAttempt } from "./use-claim-attempt";
 
 /**
  * Claim — move the signed-in user's accrued LP rewards from one pool to a
@@ -23,6 +32,9 @@ import { usePoolScope } from "./pool-scope";
  * one shot, matching the listing service. The destination sub-account is chosen
  * through {@link SubAccountField} (the connected wallet's sub-accounts, by name),
  * so the user picks *which account* receives the USDC.
+ *
+ * An accepted claim is not a payout: the card says "submitted" and follows the claim with
+ * {@link usePoolClaim} until the service reports it paid or failed.
  *
  * The bearer token comes from the shared {@link useListingAuth} session, so the
  * user signs in **once** and this card reuses it. Enigma-only: the listing
@@ -41,17 +53,36 @@ export function ClaimCard() {
     tokenContractAddress: selectedContractAddress,
   });
 
+  const config = useListingConfig();
   const claim = useClaimProfit();
+  const attempt = useClaimAttempt();
 
   const signedIn = accessToken !== null;
   const depositChain = market?.chainId;
   const claimableReward = profit.data?.claimableReward ?? 0n;
   const claimableLabel = formatListingRewardAmount(claimableReward);
+  const claimFee = config.data?.claimFeeUsdc ?? null;
+
+  /** The request belongs to the wallet and pool it was sent for, not to the ones picked since. */
+  const sentHere =
+    claim.variables !== undefined &&
+    claim.variables.accessToken === accessToken &&
+    claim.variables.tokenContractAddress === selectedContractAddress &&
+    claim.variables.depositChain === depositChain;
+  const receipt = sentHere ? claim.data : undefined;
+  const claimError = sentHere ? claim.error : null;
+
+  const followed = usePoolClaim({ accessToken: accessToken ?? "", claimRequestId: receipt?.claimRequestId ?? "" });
+  const status = receipt ? (followed.data?.status ?? receipt.status) : undefined;
+  const isRunning = status === PoolClaimStatus.PROCESSING || status === PoolClaimStatus.DELAYED;
 
   const accountValid = isAddress(accountAddress);
   const formReady =
     selectedContractAddress.length > 0 && depositChain !== undefined && claimableReward > 0n && accountValid;
-  const disabled = !enigmaActive || isSigningIn || claim.isPending || (signedIn && !formReady);
+  /** A claim must confirm the current fee, so wait until the config says whether there is one. */
+  const isLoadingFee = config.isPending || config.isError;
+  const disabled =
+    !enigmaActive || isSigningIn || claim.isPending || (signedIn && (!formReady || isRunning || isLoadingFee));
 
   function onSubmit() {
     if (!signedIn) {
@@ -59,15 +90,31 @@ export function ClaimCard() {
       return;
     }
     if (accessToken === null || depositChain === undefined || !accountValid) return;
-    // No onSuccess invalidation here — useClaimProfit invalidates getUserProfit
-    // and getClaimHistory at the react level, so mounted views refetch themselves.
-    claim.mutate({
-      accessToken,
-      tokenContractAddress: selectedContractAddress,
-      depositChain,
-      accountAddress,
-      amount: claimableReward,
-    });
+    // No invalidation here: useClaimProfit and usePoolClaim refresh the claim reads
+    // when the claim is accepted and when it settles.
+    claim.mutate(
+      {
+        accessToken,
+        tokenContractAddress: selectedContractAddress,
+        depositChain,
+        accountAddress,
+        amount: claimableReward,
+        // A service that reports no fee predates both fields.
+        ...(claimFee === null
+          ? {}
+          : {
+              expectedFee: claimFee,
+              idempotencyKey: attempt.keyFor(
+                selectedContractAddress,
+                depositChain,
+                accountAddress,
+                claimableReward,
+                claimFee,
+              ),
+            }),
+      },
+      { onSettled: (_receipt, error) => attempt.settle(error) },
+    );
   }
 
   const claimableHint = !signedIn
@@ -91,6 +138,14 @@ export function ClaimCard() {
           {claimableLabel} USDC
         </span>
       </div>
+      {claimFee !== null && claimFee > 0n ? (
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-muted-foreground text-xs">Claim fee</span>
+          <span className="font-mono text-sm" data-testid="claim-fee">
+            {formatListingRewardAmount(claimFee)} USDC
+          </span>
+        </div>
+      ) : null}
 
       <SubAccountField
         idPrefix="claim"
@@ -104,12 +159,14 @@ export function ClaimCard() {
       <Button type="button" size="sm" disabled={disabled} onClick={onSubmit} data-testid="claim-submit">
         {claim.isPending ? (
           <>
-            <Spinner className="size-4" /> Claiming…
+            <Spinner className="size-4" /> Submitting…
           </>
         ) : isSigningIn ? (
           <>
             <Spinner className="size-4" /> Signing in…
           </>
+        ) : isRunning ? (
+          "Claim in progress"
         ) : signedIn ? (
           "Claim"
         ) : (
@@ -119,15 +176,23 @@ export function ClaimCard() {
 
       {!enigmaActive ? (
         <ResultNote testId="claim-gate">Switch to Enigma (Arbitrum) to claim pool rewards.</ResultNote>
-      ) : claim.error ? (
-        <ResultError kind={claim.error.kind} message={claim.error.message} testId="claim-error" />
-      ) : claim.isSuccess ? (
-        <ResultSuccess testId="claim-success">
-          <span className="text-foreground/80 text-xs">
-            Claimed {formatListingRewardAmount(claim.data.amountClaimed)} USDC to the sub-account. Your claimable
-            balance drops and claimed rises.
-          </span>
-        </ResultSuccess>
+      ) : isClaimInProgressError(claimError) ? (
+        <ResultNote testId="claim-already-running">
+          A claim for this pool is already running. The claim history shows its status.
+        </ResultNote>
+      ) : isClaimFeeChangedError(claimError) ? (
+        <ResultWarning testId="claim-fee-changed">
+          The claim fee changed, so nothing was claimed.{" "}
+          <Button type="button" size="xs" variant="outline" onClick={() => void config.refetch()}>
+            Read the new fee
+          </Button>
+        </ResultWarning>
+      ) : claimError ? (
+        <ResultError kind={claimError.kind} message={claimError.message} testId="claim-error" />
+      ) : receipt && status ? (
+        <ClaimOutcome receipt={receipt} status={status} />
+      ) : signedIn && config.error ? (
+        <ResultError kind={config.error.kind} message={config.error.message} testId="claim-config-error" />
       ) : signedIn && selectedContractAddress.length > 0 && profit.error ? (
         <ResultError kind={profit.error.kind} message={profit.error.message} testId="claim-profit-error" />
       ) : (
@@ -139,4 +204,41 @@ export function ClaimCard() {
       )}
     </MethodCard>
   );
+}
+
+interface ClaimOutcomeProps {
+  receipt: PoolClaimResult;
+  status: PoolClaimStatus;
+}
+
+function ClaimOutcome({ receipt, status }: ClaimOutcomeProps) {
+  const amount = `${formatListingRewardAmount(receipt.netAmount ?? receipt.amountClaimed)} USDC`;
+
+  switch (status) {
+    case PoolClaimStatus.COMPLETED:
+      return (
+        <ResultSuccess testId="claim-success">
+          <span className="text-foreground/80 text-xs">Claimed {amount} to the sub-account.</span>
+        </ResultSuccess>
+      );
+    case PoolClaimStatus.FAILED:
+      return (
+        <ResultError
+          testId="claim-failed"
+          message="The claim failed. Nothing was paid, and your rewards are claimable again."
+        />
+      );
+    case PoolClaimStatus.DELAYED:
+      return (
+        <ResultWarning testId="claim-delayed">
+          The payout of {amount} is in manual review. Your rewards stay reserved until it is resolved.
+        </ResultWarning>
+      );
+    default:
+      return (
+        <ResultNote testId="claim-submitted" loading>
+          Claim submitted: {amount}. Waiting for the payout…
+        </ResultNote>
+      );
+  }
 }

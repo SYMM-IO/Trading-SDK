@@ -1,0 +1,239 @@
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ClaimAllCard } from "./claim-all-card";
+
+const ACCOUNT = "0x00000000000000000000000000000000000000aa";
+const UNIT = 10n ** 18n;
+
+const mocks = vi.hoisted(() => ({
+  auth: { accessToken: "token-a" as string | null },
+  summary: vi.fn(),
+  claimAll: vi.fn(),
+  operation: vi.fn(),
+}));
+
+vi.mock("@symmio/trading-react", () => ({
+  useClaimSummary: mocks.summary,
+  useClaimAllProfits: mocks.claimAll,
+  useClaimAllOperation: mocks.operation,
+  isClaimFeeChangedError: (error: { code?: number } | null) => error?.code === 64,
+}));
+vi.mock("../solvers/solver-target", () => ({ useSolverKindActive: () => true }));
+vi.mock("./listing-auth-context", () => ({ useListingAuth: () => mocks.auth }));
+vi.mock("./sign-in-note", () => ({ SignInNote: () => <p data-testid="sign-in" /> }));
+vi.mock("../inspector/method-card", () => ({
+  MethodCard: ({ children }: { children: ReactNode }) => <section>{children}</section>,
+}));
+vi.mock("../inspector/subaccount-field", () => ({
+  SubAccountField: ({ value, onValueChange }: { value: string; onValueChange: (value: string) => void }) => (
+    <input data-testid="account" value={value} onChange={(event) => onValueChange(event.target.value)} />
+  ),
+}));
+
+const SUMMARY = {
+  latestOperationId: null as string | null,
+  claimFeeUsdc: 0n,
+  totalEligibleReward: 5n * UNIT,
+  totalFee: 0n,
+  totalNetAmount: 5n * UNIT,
+};
+
+function summary(data: Partial<typeof SUMMARY> | undefined, rest: object = {}) {
+  mocks.summary.mockReturnValue({
+    data: data && { ...SUMMARY, ...data },
+    error: null,
+    isError: false,
+    isFetching: false,
+    ...rest,
+  });
+}
+
+function operation(status: string, rest: object = {}) {
+  mocks.operation.mockReturnValue({
+    data: {
+      operationId: "operation-1",
+      status,
+      transactionHash: null,
+      accountAddress: ACCOUNT,
+      totalNetAmount: 5n * UNIT,
+      processing: 0,
+      succeeded: 0,
+      failed: 0,
+      skipped: 0,
+      count: 0,
+      time: 1_800_000_000,
+      items: [],
+      ...rest,
+    },
+    error: null,
+    isPlaceholderData: false,
+  });
+}
+
+let mutate: ReturnType<typeof vi.fn>;
+function mutation(rest: object = {}) {
+  mocks.claimAll.mockReturnValue({ mutate, data: undefined, error: null, isPending: false, ...rest });
+}
+
+const submit = () => screen.getByTestId("claim-all-submit") as HTMLButtonElement;
+const shown = (testId: string) => screen.queryByTestId(testId) !== null;
+const pickAccount = (value = ACCOUNT) => fireEvent.change(screen.getByTestId("account"), { target: { value } });
+const sent = (call: number) => mutate.mock.calls[call]![0];
+
+beforeEach(() => {
+  mocks.auth = { accessToken: "token-a" };
+  mutate = vi.fn();
+  mutation();
+  summary({});
+  operation("processing", { processing: 2, count: 2 });
+});
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
+
+describe("ClaimAllCard request", () => {
+  it("sends one request with the fee on screen, once an account is picked", () => {
+    summary({ claimFeeUsdc: UNIT / 10n, totalFee: UNIT / 10n, totalNetAmount: 5n * UNIT - UNIT / 10n });
+    render(<ClaimAllCard />);
+    expect(submit().disabled).toBe(true);
+    expect(screen.getByTestId("claim-all-fee").textContent).toContain("0.1");
+    expect(screen.getByTestId("claim-all-net").textContent).toContain("4.9");
+
+    pickAccount();
+    fireEvent.click(submit());
+    expect(mutate).toHaveBeenCalledOnce();
+    expect(sent(0)).toMatchObject({ accessToken: "token-a", accountAddress: ACCOUNT, expectedFee: UNIT / 10n });
+  });
+
+  it("hides the fee lines when claiming is free", () => {
+    render(<ClaimAllCard />);
+    expect(shown("claim-all-fee")).toBe(false);
+    expect(shown("claim-all-net")).toBe(false);
+  });
+
+  it("repeats the same key after a lost response, and only then", () => {
+    render(<ClaimAllCard />);
+    pickAccount();
+
+    mutate.mockImplementation((_variables, options) =>
+      options.onSettled(undefined, { kind: "api", message: "timeout" }),
+    );
+    fireEvent.click(submit());
+    mutate.mockImplementation((_variables, options) => options.onSettled(undefined, { status: 503 }));
+    fireEvent.click(submit());
+    mutate.mockImplementation((_variables, options) => options.onSettled({ operationId: "operation-1" }, null));
+    fireEvent.click(submit());
+    fireEvent.click(submit());
+
+    expect(sent(1).idempotencyKey).toBe(sent(0).idempotencyKey);
+    expect(sent(2).idempotencyKey).toBe(sent(0).idempotencyKey);
+    // Accepted: the next claim is a new one.
+    expect(sent(3).idempotencyKey).not.toBe(sent(0).idempotencyKey);
+  });
+
+  it("uses a new key when the account or the fee changes", () => {
+    const view = render(<ClaimAllCard />);
+    pickAccount();
+    fireEvent.click(submit());
+    pickAccount("0x00000000000000000000000000000000000000bb");
+    fireEvent.click(submit());
+    summary({ claimFeeUsdc: UNIT });
+    view.rerender(<ClaimAllCard />);
+    fireEvent.click(submit());
+
+    expect(new Set([sent(0), sent(1), sent(2)].map((variables) => variables.idempotencyKey)).size).toBe(3);
+  });
+
+  it("asks for a new confirmation when the fee changed, without sending again", () => {
+    mutation({ error: { code: 64, kind: "api", message: "Fee changed" } });
+    render(<ClaimAllCard />);
+    expect(shown("claim-all-fee-changed")).toBe(true);
+    expect(shown("claim-all-error")).toBe(false);
+    expect(mutate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["nothing is eligible", () => summary({ totalEligibleReward: 0n })],
+    ["the summary is being read again", () => summary({}, { isFetching: true })],
+    ["the summary could not be refreshed", () => summary({}, { isError: true, error: { status: 500 } })],
+    ["a request is being sent", () => mutation({ isPending: true })],
+  ])("does not send while %s", (_name, arrange) => {
+    arrange();
+    render(<ClaimAllCard />);
+    pickAccount();
+    expect(submit().disabled).toBe(true);
+  });
+
+  it("reads a 404 as unavailable, not as nothing to claim", () => {
+    summary(undefined, { isError: true, error: { status: 404, kind: "api", message: "Not Found" } });
+    render(<ClaimAllCard />);
+    expect(shown("claim-all-unavailable")).toBe(true);
+    expect(shown("claim-all-submit")).toBe(false);
+  });
+});
+
+describe("ClaimAllCard result", () => {
+  it("restores the latest operation after a reload and does not call it paid", () => {
+    summary({ latestOperationId: "operation-1" });
+    render(<ClaimAllCard />);
+    expect(mocks.operation).toHaveBeenLastCalledWith(expect.objectContaining({ operationId: "operation-1" }));
+    expect(screen.getByTestId("claim-all-processing").textContent).toContain("2 of 2 pools");
+    expect(shown("claim-all-completed")).toBe(false);
+    expect(mutate).not.toHaveBeenCalled();
+  });
+
+  it("follows the operation just started, not the previous one", () => {
+    summary({ latestOperationId: "operation-1" });
+    mutation({ data: { operationId: "operation-2" } });
+    render(<ClaimAllCard />);
+    expect(mocks.operation).toHaveBeenLastCalledWith(expect.objectContaining({ operationId: "operation-2" }));
+  });
+
+  it.each([
+    ["completed", "claim-all-completed"],
+    ["partial", "claim-all-partial"],
+    ["failed", "claim-all-failed"],
+    ["skipped", "claim-all-skipped"],
+    ["something-new", "claim-all-processing"],
+  ])("shows %s as %s only", (status, testId) => {
+    summary({ latestOperationId: "operation-1" });
+    operation(status);
+    render(<ClaimAllCard />);
+    const outcomes = ["completed", "partial", "failed", "skipped", "processing"].map((name) => `claim-all-${name}`);
+    expect(outcomes.filter(shown)).toEqual([testId]);
+  });
+
+  it("gives the status and the reason of each pool", () => {
+    summary({ latestOperationId: "operation-1" });
+    const pool = { tokenContractAddress: "0xPool", tokenTicker: "DEMO", depositChain: 8453, errorMessage: null };
+    operation("partial", {
+      count: 3,
+      items: [
+        { ...pool, walletId: "1", status: "completed", reason: null, amount: UNIT },
+        { ...pool, walletId: "2", status: "skipped", reason: "claim_below_minimum", amount: 0n },
+        { ...pool, walletId: "3", status: "failed", reason: "reservation_failed", amount: UNIT },
+      ],
+    });
+    render(<ClaimAllCard />);
+    const table = screen.getByTestId("claim-all-table").textContent;
+    for (const text of ["Paid", "Skipped", "Below the claim minimum", "Failed", "Rewards could not be reserved"]) {
+      expect(table).toContain(text);
+    }
+  });
+
+  it("keeps a running claim on screen when the summary cannot be refreshed", () => {
+    summary({ latestOperationId: "operation-1" }, { isError: true, error: { status: 500 } });
+    render(<ClaimAllCard />);
+    expect(shown("claim-all-processing")).toBe(true);
+  });
+
+  it("starts over for another session", () => {
+    const view = render(<ClaimAllCard />);
+    pickAccount();
+    mocks.auth = { accessToken: "token-b" };
+    view.rerender(<ClaimAllCard />);
+    expect((screen.getByTestId("account") as HTMLInputElement).value).toBe("");
+  });
+});

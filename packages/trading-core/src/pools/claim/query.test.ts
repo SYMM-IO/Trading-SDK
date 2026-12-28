@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { mockConfig } from "../../shared/test/mock-config";
-import { ListingDepositChainId } from "../types";
+import { ListingDepositChainId, PoolClaimStatus } from "../types";
 import { claimProfitMutationOptions } from "./query";
 
 const VARIABLES = {
@@ -29,8 +29,10 @@ describe("claimProfitMutationOptions", () => {
   it("binds the config so the caller only supplies variables", async () => {
     const { config } = mockConfig();
     const receipt = {
-      status: "ok",
+      status: PoolClaimStatus.PROCESSING,
       amountClaimed: 1000000000000000000n,
+      fee: null,
+      netAmount: null,
       claimRequestId: "claim-1",
       transactionHash: null,
     };

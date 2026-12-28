@@ -100,6 +100,12 @@ Range filter bounds use the **same 18-decimal scale as the response**. A one-mil
   <MethodEntry name="getTokenPrice" href="/core/pools/token-price">
     A pre-listing USD price estimate for a token, by chain name and address. Authed, cached five minutes, rate-limited.
   </MethodEntry>
+  <MethodEntry name="getClaimSummary" href="/core/pools/claim-summary">
+    What the signed-in user can claim across every pool, the fee, and why a pool would be left out. Authed.
+  </MethodEntry>
+  <MethodEntry name="getClaimAllOperation" href="/core/pools/claim-all-operation">
+    A Claim All operation's status and per-pool results. Authed.
+  </MethodEntry>
 </MethodIndex>
 
 ## Pool detail
@@ -158,7 +164,10 @@ Every pool write is a **REST call against the listing backend**, not a contract 
     Cancel a queued LP withdrawal before it settles, keyed by the withdrawal's id.
   </MethodEntry>
   <MethodEntry name="claimProfit" href="/core/pools/claim">
-    Claim a pool's accrued LP rewards as USDC. Synchronous — a resolved call means the USDC has moved.
+    Claim one pool's accrued LP rewards as USDC. Asynchronous — a resolved call means the claim was accepted.
+  </MethodEntry>
+  <MethodEntry name="claimAllProfits" href="/core/pools/claim-all">
+    Claim every eligible pool's rewards with one payout. Asynchronous — follow it with `getClaimAllOperation`.
   </MethodEntry>
   <MethodEntry name="updateListingMarketConfig" href="/core/pools/update-market-config">
     Submit the LP's leverage and buyback opinion for a pool. Nudges the deposit-weighted blend; never overwrites it.

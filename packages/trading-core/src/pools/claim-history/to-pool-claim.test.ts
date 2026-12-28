@@ -1,25 +1,36 @@
 import { describe, expect, it } from "vitest";
-import type { GetClaimResponseSchema, SearchClaimsResponseSchema } from "../types/generated/listing-backend";
+import { PoolClaimStatus } from "../types";
+import {
+  ClaimProfitStatus,
+  type GetClaimResponseSchema,
+  type SearchClaimsResponseSchema,
+} from "../types/generated/listing-backend";
 import { toPoolClaim, toPoolClaimHistoryPage } from "./to-pool-claim";
 
 const RECORD: GetClaimResponseSchema = {
   claim_request_id: "claim-123",
   wallet_id: "wallet-uuid",
   market_id: "market-uuid",
-  amount: "0.037699391270769714",
+  amount: "5300000000000000000",
+  fee: "100000000000000000",
+  net_amount: "5200000000000000000",
+  status: ClaimProfitStatus.completed,
   account_address: "0xSubAccount",
   create_time: 1_700_000_000,
   transaction_hash: "0xabc",
 };
 
 describe("toPoolClaim", () => {
-  it("maps a record, scaling the plain-decimal amount up to a 1e18 bigint", () => {
+  it("maps a record, reading the amounts as 1e18 integers", () => {
     expect(toPoolClaim({ ...RECORD })).toEqual({
       claimRequestId: "claim-123",
       walletId: "wallet-uuid",
       marketId: "market-uuid",
       accountAddress: "0xSubAccount",
-      amount: 37699391270769714n,
+      status: PoolClaimStatus.COMPLETED,
+      amount: 5_300_000_000_000_000_000n,
+      fee: 100_000_000_000_000_000n,
+      netAmount: 5_200_000_000_000_000_000n,
       transactionHash: "0xabc",
       time: 1_700_000_000,
     });
@@ -29,6 +40,20 @@ describe("toPoolClaim", () => {
     const result = toPoolClaim({ ...RECORD, amount: "", transaction_hash: null });
     expect(result.amount).toBe(0n);
     expect(result.transactionHash).toBeNull();
+  });
+});
+
+describe("toPoolClaim compatibility", () => {
+  it("keeps the fee and the net amount unknown on a service that reports neither", () => {
+    expect(toPoolClaim({ ...RECORD, fee: undefined, net_amount: undefined })).toMatchObject({
+      fee: null,
+      netAmount: null,
+    });
+  });
+
+  it.each(Object.values(ClaimProfitStatus))("keeps the status %s", (status) => {
+    expect(toPoolClaim({ ...RECORD, status }).status).toBe(status);
+    expect(Object.values(PoolClaimStatus)).toContain(status);
   });
 });
 

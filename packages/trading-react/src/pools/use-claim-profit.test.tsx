@@ -1,9 +1,9 @@
-import { ListingDepositChainId } from "@symmio/trading-core";
+import { ListingDepositChainId, PoolClaimStatus, SymmApiError } from "@symmio/trading-core";
 import { act, waitFor } from "@testing-library/react";
 import { arbitrum, base } from "viem/chains";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SymmioRequestError } from "../errors/symmio-request-error";
-import { createMockSymmioConfig, renderHookWithProviders } from "../test/test-utils";
+import { createMockSymmioConfig, createTestQueryClient, renderHookWithProviders } from "../test/test-utils";
 
 const claimProfitMutationOptions = vi.hoisted(() => vi.fn());
 
@@ -15,8 +15,10 @@ vi.mock("@symmio/trading-core", async (importOriginal) => {
 import { useClaimProfit } from "./use-claim-profit";
 
 const RECEIPT = {
-  status: "ok",
+  status: PoolClaimStatus.PROCESSING,
   amountClaimed: 1000000000000000000n,
+  fee: null,
+  netAmount: null,
   claimRequestId: "claim-1",
   transactionHash: null,
 };
@@ -64,6 +66,45 @@ describe("useClaimProfit", () => {
     });
 
     expect(mutationFn).toHaveBeenCalledWith({ ...VARIABLES, chainId: base.id });
+  });
+
+  async function settle(mutationFn: ReturnType<typeof vi.fn>) {
+    const { config } = createMockSymmioConfig();
+    mockMutationFn(mutationFn);
+    const queryClient = createTestQueryClient();
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    const { result } = renderHookWithProviders(() => useClaimProfit({ config }), { queryClient });
+    await act(async () => {
+      await result.current.mutateAsync(VARIABLES).catch(() => undefined);
+    });
+    await waitFor(() => expect(result.current.isIdle).toBe(false));
+    return invalidate.mock.calls.map(([filters]) => filters?.queryKey);
+  }
+
+  function refusal(errorCode: number) {
+    return new SymmApiError({
+      code: "CLAIM_PROFIT_FAILED",
+      message: "Refused",
+      status: 409,
+      statusText: "Conflict",
+      responseData: { error_code: errorCode },
+      url: "/v2/claim",
+      method: "post",
+    });
+  }
+
+  const REFRESHED = [["getClaimSummary"], ["getUserProfit"], ["getClaimHistory"]];
+
+  it("refreshes the claim reads once the claim is accepted", async () => {
+    expect(await settle(vi.fn().mockResolvedValue(RECEIPT))).toEqual(REFRESHED);
+  });
+
+  it("refreshes them too when a claim is already in progress (409 / 52)", async () => {
+    expect(await settle(vi.fn().mockRejectedValue(refusal(52)))).toEqual(REFRESHED);
+  });
+
+  it("refreshes nothing on any other refusal", async () => {
+    expect(await settle(vi.fn().mockRejectedValue(refusal(51)))).toEqual([]);
   });
 
   it("normalizes a rejected mutationFn to a SymmioRequestError", async () => {

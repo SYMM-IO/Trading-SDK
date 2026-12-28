@@ -333,28 +333,222 @@ export interface UserPoolProfit {
   availableLpAmount: bigint;
 }
 
-/**
- * The receipt returned by `claimProfit` — the outcome of a `/v2/claim` request.
- *
- * The claim is synchronous: a `200` means the USDC was moved to the target
- * sub-account. `amountClaimed` is the moved figure normalized to a `bigint` at
- * `LISTING_VALUE_DECIMALS` (18), `claimRequestId` references the claim in the
- * service, and `transactionHash` is the on-chain transfer hash when the service
- * has one (`null` otherwise).
- */
-export interface PoolClaimResult {
-  /** The service's status string, e.g. `"ok"`. */
-  status: string;
-  /** USDC moved to the sub-account, 18-dec bigint USD. */
-  amountClaimed: bigint;
-  /** Claim id — reference it to restore or look up the claim later. */
-  claimRequestId: string;
-  /** On-chain hash of the claim transfer, or `null` when the service has none yet. */
-  transactionHash: string | null;
+/** Where one claim stands. Only `COMPLETED` means the USDC reached the sub-account. */
+export enum PoolClaimStatus {
+  /** Accepted; the rewards are reserved and the payout is on its way. */
+  PROCESSING = "processing",
+  /** Paid. */
+  COMPLETED = "completed",
+  /** Not paid; the rewards are claimable again. */
+  FAILED = "failed",
+  /** Held for manual review by the service's team. Still running: do not claim again. */
+  DELAYED = "delayed",
+}
+
+/** Why Claim All leaves a pool out. */
+export enum PoolClaimSkipReason {
+  /** Claims are paused, for the service or this pool. */
+  OPERATION_PAUSED = "operation_paused",
+  /** The pool is neither listed nor delisted, so it cannot pay rewards. */
+  MARKET_NOT_LISTED = "market_not_listed",
+  /** A claim for this pool is already running. */
+  CLAIM_IN_PROGRESS = "claim_in_progress",
+  /** Nothing to claim. */
+  NO_CLAIMABLE_AMOUNT = "no_claimable_amount",
+  /** The claimable reward is below the service's claim minimum. */
+  CLAIM_BELOW_MINIMUM = "claim_below_minimum",
+}
+
+/** Why a pool that Claim All tried to claim was not paid. */
+export enum PoolClaimFailureReason {
+  /** The service could not reserve the pool's rewards; the pool was left out of the payout. */
+  RESERVATION_FAILED = "reservation_failed",
+  /** The shared payout failed. */
+  PAYOUT_FAILED = "payout_failed",
+}
+
+/** Where a Claim All operation stands, across all of its pools. */
+export enum PoolClaimAllStatus {
+  /** At least one claim has no outcome yet, delayed ones included. */
+  PROCESSING = "processing",
+  /** The payout succeeded. */
+  COMPLETED = "completed",
+  /** Some claims were paid and some failed. */
+  PARTIAL = "partial",
+  /** Nothing was paid. */
+  FAILED = "failed",
+  /** No pool was eligible, so nothing was tried. */
+  SKIPPED = "skipped",
+}
+
+/** The result of one pool in a Claim All operation: a {@link PoolClaimStatus}, or skipped. */
+export enum PoolClaimAllItemStatus {
+  PROCESSING = "processing",
+  COMPLETED = "completed",
+  FAILED = "failed",
+  /** Held for manual review; the operation stays `processing`. */
+  DELAYED = "delayed",
+  /** Not eligible; see the item's `reason`. */
+  SKIPPED = "skipped",
 }
 
 /**
- * One past pool-reward claim, from the user's claim history (`getClaimHistory`).
+ * The receipt returned by `claimProfit` — an **accepted** claim, not a paid one.
+ *
+ * The service reserves the rewards and pays later. Follow the claim by its
+ * `claimRequestId` with `getPoolClaim` until its status is `completed` or `failed`.
+ */
+export interface PoolClaimResult {
+  /** `processing` for every accepted claim. */
+  status: PoolClaimStatus;
+  /** USDC requested, before the fee, 18-dec bigint USD. */
+  amountClaimed: bigint;
+  /** Fee kept from the payout, 18-dec bigint USD; `null` when the service does not report one. */
+  fee: bigint | null;
+  /** USDC the sub-account receives on success, 18-dec bigint USD; `null` when the service does not report it. */
+  netAmount: bigint | null;
+  /** Claim id — pass it to `getPoolClaim` to follow or restore the claim. */
+  claimRequestId: string;
+  /** Always `null` when a claim is accepted: there is no payout transaction yet. */
+  transactionHash: string | null;
+}
+
+/** One position in a {@link PoolClaimSummary}: a pool the user holds or held LP shares in. */
+export interface PoolClaimSummaryItem {
+  /** Service wallet identity, one per user and pool. */
+  walletId: string;
+  /** Service market identity. */
+  marketId: string;
+  /** The pool's token contract address. A token can have a pool on more than one chain; match on `depositChain` too. */
+  tokenContractAddress: string;
+  /** The pool's ticker. */
+  tokenTicker: string;
+  /** The chain the pool's liquidity is deposited on. */
+  depositChain: ListingDepositChainId;
+  /** The running claim, otherwise the latest one, or `null` when there never was one. */
+  claimRequestId: string | null;
+  /** The Claim All operation that claim belongs to, or `null` for a single claim. */
+  operationId: string | null;
+  /** Status of the claim in `claimRequestId`. */
+  claimStatus: PoolClaimStatus | null;
+  /** Reward not paid out yet, the reserved part included, 18-dec bigint USD. */
+  outstandingReward: bigint;
+  /** Part of the reward held by a running claim, 18-dec bigint USD. */
+  reservedReward: bigint;
+  /** Reward free to claim, rounded down to USDC's 6 decimals, 18-dec bigint USD. */
+  claimableReward: bigint;
+  /** Whether Claim All would include this pool now. */
+  eligible: boolean;
+  /** Why it would not, or `null` when `eligible`. */
+  reason: PoolClaimSkipReason | null;
+  /** This pool's share of the single Claim All fee, 18-dec bigint USD. */
+  fee: bigint;
+  /** What this pool adds to the payout after its share of the fee, 18-dec bigint USD. */
+  netAmount: bigint;
+}
+
+/**
+ * What the signed-in user can claim, from `getClaimSummary`: totals across **every** pool
+ * and one page of positions.
+ */
+export interface PoolClaimSummary {
+  /** The user's most recent Claim All operation, running or finished; `null` when there is none. */
+  latestOperationId: string | null;
+  /** Smallest gross claim the service accepts per pool, 18-dec bigint USD. */
+  minimumClaimUsdc: bigint;
+  /** Current fee per payout, charged once for a Claim All, 18-dec bigint USD. Send it as `expectedFee`. */
+  claimFeeUsdc: bigint;
+  /** Reward not paid out yet, the reserved part included, 18-dec bigint USD. */
+  totalOutstandingReward: bigint;
+  /** Reward held by running claims, 18-dec bigint USD. */
+  totalReservedReward: bigint;
+  /** Reward free to claim, pools that are not eligible included, 18-dec bigint USD. */
+  totalClaimableReward: bigint;
+  /** What Claim All would claim now, before the fee, 18-dec bigint USD. */
+  totalEligibleReward: bigint;
+  /** The fee Claim All would charge now, 18-dec bigint USD. */
+  totalFee: bigint;
+  /** What Claim All would pay now, after the fee, 18-dec bigint USD. */
+  totalNetAmount: bigint;
+  /** Total positions across all pages — what a pager divides. */
+  count: number;
+  /** One page of positions, ordered by market. */
+  items: PoolClaimSummaryItem[];
+}
+
+/** The result of one pool in a {@link PoolClaimAllOperation}. */
+export interface PoolClaimAllItem {
+  /** Service wallet identity, one per user and pool. */
+  walletId: string;
+  /** Service market identity. */
+  marketId: string;
+  /** The pool's token contract address. A token can have a pool on more than one chain; match on `depositChain` too. */
+  tokenContractAddress: string;
+  /** The pool's ticker. */
+  tokenTicker: string;
+  /** The chain the pool's liquidity is deposited on. */
+  depositChain: ListingDepositChainId;
+  /** The pool's claim, or `null` when it was skipped or never reserved. */
+  claimRequestId: string | null;
+  /** This pool's result. */
+  status: PoolClaimAllItemStatus;
+  /** Why the pool was skipped or failed, `null` otherwise. */
+  reason: PoolClaimSkipReason | PoolClaimFailureReason | null;
+  /** USDC claimed before the fee, 18-dec bigint USD. */
+  amount: bigint;
+  /** This pool's share of the fee, `0n` on failure, 18-dec bigint USD. */
+  fee: bigint;
+  /** What this pool adds to the payout after its share of the fee, 18-dec bigint USD. */
+  netAmount: bigint;
+  /** Hash of the payout transaction, or `null` when there is none yet. */
+  transactionHash: string | null;
+  /** The service's error code for a failed pool, when it sent one. */
+  errorCode: number | null;
+  /** The service's error text for a failed pool, when it sent one. */
+  errorMessage: string | null;
+}
+
+/**
+ * One Claim All: a single payout for every eligible pool, from `claimAllProfits` and
+ * `getClaimAllOperation`. The status, totals and counters cover all pools; `items` is one
+ * page of them.
+ */
+export interface PoolClaimAllOperation {
+  /** The operation's id. */
+  operationId: string;
+  /** The claim that owns the shared payout, or `null` when there was nothing to pay. */
+  payoutClaimId: string | null;
+  /** Overall status; only `completed` means every accepted pool was paid. */
+  status: PoolClaimAllStatus;
+  /** Hash of the shared payout transaction, or `null` until it is final. */
+  transactionHash: string | null;
+  /** The sub-account that receives the USDC. */
+  accountAddress: string;
+  /** The fee confirmed for this operation, 18-dec bigint USD. */
+  claimFeeUsdc: bigint;
+  /** Fee charged, `0n` when nothing was paid, 18-dec bigint USD. */
+  totalFee: bigint;
+  /** Net payout accepted or completed, 18-dec bigint USD. */
+  totalNetAmount: bigint;
+  /** Pools without an outcome yet, delayed ones included. */
+  processing: number;
+  /** Pools paid. */
+  succeeded: number;
+  /** Pools that failed. */
+  failed: number;
+  /** Pools that were not eligible. */
+  skipped: number;
+  /** Total pools across all pages — what a pager divides. */
+  count: number;
+  /** When the operation was created, Unix **seconds**. */
+  time: number;
+  /** One page of pool results, ordered by market. */
+  items: PoolClaimAllItem[];
+}
+
+/**
+ * One pool-reward claim, from the user's claim history (`getClaimHistory`) or
+ * `getPoolClaim`. Running and failed claims are included; check `status`.
  *
  * The internal `wallet_id` / `market_id` UUIDs the service carries are dropped —
  * they address rows in the backend, not anything a consumer renders.
@@ -366,11 +560,17 @@ export interface PoolClaim {
   marketId?: string;
   /** Claim id — reference it to look the claim up in the service. */
   claimRequestId: string;
-  /** Sub-account address that received the claimed USDC. */
+  /** Sub-account address the claim pays to. */
   accountAddress: string;
-  /** USDC claimed, 18-dec bigint USD. */
+  /** Where the claim stands. A row is not a paid claim until this is `completed`. */
+  status: PoolClaimStatus;
+  /** USDC claimed before the fee, 18-dec bigint USD. */
   amount: bigint;
-  /** On-chain hash of the claim transfer, or `null` when the service has none. */
+  /** Fee kept from the payout, `0n` on failure, 18-dec bigint USD; `null` when the service does not report one. */
+  fee: bigint | null;
+  /** USDC paid after the fee, `0n` on failure, 18-dec bigint USD; `null` when the service does not report it. */
+  netAmount: bigint | null;
+  /** On-chain hash of the claim transfer, or `null` until the payout is final. */
   transactionHash: string | null;
   /** When the claim was created, Unix **seconds**. */
   time: number;
@@ -936,6 +1136,8 @@ export interface ListingRateLimits {
   marketConfigUpdatesPerDay: number | null;
   /** Max successful profit claims per user+market in a rolling 24h window; null when unknown. */
   profitClaimsPerDay: number | null;
+  /** Max Claim All operations per user in a rolling 24h window; null when the service does not offer Claim All or does not say. */
+  claimAllPerDay: number | null;
 }
 
 /**
@@ -973,6 +1175,13 @@ export interface ListingConfig {
    * service stays the final check.
    */
   minimumClaimUsdc?: bigint | null;
+  /**
+   * Fee per successful payout, charged once for a Claim All, USD at
+   * {@link LISTING_VALUE_DECIMALS} (18) as a bigint. `null` when the service does not
+   * report one (it predates claim fees) or the value is malformed; `0n` means claims are
+   * free. Send it as `expectedFee` after the user confirmed it.
+   */
+  claimFeeUsdc?: bigint | null;
   /** Recommended initial USDC deposit to start a listing, USD at LISTING_VALUE_DECIMALS (18) as a bigint. */
   recommendedInitialDepositUsdc: bigint;
   /** Minimum accepted initial USDC deposit after slippage, USD 18-dec bigint. */

@@ -12,7 +12,7 @@ import { formatListingUsd } from "./format-listing-value";
  * Listing config — the public client configuration a user must see **before**
  * creating a pool: the recommended and minimum initial deposits, the listing
  * fee, the protocol reward share, the per-day rate limits, the per-claim
- * minimum (when the service reports one), and the deposit
+ * minimum and the claim fee (when the service reports them), and the deposit
  * chains new listings may use, including their USD quote-token addresses and
  * native decimals when the service supplies them.
  *
@@ -34,7 +34,7 @@ export function ListingConfigCard() {
       testId="method-getListingConfig"
       name="getListingConfig"
       mutability="view"
-      description="Listing config — the deposit guidance, listing fee, rate limits, claim minimum, reward share, and supported deposit chains to read before creating a pool. Public, Enigma-only."
+      description="Listing config — the deposit guidance, listing fee, rate limits, claim minimum and fee, reward share, and supported deposit chains to read before creating a pool. Public, Enigma-only."
     >
       {!enigmaActive ? (
         <ResultNote testId="listing-config-gate">Switch to Enigma (Arbitrum) to load the listing config.</ResultNote>
@@ -138,6 +138,20 @@ export function ListingConfigCard() {
               value={data.minimumClaimUsdc == null ? "Unknown" : formatListingUsd(data.minimumClaimUsdc)}
               hint="Per-claim minimum"
               testId="listing-config-claim-minimum"
+            />
+            <Stat
+              size="sm"
+              label="Claim fee"
+              value={data.claimFeeUsdc == null ? "Unknown" : formatListingUsd(data.claimFeeUsdc)}
+              hint="Per payout, once for Claim All"
+              testId="listing-config-claim-fee"
+            />
+            <Stat
+              size="sm"
+              label="Claim All"
+              value={data.rateLimits.claimAllPerDay == null ? "Unknown" : `${data.rateLimits.claimAllPerDay}/day`}
+              hint="Claim All rate limit"
+              testId="listing-config-claim-all"
             />
           </div>
         </div>

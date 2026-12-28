@@ -97,7 +97,7 @@ describe("toListingValue", () => {
 
 describe("parseListingValue", () => {
   it("scales a plain-decimal figure UP to 18 decimals (unlike toListingValue)", () => {
-    // The real claimable_reward value — 0.0377 dollars, not 1e18-scaled.
+    // 0.0377 dollars in plain units, not 1e18-scaled.
     expect(parseListingValue("0.037699391270769714")).toBe(37699391270769714n);
     // Same input through toListingValue would truncate to its integer part.
     expect(toListingValue("0.037699391270769714")).toBe(0n);

@@ -1,0 +1,12 @@
+---
+"@symmio/trading-core": minor
+"@symmio/trading-react": minor
+---
+
+Claim the rewards of every pool with one payout. `getClaimSummary` reads what the signed-in user can claim, the fee, and why a pool would be left out. `claimAllProfits` starts one payout to a sub-account; `idempotencyKey` and `expectedFee` are required, so a retry cannot pay twice and a changed fee is never accepted unseen. `getClaimAllOperation` reads the result per pool, and `isClaimAllSettled` tells when it is final. In React: `useClaimSummary`, `useClaimAllProfits`, `useClaimAllOperation` and `invalidateClaimReads`.
+
+Claims are asynchronous: a resolved `claimProfit` means accepted, not paid. `getPoolClaimQueryOptions` and `usePoolClaim` follow a claim until it is `completed` or `failed`. `PoolClaim` and `PoolClaimResult` gain `fee` and `netAmount`, and `PoolClaim` gains `status`. `claimProfit` accepts `expectedFee` and `idempotencyKey`. `ListingConfig` gains `claimFeeUsdc`, and `rateLimits` gains `claimAllPerDay`. `isClaimFeeChangedError` and `isClaimInProgressError` recognize the two refusals to handle.
+
+**Check your formatting:** `UserPoolProfit.claimableReward`, `PoolClaim.amount` and `PoolClaimResult.amountClaimed` were 1e18 times too large, because the service moved these fields to 1e18 integers and the SDK scaled them again. They now use 18 decimals (`LISTING_VALUE_DECIMALS`) like every other amount. Remove any correction for this, such as formatting them with 36 decimals.
+
+`PoolClaimResult.status` is now the `PoolClaimStatus` enum instead of a string.

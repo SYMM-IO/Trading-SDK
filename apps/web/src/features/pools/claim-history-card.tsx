@@ -8,6 +8,7 @@ import { Pagination } from "@symmio/ui/components/pagination";
 import { cn } from "@symmio/ui/lib/utils";
 import { MethodCard } from "../inspector/method-card";
 import { useSolverKindActive } from "../solvers/solver-target";
+import { ClaimStatusBadge } from "./claim-status-display";
 import { shortAddress, timestamp } from "./detail-tables/shared";
 import { formatListingRewardAmount } from "./format-listing-value";
 import { useListingAuth } from "./listing-auth-context";
@@ -24,8 +25,13 @@ const COLUMNS: DataTableColumn<PoolClaim>[] = [
     cellClassName: "text-foreground font-mono",
   },
   {
+    id: "status",
+    header: "Status",
+    cell: (row) => <ClaimStatusBadge status={row.status} />,
+  },
+  {
     id: "account",
-    header: "Received by",
+    header: "Pays to",
     cell: (row) => (
       <span className="text-muted-foreground font-mono" title={row.accountAddress}>
         {shortAddress(row.accountAddress)}
@@ -54,7 +60,8 @@ const COLUMNS: DataTableColumn<PoolClaim>[] = [
 ];
 
 /**
- * Claim history — the signed-in user's past pool-reward claims, newest first.
+ * Claim history — the signed-in user's pool-reward claims, newest first. Running and
+ * failed claims are listed too, so each row carries its status.
  *
  * Authed and scoped to the caller: {@link useClaimHistory} only returns claims
  * the user owns, using the bearer token from the shared {@link useListingAuth}
@@ -75,7 +82,7 @@ export function ClaimHistoryCard() {
       testId="method-getClaimHistory"
       name="getClaimHistory"
       mutability="view"
-      description="Claim history — your past pool-reward claims, newest first. Sign in once; pick a pool above to narrow it, or leave it to see every pool. Enigma-only."
+      description="Claim history — your pool-reward claims and their status, newest first. Sign in once; pick a pool above to narrow it, or leave it to see every pool. Enigma-only."
       wide
     >
       {!enigmaActive ? (

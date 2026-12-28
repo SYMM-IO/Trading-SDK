@@ -70,9 +70,12 @@ const ListingAuthContext = createContext<ListingAuthValue | null>(null);
  * sync with the core pools reads that require `accessToken`.
  */
 const AUTHED_LISTING_QUERY_KEYS = new Set([
+  "getClaimAllOperation",
   "getClaimHistory",
+  "getClaimSummary",
   "getDepositAddress",
   "getListingMarketConfig",
+  "getPoolClaim",
   "getRetryListingInfo",
   "getTokenPrice",
   "getUserListingMarkets",

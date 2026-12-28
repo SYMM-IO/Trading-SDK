@@ -1,0 +1,98 @@
+import { Callout } from "nextra/components";
+
+# getClaimAllOperation
+
+Read a [Claim All](/core/pools/claim-all) operation: its status, the counters across all pools, and one page of per-pool results.
+
+```ts
+import { getClaimAllOperation, isClaimAllSettled } from "@symmio/trading-core";
+
+const operation = await getClaimAllOperation(config, { accessToken, operationId });
+
+if (!isClaimAllSettled(operation)) {
+  // Read it again in a few seconds.
+}
+```
+
+Take `operationId` from `claimAllProfits`, or from [`getClaimSummary`](/core/pools/claim-summary)'s `latestOperationId` after a page reload.
+
+## Statuses
+
+| `PoolClaimAllStatus` | Settled | Meaning                                            |
+| -------------------- | ------- | -------------------------------------------------- |
+| `PROCESSING`         | no      | At least one claim has no outcome yet.             |
+| `COMPLETED`          | yes     | The payout succeeded.                              |
+| `PARTIAL`            | yes     | Some claims were paid and some failed.             |
+| `FAILED`             | yes     | Nothing was paid. The rewards are claimable again. |
+| `SKIPPED`            | yes     | No pool was eligible, so nothing was tried.        |
+
+<Callout type="warning">
+  **Settled is not the same as paid.** `isClaimAllSettled` is also `true` for `FAILED` and `SKIPPED`. A status this SDK
+  version does not know counts as not settled.
+</Callout>
+
+Each pool has its own `PoolClaimAllItemStatus`: `PROCESSING`, `COMPLETED`, `FAILED`, `SKIPPED`, or `DELAYED` when the service's team has to review the payout by hand. A delayed claim is still running, possibly for hours, and keeps the operation `PROCESSING`. Do not offer to claim it again.
+
+`reason` says why a pool was skipped ([`PoolClaimSkipReason`](/core/pools/claim-summary#poolclaimskipreason)) or failed (`PoolClaimFailureReason`): `RESERVATION_FAILED` when the service could not reserve that pool's rewards, `PAYOUT_FAILED` when the shared payout failed.
+
+## Parameters
+
+<Properties>
+  <Property name="accessToken" type="string" required>
+    Bearer token from [`authenticateListing`](/core/pools/listing-auth). Only the operation's owner can read it.
+  </Property>
+  <Property name="operationId" type="string" required>
+    The operation's id.
+  </Property>
+  <Property name="start" type="number" optional>
+    Row offset into the pool results. Defaults to `0`.
+  </Property>
+  <Property name="size" type="number" optional>
+    Page size, at most `100`. Defaults to `100`.
+  </Property>
+  <Property name="chainId" type="number" optional>
+    Target chain id. Defaults to the config's `defaultChainId`.
+  </Property>
+</Properties>
+
+## Returns
+
+`Promise<PoolClaimAllOperation>`. The status, totals and counters cover **all** pools, so page 0 is enough to follow progress. Amounts are 18-decimal `bigint`s in USD.
+
+| Field                                          | Meaning                                                             |
+| ---------------------------------------------- | ------------------------------------------------------------------- |
+| `operationId`, `status`, `accountAddress`      | The operation, its status, and the sub-account it pays.             |
+| `claimFeeUsdc`, `totalFee`, `totalNetAmount`   | The confirmed fee, the fee charged, and the net payout.             |
+| `processing`, `succeeded`, `failed`, `skipped` | Pools in each state. `processing` includes delayed ones.            |
+| `transactionHash`, `payoutClaimId`             | The shared payout transaction and claim, `null` until there is one. |
+| `count`, `time`, `items`                       | Pools across all pages, creation time (Unix seconds), one page.     |
+
+Each item names its pool and carries `claimRequestId`, `status`, `reason`, `amount` (before the fee), `fee`, `netAmount`, `transactionHash`, `errorCode` and `errorMessage`.
+
+## Query options
+
+```ts
+import { getClaimAllOperationQueryOptions } from "@symmio/trading-core";
+import { useQuery } from "@tanstack/react-query";
+
+useQuery(getClaimAllOperationQueryOptions(config, { accessToken, operationId }));
+```
+
+**The query polls by default**, because an operation is a workflow and not a value:
+
+- every 5 seconds while a claim is in progress;
+- every 60 seconds when the only claims left are delayed, or after a failed read (later if the service sent a longer `Retry-After`);
+- not at all once the operation has settled.
+
+A failed read is not a failed claim: the last known result stays in `data`. Pass `query.refetchInterval` to use your own cadence. The query is disabled while `accessToken` or `operationId` is empty.
+
+## Throws
+
+- `LISTING_NOT_CONFIGURED`: a `SymmError` (`kind: "config"`) when the chain has no `listing` backend.
+- `FETCH_CLAIM_ALL_OPERATION_FAILED`: the request failed. Any axios failure becomes a `SymmApiError` with the service's `status` and `responseData`; a `404` means the operation does not exist or belongs to another user. A response that is not a valid operation throws a plain `SymmError` with the same code.
+
+## Related
+
+- [`claimAllProfits`](/core/pools/claim-all): starts the operation.
+- [`getClaimSummary`](/core/pools/claim-summary): finds the latest one.
+- [`useClaimAllOperation`](/react/pools#useclaimalloperation): the React hook.

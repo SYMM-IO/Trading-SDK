@@ -35,27 +35,15 @@ function stripGaslessProtocolInstance(spec: OpenApiDocument): OpenApiDocument {
 }
 
 /**
- * The listing service's asynchronous refund contract (VIBE-2566): `POST
- * /v2/market/refund` answers `202 { refund_id }`, and deposits gain the
- * `refunding` status. The published spec does not describe it yet, so patch it
- * here instead of editing the generated file. Each step is a no-op once the
- * spec carries it; remove this function when the deployed spec does.
+ * Give the listing spec neutral names before orval derives anything from it.
+ *
+ * Its `info.title` and some descriptions carry the vendor's app-product brand,
+ * which the repo vocabulary rule keeps out of `packages/*` source. The product
+ * is called "lowcap" here.
  */
-function applyAsyncRefundContract(spec: OpenApiDocument): void {
-  const schemas = spec.components?.schemas;
-  if (!schemas) return;
-  for (const name of ["TransactionStatus", "UserReadableTransactionStatus"]) {
-    const schema = schemas[name];
-    if (!schema || "$ref" in schema || !Array.isArray(schema.enum) || schema.enum.includes("refunding")) continue;
-    // Keep the spec's order: `refunding` sits between `rejected` and `refund`.
-    const at = schema.enum.indexOf("rejected");
-    schema.enum.splice(at < 0 ? schema.enum.length : at + 1, 0, "refunding");
-  }
-  const response = schemas.RefundResponseSchema;
-  if (response && !("$ref" in response) && !response.properties?.refund_id) {
-    response.properties = { refund_id: { type: "string", title: "Refund Id" } };
-    response.required = ["refund_id"];
-  }
+function neutralizeListingSpec(spec: OpenApiDocument): OpenApiDocument {
+  if (spec.info) spec.info.title = "Lowcap Permissionless Listing";
+  return JSON.parse(JSON.stringify(spec).replace(/vibe\s?caps/gi, "lowcap")) as OpenApiDocument;
 }
 
 export default defineConfig({
@@ -314,17 +302,14 @@ export default defineConfig({
   },
   listingBackend: {
     input: {
-      target: "https://listing85.enigma.bz/openapi.json",
+      // Staging: the only deployment whose spec describes Claim All, the claim
+      // summary and the claim fee (checked 2026-12-28). Production serves the
+      // same contract without them, so the response decoders treat those fields
+      // as optional. Switch back to https://listing85.enigma.bz/openapi.json
+      // once production publishes them.
+      target: "https://listing-staging.enigma.bz/openapi.json",
       override: {
-        // The published spec's `info.title` is the vendor's app-product brand,
-        // which must not leak into `packages/*` identifiers or the generated
-        // file header (repo rule: no "Vibe" in the SDK). Rewrite it to a neutral
-        // name before orval derives anything from it.
-        transformer: (spec) => {
-          if (spec.info) spec.info.title = "Lowcap Permissionless Listing";
-          applyAsyncRefundContract(spec);
-          return spec;
-        },
+        transformer: neutralizeListingSpec,
       },
     },
     output: {

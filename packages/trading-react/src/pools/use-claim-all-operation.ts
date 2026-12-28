@@ -1,0 +1,73 @@
+"use client";
+
+import {
+  getClaimAllOperationQueryOptions,
+  isClaimAllSettled,
+  type ConfigParameter,
+  type GetClaimAllOperationOptions,
+  type GetClaimAllOperationReturnType,
+} from "@symmio/trading-core";
+import { useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { normalizeSymmError } from "../errors/normalize-symm-error";
+import type { SymmioRequestError } from "../errors/symmio-request-error";
+import { useSymmioChainId } from "../provider/use-symmio-chain-id";
+import { useSymmioConfig } from "../provider/use-symmio-config";
+import { useInvalidateSettledClaim } from "./use-invalidate-settled-claim";
+
+/** Parameters for {@link useClaimAllOperation}: the core query options plus an optional `config`. */
+export type UseClaimAllOperationParameters = GetClaimAllOperationOptions & ConfigParameter;
+
+/** Return type of {@link useClaimAllOperation}: the operation with one page of pool results. */
+export type UseClaimAllOperationReturnType = UseQueryResult<GetClaimAllOperationReturnType, SymmioRequestError>;
+
+/**
+ * Follow a Claim All operation to its outcome.
+ *
+ * **Polls on its own**: every 5 seconds while a claim is in progress, every 60 seconds when
+ * the only claims left are `delayed` (manual review) or after a failed read, and not at all
+ * once the operation has settled. A failed read is not a failed claim: the last known result
+ * stays in `data`. Pass `query.refetchInterval` only to override the cadence.
+ *
+ * Off while `accessToken` or `operationId` is empty, so the hook can mount before there is
+ * an operation. The status and the counters cover every pool, `items` is one page.
+ *
+ * When it first sees the operation settled, it refreshes the claim summary, the pool
+ * balances and the claim history once ({@link invalidateClaimReads}).
+ *
+ * Report success only on `completed`, or for the paid pools on `partial`: `failed` and
+ * `skipped` operations are settled too, and paid nothing.
+ *
+ * @example
+ * ```tsx
+ * const claimAll = useClaimAllProfits();
+ * const { data: summary } = useClaimSummary({ accessToken });
+ * // The one just started, or the latest one after a page reload.
+ * const operationId = claimAll.data?.operationId ?? summary?.latestOperationId ?? "";
+ * const { data: operation } = useClaimAllOperation({ accessToken, operationId });
+ * ```
+ */
+export function useClaimAllOperation(parameters: UseClaimAllOperationParameters): UseClaimAllOperationReturnType {
+  const config = useSymmioConfig(parameters);
+  const chainId = useSymmioChainId();
+  const options = getClaimAllOperationQueryOptions(config, {
+    ...parameters,
+    chainId: parameters.chainId ?? chainId,
+  });
+
+  const result = useQuery({
+    ...options,
+    queryFn: async () => {
+      try {
+        return await options.queryFn();
+      } catch (err) {
+        throw normalizeSymmError(err);
+      }
+    },
+  }) as UseClaimAllOperationReturnType;
+
+  // Placeholder data can belong to the operation or page shown before this one.
+  const operation = result.isPlaceholderData ? undefined : result.data;
+  useInvalidateSettledClaim(parameters.operationId, operation !== undefined && isClaimAllSettled(operation));
+
+  return result;
+}

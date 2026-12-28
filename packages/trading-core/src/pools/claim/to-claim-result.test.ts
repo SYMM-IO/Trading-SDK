@@ -1,31 +1,39 @@
 import { describe, expect, it } from "vitest";
-import type { ClaimProfitResponseSchema } from "../types/generated/listing-backend";
+import { PoolClaimStatus } from "../types";
 import { toClaimResult } from "./to-claim-result";
 
-const RESPONSE: ClaimProfitResponseSchema = {
-  status: "ok",
-  // Plain decimal units (dollars), like claimable_reward on /v2/profit — scaled up to 1e18.
-  amount: "5.3",
+const RESPONSE = {
+  status: "processing" as const,
+  amount: "5300000000000000000",
+  fee: "100000000000000000",
+  net_amount: "5200000000000000000",
   claim_request_id: "claim-123",
-  transaction_hash: "0xabc",
+  transaction_hash: null,
 };
 
 describe("toClaimResult", () => {
-  it("maps the response, scaling the plain-decimal amount up to a 1e18 bigint", () => {
-    const result = toClaimResult({ ...RESPONSE });
-
-    expect(result).toEqual({
-      status: "ok",
+  it("maps an accepted claim, reading the amounts as 1e18 integers", () => {
+    expect(toClaimResult({ ...RESPONSE })).toEqual({
+      status: PoolClaimStatus.PROCESSING,
       amountClaimed: 5_300_000_000_000_000_000n,
+      fee: 100_000_000_000_000_000n,
+      netAmount: 5_200_000_000_000_000_000n,
       claimRequestId: "claim-123",
-      transactionHash: "0xabc",
+      transactionHash: null,
     });
   });
 
-  it("defaults a missing amount to 0n and a missing hash to null", () => {
-    const result = toClaimResult({ status: "ok", amount: "", claim_request_id: "claim-1" });
+  it("keeps the fee and the net amount unknown on a service that reports neither", () => {
+    const { status, amount, claim_request_id } = RESPONSE;
 
-    expect(result.amountClaimed).toBe(0n);
-    expect(result.transactionHash).toBeNull();
+    expect(toClaimResult({ status, amount, claim_request_id })).toMatchObject({
+      fee: null,
+      netAmount: null,
+      transactionHash: null,
+    });
+  });
+
+  it("defaults a missing amount to 0n", () => {
+    expect(toClaimResult({ ...RESPONSE, amount: "" }).amountClaimed).toBe(0n);
   });
 });

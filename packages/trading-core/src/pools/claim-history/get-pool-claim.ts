@@ -10,7 +10,21 @@ import { toPoolClaim } from "./to-pool-claim";
 /** Identity and bearer token for a single accepted claim. */
 export type GetPoolClaimParameters = ChainIdParameter & { claimRequestId: string; accessToken: string };
 
-/** Read a claim by its UUID, independently of a history page's current filters. */
+/**
+ * Read one claim by its id, to follow it from `processing` to its outcome or to restore it
+ * after a page reload. Only the claim's owner can read it.
+ *
+ * @param config - The SDK config.
+ * @param parameters - The claim id and the bearer token.
+ * @returns The claim with its current `status`.
+ * @throws {SymmApiError} `GET_POOL_CLAIM_FAILED` when the request fails, including a `404` for a claim the caller does not own.
+ *
+ * @example
+ * ```ts
+ * const claim = await getPoolClaim(config, { accessToken, claimRequestId: receipt.claimRequestId });
+ * const paid = claim.status === PoolClaimStatus.COMPLETED;
+ * ```
+ */
 export async function getPoolClaim(config: Config, parameters: GetPoolClaimParameters): Promise<PoolClaim> {
   const { url: baseURL } = resolveListingService(config, parameters);
   try {

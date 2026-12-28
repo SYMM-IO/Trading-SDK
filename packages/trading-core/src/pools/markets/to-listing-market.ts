@@ -65,11 +65,10 @@ export function toListingValue(raw: string | null | undefined): bigint | null {
  *
  * This is the counterpart to {@link toListingValue}, not a variant of it. Most of
  * the listing API's money fields arrive already 1e18-scaled (`"5300000000000000000"`
- * = `5.3`), and `toListingValue` reads those by truncating a fractional dust tail.
- * A few fields — notably `claimable_reward` on `/v2/profit` — instead arrive in
- * **plain units** (`"0.0377"` = `$0.0377`); feeding those to `toListingValue`
- * would truncate the whole value to its integer part (here `0n`). Use this to
- * scale them into the SDK's uniform 18-decimal `bigint` instead.
+ * = `5.3`), claims and rewards included, and `toListingValue` reads those by
+ * truncating a fractional dust tail. Use this only for a field the service documents
+ * in **plain units** (`"0.0377"` = `$0.0377`): `toListingValue` would truncate that to
+ * its integer part (here `0n`), and this would multiply a scaled field by 1e18 again.
  *
  * Returns `null` for a null / empty / unparseable value; a value with more than
  * 18 fractional digits is rounded by `parseUnits`.

@@ -1,3 +1,4 @@
+import { AxiosError, AxiosHeaders } from "axios";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getChainConfig, SymmioSupportedChainId } from "../../core/chains";
 import { SymmError } from "../../shared/errors/symm-error";
@@ -15,6 +16,8 @@ vi.mock("../types/generated/listing-backend", async (importOriginal) => {
 });
 
 import { claimProfit } from "./claim-profit";
+import { isClaimFeeChangedError } from "./is-claim-fee-changed-error";
+import { isClaimInProgressError } from "./is-claim-in-progress-error";
 
 const LISTING_URL = getChainConfig(SymmioSupportedChainId.ARBITRUM).listing?.url;
 
@@ -35,19 +38,22 @@ describe("claimProfit", () => {
     const { config } = mockConfig();
     claimProfitV2ClaimPost.mockResolvedValue({
       data: {
-        status: "ok",
-        // Plain decimal units (dollars) on the wire, scaled up to 1e18 by the mapper.
-        amount: "5.3",
+        status: "processing",
+        amount: "5300000000000000000",
+        fee: "100000000000000000",
+        net_amount: "5200000000000000000",
         claim_request_id: "claim-123",
-        transaction_hash: "0xabc",
+        transaction_hash: null,
       },
     });
 
     await expect(claimProfit(config, { ...REQUIRED })).resolves.toEqual({
-      status: "ok",
+      status: "processing",
       amountClaimed: 5_300_000_000_000_000_000n,
+      fee: 100_000_000_000_000_000n,
+      netAmount: 5_200_000_000_000_000_000n,
       claimRequestId: "claim-123",
-      transactionHash: "0xabc",
+      transactionHash: null,
     });
 
     expect(claimProfitV2ClaimPost).toHaveBeenCalledWith(
@@ -62,6 +68,26 @@ describe("claimProfit", () => {
         headers: { Authorization: "Bearer TOKEN123" },
       }),
     );
+  });
+
+  it("keeps the service's code, so a running claim and a changed fee can be told apart", async () => {
+    const { config } = mockConfig();
+    const refuse = (errorCode: number) =>
+      new AxiosError("Refused", "ERR_BAD_REQUEST", undefined, undefined, {
+        status: 409,
+        statusText: "Conflict",
+        data: { error_code: errorCode },
+        headers: {},
+        config: { headers: new AxiosHeaders() },
+      });
+    claimProfitV2ClaimPost.mockRejectedValueOnce(refuse(52)).mockRejectedValueOnce(refuse(64));
+
+    const running: unknown = await claimProfit(config, { ...REQUIRED }).catch((error: unknown) => error);
+    const feeChanged: unknown = await claimProfit(config, { ...REQUIRED }).catch((error: unknown) => error);
+
+    expect(running).toMatchObject({ code: "CLAIM_PROFIT_FAILED", status: 409 });
+    expect([isClaimInProgressError(running), isClaimFeeChangedError(running)]).toEqual([true, false]);
+    expect([isClaimInProgressError(feeChanged), isClaimFeeChangedError(feeChanged)]).toEqual([false, true]);
   });
 
   it("throws LISTING_NOT_CONFIGURED before any request when the chain has no listing backend", async () => {

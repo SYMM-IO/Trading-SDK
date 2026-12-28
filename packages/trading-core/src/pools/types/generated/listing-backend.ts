@@ -8,6 +8,41 @@
 import type { AxiosRequestConfig, AxiosResponse } from "axios";
 import axios from "axios";
 
+export enum MarketStatus {
+  waiting_for_deposit = "waiting_for_deposit",
+  under_review = "under_review",
+  rejected = "rejected",
+  listed = "listed",
+  delisted = "delisted",
+}
+export interface ActivationFlowSchema {
+  market_id: string;
+  token_contract_address: string;
+  /** Market deposit chain. */
+  chain_id: number;
+  creator_user_address: string | null;
+  /** Stored market status. */
+  market_status: MarketStatus;
+  /** Last completed listing step; null before listing progress exists. */
+  listing_step_completed: string | null;
+  /** Stored listing error code; the error detail is never returned. */
+  listing_error_code: number | null;
+  listing_swap_fee_tx_hash: string | null;
+  listing_platform_fee_tx_hash: string | null;
+  listing_swap_request_id: string | null;
+  listing_platform_fee_withdraw_id: string | null;
+  /** Market creation, epoch seconds. */
+  create_time: number | null;
+  /** Last listing-progress change, epoch seconds; null before listing progress exists. */
+  modify_time: number | null;
+}
+
+export interface ActivationFlowsSchema {
+  items: ActivationFlowSchema[];
+  /** Total matching rows before pagination. */
+  total: number;
+}
+
 export enum SupportedDepositChains {
   NUMBER_0 = 0,
   NUMBER_56 = 56,
@@ -71,13 +106,6 @@ export interface AddMarketDepositRequestSchemaV2 {
   cex_list?: KnowCEXs[] | null;
 }
 
-export enum MarketStatus {
-  waiting_for_deposit = "waiting_for_deposit",
-  under_review = "under_review",
-  rejected = "rejected",
-  listed = "listed",
-  delisted = "delisted",
-}
 export interface AddMarketDepositResponseSchemaV2 {
   /** EVM or Solana blockchain address */
   token_contract_address: string;
@@ -136,6 +164,22 @@ export interface BalanceChangesMetrics {
   pending_withdraw_lp_amount?: string;
 }
 
+export interface BulkDailyReportItemSchema {
+  /** EVM or Solana blockchain address */
+  user_address: string;
+  chain_id: number;
+  token_contract_address: string;
+  tvl: string | null;
+  reward: string | null;
+}
+
+export interface BulkDailyReportSchema {
+  date: string;
+  ready: boolean;
+  items: BulkDailyReportItemSchema[];
+  total: number;
+}
+
 export enum CalculateSymbolPriceRequestChain {
   BASE = "BASE",
   SOLANA = "SOLANA",
@@ -165,29 +209,183 @@ export interface CancelWithdrawResponse {
   transaction_status: TransactionStatus;
 }
 
+export interface CheckDepositRequestSchemaV2 {
+  /** contract address of the token */
+  token_contract_address: string;
+  /** chain id of the token */
+  deposit_chain: SupportedDepositChains;
+  /** @minLength 1 */
+  tx_hash: string;
+}
+
+export enum CheckDepositStatus {
+  accepted = "accepted",
+  already_accepted = "already_accepted",
+  not_confirmed = "not_confirmed",
+  invalid_transaction = "invalid_transaction",
+  insufficient_amount = "insufficient_amount",
+  not_found = "not_found",
+  reconciliation_required = "reconciliation_required",
+  retry_later = "retry_later",
+  paused = "paused",
+  market_not_found = "market_not_found",
+  wallet_not_found = "wallet_not_found",
+  deposit_in_progress = "deposit_in_progress",
+}
+export interface CheckDepositResponseSchemaV2 {
+  status: CheckDepositStatus;
+  deposit_id?: string | null;
+  /** Accepted token amount in native token units */
+  amount?: string | null;
+  /** Current deposit transaction status, when a deposit record exists */
+  processing_status?: TransactionStatus | null;
+}
+
+export enum ClaimProfitStatus {
+  processing = "processing",
+  completed = "completed",
+  failed = "failed",
+  delayed = "delayed",
+}
+export enum ClaimSkipReason {
+  operation_paused = "operation_paused",
+  market_not_listed = "market_not_listed",
+  claim_in_progress = "claim_in_progress",
+  no_claimable_amount = "no_claimable_amount",
+  claim_below_minimum = "claim_below_minimum",
+}
+export interface ClaimAllPoolSchema {
+  wallet_id: string;
+  market_id: string;
+  token_contract_address: string;
+  token_ticker: string;
+  deposit_chain: number;
+  claim_request_id: string | null;
+  status: ClaimProfitStatus | "skipped";
+  reason: ClaimSkipReason | "reservation_failed" | "payout_failed" | null;
+  amount: string;
+  /** Allocated share of the payout fee, zero on failure. */
+  fee: string;
+  net_amount: string;
+  transaction_hash: string | null;
+  error_code?: number | null;
+  error_message?: string | null;
+}
+
+export interface ClaimAllRequestSchema {
+  /** Owned lowcap EVM subaccount */
+  account_address: string;
+  /** Use one UUID per Claim All intent, including on retries. */
+  idempotency_key: string;
+  /** Confirm claim_fee_usdc once for the combined payout, scaled by 1e18. Omission confirms zero. */
+  expected_fee?: number | string;
+}
+
+export enum ClaimAllResponseSchemaStatus {
+  processing = "processing",
+  completed = "completed",
+  partial = "partial",
+  failed = "failed",
+  skipped = "skipped",
+}
+export interface ClaimAllResponseSchema {
+  operation_id: string;
+  /** Claim owning the shared Gateway payment. Null for no payout or legacy independent claims. */
+  payout_claim_id: string | null;
+  /** Finalized shared transaction hash, when available. */
+  transaction_hash: string | null;
+  /** Fee across all pages, zero for failed or skipped payouts. */
+  total_fee: string;
+  /** Accepted or completed net payout across all pages. */
+  total_net_amount: string;
+  /** Operation creation time in epoch seconds */
+  create_time: number;
+  account_address: string;
+  claim_fee_usdc: string;
+  status: ClaimAllResponseSchemaStatus;
+  /** Includes delayed claims pending manual review */
+  processing: number;
+  succeeded: number;
+  failed: number;
+  skipped: number;
+  total: number;
+  start: number;
+  size: number;
+  items: ClaimAllPoolSchema[];
+}
+
 export interface ClaimProfitRequestSchema {
   /** Market token contract address */
   token_contract_address: string;
-  /** Deposit chain id */
+  /**
+   * Deposit chain id
+   * @minimum 0
+   * @maximum 2147483647
+   */
   deposit_chain: number;
   /** Sub-account address to receive USDC */
   account_address: string;
-  /** Amount to claim (USDC) */
+  /** Gross USDC scaled by 1e18, rounded down to six USDC decimals. */
   amount: number | string;
+  /** Confirmed claim_fee_usdc from GET /v2/configs (USDC scaled by 1e18). Omission confirms zero. A missing or stale positive fee returns 409. */
+  expected_fee?: number | string;
+  /** Optional UUID per wallet and claim. Reuse it only to retry the same request and recover its original 202 response. */
+  idempotency_key?: string | null;
 }
 
 export interface ClaimProfitResponseSchema {
-  /** e.g. ok */
-  status: string;
-  /**
-   * Amount claimed (USDC)
-   * @pattern ^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$
-   */
+  /** Gross claim before fees (integer string, USDC scaled by 1e18). */
   amount: string;
+  /** Fee retained on success, zero on failure (integer string, USDC scaled by 1e18). */
+  fee: string;
+  /** Payout on success, zero on failure (integer string, USDC scaled by 1e18). */
+  net_amount: string;
+  /** New claim accepted for asynchronous payout */
+  status: "processing";
   /** Claim request identifier; use to restore or reference the claim */
   claim_request_id: string;
-  /** Blockchain transaction hash for the claim transfer */
-  transaction_hash?: string | null;
+  /**
+   * Always null at creation; poll the claim status for its outcome
+   * @nullable
+   */
+  transaction_hash?: null;
+}
+
+export interface ClaimSummaryPoolSchema {
+  wallet_id: string;
+  market_id: string;
+  token_contract_address: string;
+  token_ticker: string;
+  deposit_chain: number;
+  claim_request_id: string | null;
+  operation_id: string | null;
+  /** Active claim, otherwise the latest outcome, if any */
+  claim_status: ClaimProfitStatus | null;
+  outstanding_reward: string;
+  reserved_reward: string;
+  /** Unreserved gross rounded down to six USDC decimals */
+  claimable_reward: string;
+  eligible: boolean;
+  reason: ClaimSkipReason | null;
+  /** This pool's share of the single Claim All fee. */
+  fee: string;
+  net_amount: string;
+}
+
+export interface ClaimSummarySchema {
+  latest_operation_id: string | null;
+  minimum_claim_usdc: string;
+  claim_fee_usdc: string;
+  total_outstanding_reward: string;
+  total_reserved_reward: string;
+  total_claimable_reward: string;
+  total_eligible_reward: string;
+  total_fee: string;
+  total_net_amount: string;
+  total: number;
+  start: number;
+  size: number;
+  items: ClaimSummaryPoolSchema[];
 }
 
 export interface UsdTokenConfig {
@@ -209,6 +407,8 @@ export interface SupportedDepositChainConfig {
 export interface ClientRateLimits {
   /** Maximum successful market configuration updates allowed per authenticated user and market in a rolling 24-hour window. */
   market_config_updates_per_day: number;
+  /** New Claim All operations per authenticated user in a 24-hour window. */
+  claim_all_per_day: number;
   /** Maximum successful profit claims allowed per authenticated user and market in a rolling 24-hour window. */
   profit_claims_per_day: number;
 }
@@ -231,6 +431,16 @@ export interface ClientConfigResponse {
    * @pattern ^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$
    */
   minimum_deposit_usdc: string;
+  /**
+   * Inclusive gross claim minimum in USDC, scaled by 1e18. When a fee is enabled this covers the fee plus at least one native USDC unit.
+   * @pattern ^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$
+   */
+  minimum_claim_usdc: string;
+  /**
+   * Fee per successful payout, charged once for Claim All. USDC scaled by 1e18 as an integer string.
+   * @pattern ^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$
+   */
+  claim_fee_usdc: string;
   /**
    * Listing fee denominated in USDC and converted to token units when the listing is processed, scaled by 1e18 and returned as a decimal string.
    * @pattern ^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$
@@ -294,6 +504,59 @@ export interface DailyUserFinancialValueSchema {
   user_share: string | null;
 }
 
+export enum DepositFlowKind {
+  task = "task",
+  request = "request",
+}
+export enum DepositFlowState {
+  swap_transfer = "swap_transfer",
+  swap_balance = "swap_balance",
+  inventory = "inventory",
+  finalize = "finalize",
+  sync_max_leverage = "sync_max_leverage",
+  completed = "completed",
+  canceled = "canceled",
+  rejected = "rejected",
+  refunding = "refunding",
+  refund = "refund",
+  success = "success",
+  transferred = "transferred",
+  pending = "pending",
+}
+export interface DepositFlowSchema {
+  /** task: a transfer task; request: a deposit transaction with no task. */
+  kind: DepositFlowKind;
+  /** Task ID or transaction ID; (kind, id) is unique. */
+  id: string;
+  wallet_id: string | null;
+  /** System deposit wallet public key, returned verbatim. */
+  wallet_public_key: string | null;
+  /** Deposit wallet owner. */
+  user_address: string | null;
+  /** Deposit transactions of the task, or the request's own ID. */
+  transaction_ids: string[];
+  /** Stored task step, or the stored transaction status of a request. */
+  state: DepositFlowState;
+  /** True when the task's Swap receipt is on hold for an operator; false for requests. The hold reason is never returned. */
+  held: boolean;
+  /** Deposit wallet transfer to the Swap holder, when stored. */
+  swap_tx_hash: string | null;
+  /** Incoming deposit transaction hash of a request; null for tasks. */
+  transaction_hash: string | null;
+  /** Refund transaction hash of a request; null for tasks. */
+  refund_transaction_hash: string | null;
+  /** Epoch seconds. */
+  create_time: number | null;
+  /** Epoch seconds. */
+  modify_time: number | null;
+}
+
+export interface DepositFlowsSchema {
+  items: DepositFlowSchema[];
+  /** Total matching rows of both kinds before pagination. */
+  total: number;
+}
+
 export interface DepositRequestSchemaV2 {
   /** contract address of the token */
   token_contract_address: string;
@@ -312,18 +575,27 @@ export interface DepositResponseSchemaV2 {
   market_status: MarketStatus;
 }
 
+export interface ErrorResponseModel {
+  error_code?: number | null;
+  error_message?: string | null;
+  error_detail?: unknown[] | null;
+}
+
 export interface GetClaimResponseSchema {
+  /** Gross claim before fees (integer string, USDC scaled by 1e18). */
+  amount: string;
+  /** Fee retained on success, zero on failure (integer string, USDC scaled by 1e18). */
+  fee: string;
+  /** Payout on success, zero on failure (integer string, USDC scaled by 1e18). */
+  net_amount: string;
+  /** Public claim status */
+  status: ClaimProfitStatus;
   /** Claim request identifier */
   claim_request_id: string;
   /** Wallet UUID */
   wallet_id: string;
   /** Market UUID */
   market_id: string;
-  /**
-   * Amount claimed (USDC)
-   * @pattern ^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$
-   */
-  amount: string;
   /** Sub-account address that received the claim */
   account_address: string;
   /** Claim creation time (epoch seconds) */
@@ -438,20 +710,44 @@ export interface LPProfitBatchRequest {
   markets: ProfitMarketIdentity[];
 }
 
+/**
+ * Single-pool and batch response: every amount uses 18 decimals.
+ */
 export interface LPTokenProfitSchema {
-  /** @pattern ^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$ */
+  /**
+   * Token quantity. Integer decimal string scaled by 1e18.
+   * @pattern ^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$
+   */
   user_balance_in_tokens: string;
-  /** @pattern ^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$ */
+  /**
+   * USDC balance. Integer decimal string scaled by 1e18.
+   * @pattern ^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$
+   */
   user_balance_in_usdc: string;
-  /** @pattern ^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$ */
+  /**
+   * Unclaimed USDC reward. Integer decimal string scaled by 1e18.
+   * @pattern ^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$
+   */
   claimable_reward: string;
-  /** @pattern ^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$ */
+  /**
+   * Previously claimed USDC reward. Integer decimal string scaled by 1e18.
+   * @pattern ^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$
+   */
   claimed_reward: string;
-  /** @pattern ^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$ */
+  /**
+   * Deposited token quantity, independent of native token decimals. Integer decimal string scaled by 1e18.
+   * @pattern ^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$
+   */
   user_deposited_token_amount: string;
-  /** @pattern ^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$ */
+  /**
+   * LP share quantity. Integer decimal string scaled by 1e18.
+   * @pattern ^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$
+   */
   user_lp_amount: string;
-  /** @pattern ^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$ */
+  /**
+   * Pending withdrawal LP share quantity. Integer decimal string scaled by 1e18.
+   * @pattern ^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$
+   */
   pending_withdraw_lp_amount: string;
 }
 
@@ -501,6 +797,30 @@ export interface MaintenanceFeeRecord {
 export interface MaintenanceFeeRecordsResponse {
   total: number;
   items: MaintenanceFeeRecord[];
+}
+
+export interface MarketCreatorResponse {
+  /** First listing-fee payer's owner; null when unknown. */
+  creator_user_address: string | null;
+  /** UTC date a manual correction applies from; null otherwise. */
+  effective_date: string | null;
+}
+
+export interface MarketDailyReportItemSchema {
+  chain_id: number;
+  token_contract_address: string;
+  solver_revenue: string | null;
+  vibe_profit: string | null;
+  buyback_amount: string | null;
+  lp_reward: string | null;
+  total_shares: string | null;
+}
+
+export interface MarketDailyReportSchema {
+  date: string;
+  ready: boolean;
+  items: MarketDailyReportItemSchema[];
+  total: number;
 }
 
 export interface MarketListingProgressResponse {
@@ -633,8 +953,12 @@ export interface MarketTransaction {
   amount: string;
   usdc_amount: string;
   token_amount: string;
-  /** Blockchain transaction hash or Solana signature, when known */
+  /** Incoming deposit hash/signature, or withdrawal hash/signature */
   transaction_hash?: string | null;
+  /** Incoming deposit hash/signature, when known */
+  incoming_transaction_hash?: string | null;
+  /** Outgoing Swap transfer hash/signature for a transferred deposit, or withdrawal hash/signature */
+  swap_transaction_hash?: string | null;
   refund_address?: string | null;
   /** Refund blockchain transaction hash or Solana signature; null for non-refunds */
   refund_transaction_hash?: string | null;
@@ -642,6 +966,8 @@ export interface MarketTransaction {
   refund_time?: number | null;
   type: TransactionType;
   status: UserReadableTransactionStatus;
+  /** True when LP share accounting has finalized this deposit, false for other deposit states, null for withdrawals. */
+  deposit_finalized: boolean | null;
   time: number;
 }
 
@@ -757,9 +1083,35 @@ export interface RewardChartPointSchema {
   reward: string | null;
 }
 
+export interface SearchClaimResponseSchema {
+  /** Gross claim before fees (integer string, USDC scaled by 1e18). */
+  amount: string;
+  /** Fee retained on success, zero on failure (integer string, USDC scaled by 1e18). */
+  fee: string;
+  /** Payout on success, zero on failure (integer string, USDC scaled by 1e18). */
+  net_amount: string;
+  /** Public claim status */
+  status: ClaimProfitStatus;
+  /** Claim request identifier */
+  claim_request_id: string;
+  /** Wallet UUID */
+  wallet_id: string;
+  /** Market UUID */
+  market_id: string;
+  /** Sub-account address that received the claim */
+  account_address: string;
+  /** Claim creation time (epoch seconds) */
+  create_time: number;
+  /**
+   * Claim transfer hash; null until a terminal receipt is recorded. Use status to track progress.
+   * @deprecated
+   */
+  transaction_hash?: string | null;
+}
+
 export interface SearchClaimsResponseSchema {
-  /** Claims in window [start, start+size), sorted by create_time desc */
-  data: GetClaimResponseSchema[];
+  /** Claims in window [start, start+size), sorted by create_time desc, then claim_request_id desc */
+  data: SearchClaimResponseSchema[];
   /** Total number of claims matching the filters */
   total: number;
 }
@@ -769,6 +1121,8 @@ export interface UserTransactionItem {
   amount: string;
   transaction_type: TransactionType;
   transaction_status: UserReadableTransactionStatus;
+  /** True when LP share accounting has finalized this deposit, false for other deposit states, null for withdrawals. */
+  deposit_finalized: boolean | null;
   create_time?: number | null;
   token_address: string;
   chain_id: SupportedDepositChains;
@@ -777,8 +1131,12 @@ export interface UserTransactionItem {
   wallet?: string | null;
   token_decimal: number;
   refund_address?: string | null;
-  /** Blockchain transaction hash or Solana signature, when known */
+  /** Incoming deposit hash/signature, or withdrawal hash/signature */
   transaction_hash?: string | null;
+  /** Incoming deposit hash/signature, when known */
+  incoming_transaction_hash?: string | null;
+  /** Outgoing Swap transfer hash/signature for a transferred deposit, or withdrawal hash/signature */
+  swap_transaction_hash?: string | null;
   /** Refund blockchain transaction hash or Solana signature; null for non-refunds */
   refund_transaction_hash?: string | null;
   /** Refund completion time in epoch seconds; null for non-refunds or unknown legacy values */
@@ -861,7 +1219,7 @@ export interface TransferTaskSchema {
   locked_total: string;
   /** Token amount the Swap holder received from swap_tx_hash, scaled by 1e18, as a decimal string. Inventory and LP credit use it; lower than locked_total for a tax token. Null until it is read. */
   swap_received_amount: string | null;
-  /** USD price per whole token scaled by 1e18, as a decimal string. */
+  /** USD per whole token scaled by 1e18, as a decimal string. Receipt-backed tasks report the credit-time price once received. Older tasks may report the discovery price. */
   usdc_price: string | null;
   swap_tx_hash: string | null;
   /** Epoch seconds. */
@@ -1043,6 +1401,51 @@ export interface WithdrawRequest {
   description?: string | null;
 }
 
+export enum WithdrawalFlowKind {
+  operation = "operation",
+  request = "request",
+}
+export enum WithdrawalFlowState {
+  calculating_amounts = "calculating_amounts",
+  stored_in_listing = "stored_in_listing",
+  request_to_collect = "request_to_collect",
+  collected_in_inventory = "collected_in_inventory",
+  withdraw_from_swap = "withdraw_from_swap",
+  burned_in_inventory = "burned_in_inventory",
+  completed = "completed",
+  pending = "pending",
+}
+export interface WithdrawalFlowSchema {
+  /** operation: a withdraw operation; request: a pending withdraw transaction with no operation. */
+  kind: WithdrawalFlowKind;
+  /** Operation ID or transaction ID; (kind, id) is unique. */
+  id: string;
+  wallet_id: string | null;
+  /** System deposit wallet public key, returned verbatim. */
+  wallet_public_key: string | null;
+  /** Deposit wallet owner. */
+  user_address: string | null;
+  transaction_id: string;
+  /** Stored operation state, or pending for a request. */
+  state: WithdrawalFlowState;
+  /** Stored operation status; null for requests. */
+  status: WithdrawOperationStatus | null;
+  /** True when automatic execution of the operation is blocked; false for requests. */
+  blocked: boolean;
+  /** Swap payout transaction hash of the withdraw, when stored. */
+  swap_transaction_hash: string | null;
+  /** Epoch seconds. */
+  create_time: number | null;
+  /** Epoch seconds. */
+  modify_time: number | null;
+}
+
+export interface WithdrawalFlowsSchema {
+  items: WithdrawalFlowSchema[];
+  /** Total matching rows of both kinds before pagination. */
+  total: number;
+}
+
 export enum UtilsPaginationDependenciesSortField1 {
   sum_of_oi = "sum_of_oi",
   is_locked = "is_locked",
@@ -1126,18 +1529,26 @@ export type GetSignInMessageV2AuthSignInMessageGetParams = {
 
 export type GetMarketRewardChartV2MarketChartRewardsGetParams = {
   /**
-   * EVM or Solana blockchain address
+   * @minimum 0
+   * @maximum 2147483647
    */
-  market_address: string;
   chain_id: number;
-};
-
-export type GetMarketTotalRewardV2MarketTotalRewardGetParams = {
   /**
    * EVM or Solana blockchain address
    */
   market_address: string;
+};
+
+export type GetMarketTotalRewardV2MarketTotalRewardGetParams = {
+  /**
+   * @minimum 0
+   * @maximum 2147483647
+   */
   chain_id: number;
+  /**
+   * EVM or Solana blockchain address
+   */
+  market_address: string;
   /**
    * @minimum 1
    * @maximum 30
@@ -1215,7 +1626,7 @@ export type GetTokenMetaDataV2MarketTokenMetaDataGetParams = {
 
 export type MarketUserSearchV2MarketSearchUserGetParams = {
   /**
-   * search on 'contract address' / 'ticker' / 'token name'
+   * Search by ticker, token name, or contract address. Solana mint addresses are case-sensitive.
    */
   query?: string | null;
   /**
@@ -1237,6 +1648,7 @@ export type MarketUserSearchV2MarketSearchUserGetParams = {
   limit?: number;
   /**
    * @minimum 0
+   * @maximum 9223372036854776000
    */
   offset?: number;
   sort_by?: UtilsPaginationDependenciesSortField1 | null;
@@ -1293,7 +1705,7 @@ export enum MarketUserSearchV2MarketSearchUserGetOrderBy {
 }
 export type MarketSearchV2MarketSearchGetParams = {
   /**
-   * search on 'contract address' / 'ticker' / 'token name'
+   * Search by ticker, token name, or contract address. Solana mint addresses are case-sensitive.
    */
   query?: string | null;
   /**
@@ -1315,6 +1727,7 @@ export type MarketSearchV2MarketSearchGetParams = {
   limit?: number;
   /**
    * @minimum 0
+   * @maximum 9223372036854776000
    */
   offset?: number;
   sort_by?: UtilsPaginationDependenciesSortField2 | null;
@@ -1437,6 +1850,10 @@ export type GetMarketV2MarketGetParams = {
    * EVM or Solana blockchain address
    */
   token_contract_address: string;
+  /**
+   * @minimum 0
+   * @maximum 2147483647
+   */
   deposit_chain: number;
 };
 
@@ -1458,6 +1875,7 @@ export type GetMaintenanceFeeRecordsV2MarketMaintenanceFeesGetParams = {
   /**
    * Number of records to skip
    * @minimum 0
+   * @maximum 9223372036854776000
    */
   offset?: number;
 };
@@ -1478,6 +1896,14 @@ export type GetMarketListingProgressV2MarketListingProgressGetParams = {
   deposit_chain: SupportedDepositChains;
 };
 
+export type GetMarketCreatorV2MarketCreatorGetParams = {
+  /**
+   * EVM or Solana blockchain address
+   */
+  token_contract_address: string;
+  deposit_chain: SupportedDepositChains;
+};
+
 export type GetPoolsV2PoolsGetParams = {
   /**
    * EVM or Solana blockchain address
@@ -1487,7 +1913,41 @@ export type GetPoolsV2PoolsGetParams = {
 
 export type GetPoolsV2PoolsGet200 = { [key: string]: PoolInfoSchema };
 
-export type PostSearchClaimsV2ClaimSearchStartSizeGetParams = {
+export type GetClaimSummaryV2ClaimSummaryGetParams = {
+  /**
+   * @minimum 0
+   * @maximum 9223372036854776000
+   */
+  start?: number;
+  /**
+   * @maximum 100
+   * @exclusiveMinimum 0
+   */
+  size?: number;
+};
+
+export type GetClaimAllV2ClaimAllOperationIdGetParams = {
+  /**
+   * @minimum 0
+   * @maximum 9223372036854776000
+   */
+  start?: number;
+  /**
+   * @maximum 100
+   * @exclusiveMinimum 0
+   */
+  size?: number;
+};
+
+export type GetSearchClaimsV2ClaimSearchStartSizeGetParams = {
+  /**
+   * Filter by exact claim request identifier
+   */
+  claim_request_id?: string | null;
+  /**
+   * Filter by public claim status
+   */
+  status?: ClaimProfitStatus | null;
   /**
    * Filter by market token contract address
    */
@@ -1497,19 +1957,19 @@ export type PostSearchClaimsV2ClaimSearchStartSizeGetParams = {
    */
   account_address?: string | null;
   /**
-   * Minimum amount (inclusive)
+   * Minimum USDC amount (inclusive, scaled by 1e18)
    */
   amount_min?: number | string | null;
   /**
-   * Maximum amount (inclusive)
+   * Maximum USDC amount (inclusive, scaled by 1e18)
    */
   amount_max?: number | string | null;
   /**
-   * Filter from this epoch time (inclusive)
+   * Filter from this epoch time in seconds (inclusive)
    */
   create_time_from?: number | null;
   /**
-   * Filter to this epoch time (inclusive)
+   * Filter to this epoch time in seconds (inclusive)
    */
   create_time_to?: number | null;
 };
@@ -1524,6 +1984,136 @@ export type GetUserTotalRewardV2ProfitTotalRewardGetParams = {
    * @maximum 30
    */
   days: number;
+};
+
+export type GetBulkDailyReportV2UserReportsDailyGetParams = {
+  /**
+   * UTC day (YYYY-MM-DD)
+   */
+  date: string;
+  /**
+   * @minimum 0
+   * @maximum 9223372036854776000
+   */
+  offset?: number;
+  /**
+   * @minimum 1
+   * @maximum 1000
+   */
+  limit?: number;
+};
+
+export type ListActivationFlowsV2UserReportsFlowsActivationsGetParams = {
+  /**
+   * Inclusive window start, epoch seconds
+   */
+  from?: number | null;
+  /**
+   * Exclusive window end, epoch seconds; default now
+   */
+  to?: number | null;
+  /**
+   * Page size, 1-500
+   */
+  limit?: number;
+  /**
+   * Rows to skip, at least 0
+   */
+  offset?: number;
+  /**
+   * Stored market status; repeat for several
+   */
+  state?: MarketStatus[] | null;
+  /**
+   * Filter by market token address
+   */
+  token_contract_address?: string | null;
+  /**
+   * Filter by market deposit chain
+   */
+  chain_id?: SupportedDepositChains | null;
+  /**
+   * Filter by market creator, case-insensitive
+   */
+  creator_user_address?: string | null;
+};
+
+export type ListDepositFlowsV2UserReportsFlowsDepositsGetParams = {
+  /**
+   * Inclusive window start, epoch seconds
+   */
+  from?: number | null;
+  /**
+   * Exclusive window end, epoch seconds; default now
+   */
+  to?: number | null;
+  /**
+   * Page size, 1-500
+   */
+  limit?: number;
+  /**
+   * Rows to skip, at least 0
+   */
+  offset?: number;
+  /**
+   * task or request
+   */
+  kind?: DepositFlowKind | null;
+  /**
+   * Task step or transaction status; repeat for several
+   */
+  state?: DepositFlowState[] | null;
+  /**
+   * Filter by the held flag
+   */
+  held?: boolean | null;
+  /**
+   * Filter by deposit wallet owner, case-insensitive
+   */
+  user_address?: string | null;
+  /**
+   * Rows containing this deposit transaction
+   */
+  transaction_id?: string | null;
+};
+
+export type ListWithdrawalFlowsV2UserReportsFlowsWithdrawalsGetParams = {
+  /**
+   * Inclusive window start, epoch seconds
+   */
+  from?: number | null;
+  /**
+   * Exclusive window end, epoch seconds; default now
+   */
+  to?: number | null;
+  /**
+   * Page size, 1-500
+   */
+  limit?: number;
+  /**
+   * Rows to skip, at least 0
+   */
+  offset?: number;
+  /**
+   * operation or request
+   */
+  kind?: WithdrawalFlowKind | null;
+  /**
+   * Operation state or pending; repeat for several
+   */
+  state?: WithdrawalFlowState[] | null;
+  /**
+   * Filter by the blocked flag
+   */
+  blocked?: boolean | null;
+  /**
+   * Filter by deposit wallet owner, case-insensitive
+   */
+  user_address?: string | null;
+  /**
+   * Rows of this withdraw transaction
+   */
+  transaction_id?: string | null;
 };
 
 export type GetUserFinancialSummaryV2UserReportsUserAddressSummaryGetParams = {
@@ -1564,6 +2154,7 @@ export type GetUserFinancialHistoryV2UserReportsUserAddressDailyGetParams = {
   chain_id?: SupportedDepositChains | null;
   /**
    * @minimum 0
+   * @maximum 9223372036854776000
    */
   offset?: number;
   /**
@@ -1584,11 +2175,29 @@ export type ListUserWalletsV2UserReportsUserAddressWalletsGetParams = {
   chain_id?: SupportedDepositChains | null;
   /**
    * @minimum 0
+   * @maximum 9223372036854776000
    */
   offset?: number;
   /**
    * @minimum 1
    * @maximum 100
+   */
+  limit?: number;
+};
+
+export type GetMarketDailyReportV2MarketReportsDailyGetParams = {
+  /**
+   * UTC day (YYYY-MM-DD)
+   */
+  date: string;
+  /**
+   * @minimum 0
+   * @maximum 9223372036854776000
+   */
+  offset?: number;
+  /**
+   * @minimum 1
+   * @maximum 1000
    */
   limit?: number;
 };
@@ -1631,6 +2240,28 @@ export const loginV2AuthLoginPost = (
  */
 export const whoamiV2AuthMeGet = (options?: AxiosRequestConfig): Promise<AxiosResponse<AddressSchema>> => {
   return axios.get(`/v2/auth/me`, options);
+};
+
+/**
+ * Verify an incoming transaction and accept its deposit once.
+ * @summary Check Deposit
+ */
+export const checkDepositV2MarketCheckDepositPost = (
+  checkDepositRequestSchemaV2: CheckDepositRequestSchemaV2,
+  options?: AxiosRequestConfig,
+): Promise<AxiosResponse<CheckDepositResponseSchemaV2>> => {
+  return axios.post(`/v2/market/check-deposit`, checkDepositRequestSchemaV2, options);
+};
+
+/**
+ * Check the authenticated user's deposit wallet balance now.
+ * @summary Check Deposit Balance
+ */
+export const checkDepositBalanceV2MarketCheckDepositBalancePost = (
+  depositRequestSchemaV2: DepositRequestSchemaV2,
+  options?: AxiosRequestConfig,
+): Promise<AxiosResponse<CheckDepositResponseSchemaV2>> => {
+  return axios.post(`/v2/market/check-deposit-balance`, depositRequestSchemaV2, options);
 };
 
 /**
@@ -1697,18 +2328,6 @@ export const getDepositAddressV2MarketDepositAddressPost = (
 };
 
 /**
- * Deprecated: use POST /v2/market/list-market instead.
- * @deprecated
- * @summary List or relist a market (deprecated)
- */
-export const addMarketV2MarketAddMarketPost = (
-  addMarketDepositRequestSchemaV2: AddMarketDepositRequestSchemaV2,
-  options?: AxiosRequestConfig,
-): Promise<AxiosResponse<AddMarketDepositResponseSchemaV2>> => {
-  return axios.post(`/v2/market/add-market`, addMarketDepositRequestSchemaV2, options);
-};
-
-/**
  * Accepts tax tokens; liquidity is credited using actual transferred amounts.
  * @summary List or relist a market
  */
@@ -1754,6 +2373,7 @@ export const retryListingV2MarketRetryListingPost = (
 };
 
 /**
+ * Request a refund of the authenticated user's rejected deposits, whatever the market's status. The payment is sent asynchronously; the deposits show as refunding until it is confirmed.
  * @summary Refund
  */
 export const refundV2MarketRefundPost = (
@@ -1902,7 +2522,7 @@ export const searchUserTransactionsV2MarketUserTransactionsStartSizeGet = (
 };
 
 /**
- * Returns market metadata plus aggregate TVL, APY, pool amounts, lifetime reward, Inventory positions, lock state, and lock reasons for the token on the given deposit chain. Listed markets use Inventory's consolidated market info. Delisted markets return cached remaining token and USDC balances with TVL fixed at zero and a null lock state.
+ * Returns market metadata plus aggregate TVL, APY, pool amounts, lifetime reward, Inventory positions, lock state, and lock reasons for the token on the given deposit chain. Listed markets use Inventory's consolidated market info. TVL-driven and price-driven APYs use the last results stored by the market-metrics worker; missing values are null and do not trigger live historical-boundary requests. Delisted markets return cached remaining token and USDC balances with TVL fixed at zero and a null lock state.
  * @summary Get public market and pool stats
  */
 export const getMarketV2MarketGet = (
@@ -1943,7 +2563,7 @@ export const getMarketListingStatusV2MarketListingStatusGet = (
 };
 
 /**
- * Returns the market's stored listing progress, retry counts, and configured retry limits. A market without a progress row returns null or zero progress fields. This internal endpoint is protected by X-API-Key and the service connection limit.
+ * Returns the market's stored listing progress, retry counts, and configured retry limits. A market without a progress row returns null or zero progress fields. This internal endpoint is protected by X-API-Key and the service request budget.
  * @summary Get market listing progress
  */
 export const getMarketListingProgressV2MarketListingProgressGet = (
@@ -1951,6 +2571,20 @@ export const getMarketListingProgressV2MarketListingProgressGet = (
   options?: AxiosRequestConfig,
 ): Promise<AxiosResponse<MarketListingProgressResponse>> => {
   return axios.get(`/v2/market/listing-progress`, {
+    ...options,
+    params: { ...params, ...options?.params },
+  });
+};
+
+/**
+ * Owner of the wallet that paid the market's first listing fee. This internal endpoint is protected by X-API-Key and the service request budget.
+ * @summary Get the market creator
+ */
+export const getMarketCreatorV2MarketCreatorGet = (
+  params: GetMarketCreatorV2MarketCreatorGetParams,
+  options?: AxiosRequestConfig,
+): Promise<AxiosResponse<MarketCreatorResponse>> => {
+  return axios.get(`/v2/market/creator`, {
     ...options,
     params: { ...params, ...options?.params },
   });
@@ -1981,8 +2615,8 @@ export const getPoolsV2PoolsGet = (
 };
 
 /**
- * Rate limited to 5 requests per 24 hours for each authenticated user and market.
- * @summary Claim LP profit
+ * Validate and atomically create a claim for asynchronous payout. A new claim or matching idempotency_key replay returns the original 202 with status=processing and transaction_hash=null. Poll GET /v2/claim/{claim_request_id} or claim search for its outcome. Otherwise an active claim for this user and market returns 409 claim_in_progress (error_code=52) with its ID in error_detail. Amounts use USDC scaled by 1e18. Confirm claim_fee_usdc from GET /v2/configs in expected_fee. Omission confirms zero. The normalized gross must exceed the fee. Only a successful claim consumes the gross reward and pays net_amount. Requires bearer authentication and ownership of the destination Account Layer account. Rate limited to 5 requests per 24 hours for each authenticated user and market.
+ * @summary Request an LP profit claim
  */
 export const claimProfitV2ClaimPost = (
   claimProfitRequestSchema: ClaimProfitRequestSchema,
@@ -1992,7 +2626,47 @@ export const claimProfitV2ClaimPost = (
 };
 
 /**
- * Restore a claim record by its identifier (must be owned by the authenticated user).
+ * Authenticated wallet only. Includes listed, delisted and ineligible positions. All amounts are USDC integer strings scaled by 1e18. Totals cover every page. Eligible gross excludes paused, unavailable, below-minimum and active claims. Claim All deducts one fixed fee across all eligible positions. Items are sorted by market_id then wallet_id. Subject to wallet read limits.
+ * @summary Preview all LP rewards from settled balances
+ */
+export const getClaimSummaryV2ClaimSummaryGet = (
+  params?: GetClaimSummaryV2ClaimSummaryGetParams,
+  options?: AxiosRequestConfig,
+): Promise<AxiosResponse<ClaimSummarySchema>> => {
+  return axios.get(`/v2/claim/summary`, {
+    ...options,
+    params: { ...params, ...options?.params },
+  });
+};
+
+/**
+ * Requires a bearer token and an owned lowcap subaccount. Confirm one fixed fee in 1e18-scaled USDC for the shared payout. Eligible pools can change after preview. One UUID per user intent. A matching replay returns the same operation with current results. New operations use rate_limits.claim_all_per_day, independent of per-market quotas. Returns up to 100 results by market_id then wallet_id. Poll GET /v2/claim/all/{operation_id} for progress and remaining pages.
+ * @summary Reserve the latest eligible balance of every LP position
+ */
+export const claimAllV2ClaimAllPost = (
+  claimAllRequestSchema: ClaimAllRequestSchema,
+  options?: AxiosRequestConfig,
+): Promise<AxiosResponse<ClaimAllResponseSchema>> => {
+  return axios.post(`/v2/claim/all`, claimAllRequestSchema, options);
+};
+
+/**
+ * Authenticated owner only. Wallet read limits apply. Items are sorted by market_id then wallet_id. Counts include all pages. Amounts are USDC scaled by 1e18. Delayed claims remain in processing until resolved. A failed payout charges zero.
+ * @summary Read your Claim All operation and current pool outcomes
+ */
+export const getClaimAllV2ClaimAllOperationIdGet = (
+  operationId: string,
+  params?: GetClaimAllV2ClaimAllOperationIdGetParams,
+  options?: AxiosRequestConfig,
+): Promise<AxiosResponse<ClaimAllResponseSchema>> => {
+  return axios.get(`/v2/claim/all/${operationId}`, {
+    ...options,
+    params: { ...params, ...options?.params },
+  });
+};
+
+/**
+ * Read a claim record and its public status by identifier (must be owned by the authenticated user).
  * @summary Get claim Request
  */
 export const getClaimProfitV2ClaimClaimRequestIdGet = (
@@ -2003,13 +2677,13 @@ export const getClaimProfitV2ClaimClaimRequestIdGet = (
 };
 
 /**
- * Filter claim records by any fields (returns only claims owned by the authenticated user).
+ * Search claims owned by the authenticated user. Optional filters are combined with AND. Results are ordered by creation time descending, then claim request ID descending. Amounts and amount filters use USDC scaled by 1e18; timestamps use epoch seconds. All pagination values share the wallet search budget.
  * @summary Search claims
  */
-export const postSearchClaimsV2ClaimSearchStartSizeGet = (
+export const getSearchClaimsV2ClaimSearchStartSizeGet = (
   start: number,
   size: number,
-  params?: PostSearchClaimsV2ClaimSearchStartSizeGetParams,
+  params?: GetSearchClaimsV2ClaimSearchStartSizeGetParams,
   options?: AxiosRequestConfig,
 ): Promise<AxiosResponse<SearchClaimsResponseSchema>> => {
   return axios.get(`/v2/claim/search/${start}/${size}`, {
@@ -2050,7 +2724,7 @@ export const getUserTotalRewardV2ProfitTotalRewardGet = (
 };
 
 /**
- * Returns the authenticated user’s LP profit for up to 50 markets.
+ * Returns the authenticated user’s LP profit for up to 50 markets. All seven data amounts are integer decimal strings scaled by 1e18, including claimable_reward and token quantities.
  * @summary Get LP profit for multiple markets
  */
 export const searchProfitsV2ProfitSearchPost = (
@@ -2061,7 +2735,7 @@ export const searchProfitsV2ProfitSearchPost = (
 };
 
 /**
- * Returns the authenticated user's LP shares (user_lp_amount), LP token/USDC balances, claimable reward, and deposited token amount for the given market token.
+ * Returns the authenticated user's LP profit for the given market token. All seven amounts are integer decimal strings scaled by 1e18, including claimable_reward and token quantities, matching the batch endpoint.
  * @summary Get profit data per token for authenticated user
  */
 export const getProfitByTokenV2ProfitTokenContractAddressGet = (
@@ -2069,6 +2743,62 @@ export const getProfitByTokenV2ProfitTokenContractAddressGet = (
   options?: AxiosRequestConfig,
 ): Promise<AxiosResponse<LPTokenProfitSchema>> => {
   return axios.get(`/v2/profit/${tokenContractAddress}`, options);
+};
+
+/**
+ * One item per owner and market for a UTC day: closing TVL and the day's signed reward, as 1e18-scaled USD strings; null when unknown. Owners of a market the daily job skipped because it was known not to be listed by the day's end are left out. `ready` is false until the day's snapshot job has run. This internal endpoint is protected by X-API-Key and the service connection limit.
+ * @summary List every owner's daily TVL and reward
+ */
+export const getBulkDailyReportV2UserReportsDailyGet = (
+  params: GetBulkDailyReportV2UserReportsDailyGetParams,
+  options?: AxiosRequestConfig,
+): Promise<AxiosResponse<BulkDailyReportSchema>> => {
+  return axios.get(`/v2/user-reports/daily`, {
+    ...options,
+    params: { ...params, ...options?.params },
+  });
+};
+
+/**
+ * One row per market with its stored status, listing progress, error code, fee transaction hashes and external IDs, ordered by create_time and market_id descending. modify_time is the listing progress's. The window is [from, to) in epoch seconds on create_time; to defaults to now, and from may be omitted only with a state filter, which then returns every matching row created before to. limit is 1-500 (default 100); total counts every matching row. Out-of-range values and unknown query parameters return 400. Rows are read-only stored state; error detail and hold reasons are never returned. This internal endpoint is protected by X-API-Key and limited to 3 requests per second and 100 per minute per client IP.
+ * @summary List listing activations for support
+ */
+export const listActivationFlowsV2UserReportsFlowsActivationsGet = (
+  params?: ListActivationFlowsV2UserReportsFlowsActivationsGetParams,
+  options?: AxiosRequestConfig,
+): Promise<AxiosResponse<ActivationFlowsSchema>> => {
+  return axios.get(`/v2/user-reports/flows/activations`, {
+    ...options,
+    params: { ...params, ...options?.params },
+  });
+};
+
+/**
+ * One row per transfer task (kind task) plus one per deposit transaction in no task yet (kind request), ordered by create_time descending, kind, then id descending. state is the task step or the request's transaction status; held marks a task whose Swap receipt waits for an operator. The window is [from, to) in epoch seconds on create_time; to defaults to now, and from may be omitted only with a state or held filter, which then returns every matching row created before to. limit is 1-500 (default 100); total counts every matching row. Out-of-range values and unknown query parameters return 400. Rows are read-only stored state; error detail and hold reasons are never returned. This internal endpoint is protected by X-API-Key and limited to 3 requests per second and 100 per minute per client IP.
+ * @summary List deposit transfer tasks and pending deposits for support
+ */
+export const listDepositFlowsV2UserReportsFlowsDepositsGet = (
+  params?: ListDepositFlowsV2UserReportsFlowsDepositsGetParams,
+  options?: AxiosRequestConfig,
+): Promise<AxiosResponse<DepositFlowsSchema>> => {
+  return axios.get(`/v2/user-reports/flows/deposits`, {
+    ...options,
+    params: { ...params, ...options?.params },
+  });
+};
+
+/**
+ * One row per withdraw operation (kind operation) plus one per pending withdraw transaction with no operation yet (kind request), ordered by create_time descending, kind, then id descending. blocked marks an operation whose automatic execution is blocked. The window is [from, to) in epoch seconds on create_time; to defaults to now, and from may be omitted only with a state or blocked filter, which then returns every matching row created before to. limit is 1-500 (default 100); total counts every matching row. Out-of-range values and unknown query parameters return 400. Rows are read-only stored state; error detail and hold reasons are never returned. This internal endpoint is protected by X-API-Key and limited to 3 requests per second and 100 per minute per client IP.
+ * @summary List withdraw operations and pending withdraws for support
+ */
+export const listWithdrawalFlowsV2UserReportsFlowsWithdrawalsGet = (
+  params?: ListWithdrawalFlowsV2UserReportsFlowsWithdrawalsGetParams,
+  options?: AxiosRequestConfig,
+): Promise<AxiosResponse<WithdrawalFlowsSchema>> => {
+  return axios.get(`/v2/user-reports/flows/withdrawals`, {
+    ...options,
+    params: { ...params, ...options?.params },
+  });
 };
 
 /**
@@ -2128,17 +2858,32 @@ export const getUserTransactionV2UserReportsUserAddressTransactionsTransactionId
   return axios.get(`/v2/user-reports/${userAddress}/transactions/${transactionId}`, options);
 };
 
+/**
+ * One item per market the daily job processed for a UTC day: the day's Solver revenue and its Vibe, buyback and LP amounts, as 1e18-scaled USD strings. The amounts add up to the revenue, up to rounding of each truncated string; null when the revenue failed or for days before the breakdown was recorded. `total_shares` is the 1e18-scaled LP shares the reward was allocated over, zero for a market without shareholders. `ready` is false until the day's snapshot job has run. This internal endpoint is protected by X-API-Key and the service connection limit.
+ * @summary List every market's daily Solver revenue and its allocation
+ */
+export const getMarketDailyReportV2MarketReportsDailyGet = (
+  params: GetMarketDailyReportV2MarketReportsDailyGetParams,
+  options?: AxiosRequestConfig,
+): Promise<AxiosResponse<MarketDailyReportSchema>> => {
+  return axios.get(`/v2/market-reports/daily`, {
+    ...options,
+    params: { ...params, ...options?.params },
+  });
+};
+
 export type RequestNonceV2AuthNoncePostResult = AxiosResponse<NonceResponseSchema>;
 export type GetSignInMessageV2AuthSignInMessageGetResult = AxiosResponse<SignInMessageResponseSchema>;
 export type LoginV2AuthLoginPostResult = AxiosResponse<Token>;
 export type WhoamiV2AuthMeGetResult = AxiosResponse<AddressSchema>;
+export type CheckDepositV2MarketCheckDepositPostResult = AxiosResponse<CheckDepositResponseSchemaV2>;
+export type CheckDepositBalanceV2MarketCheckDepositBalancePostResult = AxiosResponse<CheckDepositResponseSchemaV2>;
 export type GetMarketRewardChartV2MarketChartRewardsGetResult = AxiosResponse<RewardChartPointSchema[]>;
 export type GetMarketTotalRewardV2MarketTotalRewardGetResult = AxiosResponse<TotalRewardSchema>;
 export type GetMarketMetricsV2MarketMetricsGetResult = AxiosResponse<MarketMetrics>;
 export type GetMarketUserMetricsV2MarketUserMetricsGetResult =
   AxiosResponse<GetMarketUserMetricsV2MarketUserMetricsGet200>;
 export type GetDepositAddressV2MarketDepositAddressPostResult = AxiosResponse<DepositResponseSchemaV2>;
-export type AddMarketV2MarketAddMarketPostResult = AxiosResponse<AddMarketDepositResponseSchemaV2>;
 export type ListMarketV2MarketListMarketPostResult = AxiosResponse<AddMarketDepositResponseSchemaV2>;
 export type GetMarketConfigV2MarketConfigGetResult = AxiosResponse<UpdateMarketConfigResponseSchema>;
 export type UpdateMarketConfigV2MarketConfigPostResult = AxiosResponse<UpdateMarketConfigResponseSchema>;
@@ -2161,18 +2906,27 @@ export type GetMarketV2MarketGetResult = AxiosResponse<GetMarketResponseSchema>;
 export type GetMaintenanceFeeRecordsV2MarketMaintenanceFeesGetResult = AxiosResponse<MaintenanceFeeRecordsResponse>;
 export type GetMarketListingStatusV2MarketListingStatusGetResult = AxiosResponse<MarketListingStatusResponse>;
 export type GetMarketListingProgressV2MarketListingProgressGetResult = AxiosResponse<MarketListingProgressResponse>;
+export type GetMarketCreatorV2MarketCreatorGetResult = AxiosResponse<MarketCreatorResponse>;
 export type GetWeeklyListingLimitV2MarketWeeklyListingLimitGetResult = AxiosResponse<WeeklyListingLimitResponse>;
 export type GetPoolsV2PoolsGetResult = AxiosResponse<GetPoolsV2PoolsGet200>;
 export type ClaimProfitV2ClaimPostResult = AxiosResponse<ClaimProfitResponseSchema>;
+export type GetClaimSummaryV2ClaimSummaryGetResult = AxiosResponse<ClaimSummarySchema>;
+export type ClaimAllV2ClaimAllPostResult = AxiosResponse<ClaimAllResponseSchema>;
+export type GetClaimAllV2ClaimAllOperationIdGetResult = AxiosResponse<ClaimAllResponseSchema>;
 export type GetClaimProfitV2ClaimClaimRequestIdGetResult = AxiosResponse<GetClaimResponseSchema>;
-export type PostSearchClaimsV2ClaimSearchStartSizeGetResult = AxiosResponse<SearchClaimsResponseSchema>;
+export type GetSearchClaimsV2ClaimSearchStartSizeGetResult = AxiosResponse<SearchClaimsResponseSchema>;
 export type GetClientConfigV2ConfigsGetResult = AxiosResponse<ClientConfigResponse>;
 export type GetUserRewardChartV2ProfitChartRewardsGetResult = AxiosResponse<UserMarketRewardChartSchema[]>;
 export type GetUserTotalRewardV2ProfitTotalRewardGetResult = AxiosResponse<TotalRewardSchema>;
 export type SearchProfitsV2ProfitSearchPostResult = AxiosResponse<LPProfitBatchResponse>;
 export type GetProfitByTokenV2ProfitTokenContractAddressGetResult = AxiosResponse<LPTokenProfitSchema>;
+export type GetBulkDailyReportV2UserReportsDailyGetResult = AxiosResponse<BulkDailyReportSchema>;
+export type ListActivationFlowsV2UserReportsFlowsActivationsGetResult = AxiosResponse<ActivationFlowsSchema>;
+export type ListDepositFlowsV2UserReportsFlowsDepositsGetResult = AxiosResponse<DepositFlowsSchema>;
+export type ListWithdrawalFlowsV2UserReportsFlowsWithdrawalsGetResult = AxiosResponse<WithdrawalFlowsSchema>;
 export type GetUserFinancialSummaryV2UserReportsUserAddressSummaryGetResult = AxiosResponse<UserFinancialSummarySchema>;
 export type GetUserFinancialHistoryV2UserReportsUserAddressDailyGetResult = AxiosResponse<UserFinancialHistorySchema>;
 export type ListUserWalletsV2UserReportsUserAddressWalletsGetResult = AxiosResponse<UserWalletsSchema>;
 export type GetUserTransactionV2UserReportsUserAddressTransactionsTransactionIdGetResult =
   AxiosResponse<UserTransactionSchema>;
+export type GetMarketDailyReportV2MarketReportsDailyGetResult = AxiosResponse<MarketDailyReportSchema>;

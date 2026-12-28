@@ -102,6 +102,25 @@ describe("toListingConfig", () => {
   it("reports a zero claim minimum as sent, not as missing", () => {
     expect(toListingConfig(makeConfig({ minimum_claim_usdc: "0" })).minimumClaimUsdc).toBe(0n);
   });
+  it("reports the claim fee and the daily Claim All limit", () => {
+    const cfg = toListingConfig(
+      makeConfig({
+        claim_fee_usdc: "100000000000000000",
+        rate_limits: { market_config_updates_per_day: 5, profit_claims_per_day: 3, claim_all_per_day: 2 },
+      }),
+    );
+
+    expect(cfg.claimFeeUsdc).toBe(100_000_000_000_000_000n);
+    expect(cfg.rateLimits.claimAllPerDay).toBe(2);
+    expect(toListingConfig(makeConfig({ claim_fee_usdc: "0" })).claimFeeUsdc).toBe(0n);
+  });
+  it("keeps the claim fee and the Claim All limit null on a service without them", () => {
+    const cfg = toListingConfig(makeConfig());
+
+    expect(cfg.claimFeeUsdc).toBeNull();
+    expect(cfg.rateLimits.claimAllPerDay).toBeNull();
+    expect(toListingConfig(makeConfig({ claim_fee_usdc: 0 })).claimFeeUsdc).toBeNull();
+  });
   it("parses the three usdc strings into 18-decimal bigints", () => {
     const cfg = toListingConfig(makeConfig());
 
@@ -123,7 +142,11 @@ describe("toListingConfig", () => {
   it("camelCases the rate limits", () => {
     const cfg = toListingConfig(makeConfig());
 
-    expect(cfg.rateLimits).toEqual({ marketConfigUpdatesPerDay: 5, profitClaimsPerDay: 3 });
+    expect(cfg.rateLimits).toEqual({
+      marketConfigUpdatesPerDay: 5,
+      profitClaimsPerDay: 3,
+      claimAllPerDay: null,
+    });
   });
 
   it("copies the protocol reward share percent verbatim", () => {

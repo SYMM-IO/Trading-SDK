@@ -2,6 +2,7 @@
 
 import {
   claimProfitMutationOptions,
+  isClaimInProgressError,
   type ClaimProfitParameters,
   type ClaimProfitReturnType,
   type ConfigParameter,
@@ -11,6 +12,7 @@ import { normalizeSymmError } from "../errors/normalize-symm-error";
 import type { SymmioRequestError } from "../errors/symmio-request-error";
 import { useSymmioChainId } from "../provider/use-symmio-chain-id";
 import { useSymmioConfig } from "../provider/use-symmio-config";
+import { invalidateClaimReads } from "./invalidate-claim-reads";
 
 /** Parameters for {@link useClaimProfit}: just an optional `config`. */
 export type UseClaimProfitParameters = ConfigParameter;
@@ -20,13 +22,14 @@ export type UseClaimProfitParameters = ConfigParameter;
  * {@link ClaimProfitParameters}.
  *
  * `accessToken`, `tokenContractAddress`, `depositChain`, `accountAddress`, and
- * `amount` are required; `chainId` defaults to the connected chain when omitted.
+ * `amount` are required; `chainId` defaults to the connected chain when omitted. Send
+ * `expectedFee` and `idempotencyKey` too where `useListingConfig` reports `claimFeeUsdc`.
  */
 export type ClaimProfitVariables = ClaimProfitParameters;
 
 /**
- * Return type of {@link useClaimProfit}: resolves to a `PoolClaimResult` receipt
- * on success, or a normalized error.
+ * Return type of {@link useClaimProfit}: resolves to the accepted
+ * `PoolClaimResult` on success, or a normalized error.
  */
 export type UseClaimProfitReturnType = UseMutationResult<
   ClaimProfitReturnType,
@@ -41,10 +44,15 @@ export type UseClaimProfitReturnType = UseMutationResult<
  * The mutation POSTs the USDC `amount`, the pool's `tokenContractAddress`, the
  * `depositChain` (the pool's `chainId`), and the `accountAddress` sub-account to
  * credit, authed with the caller's Bearer `accessToken` (mint it with
- * {@link useAuthenticateListing}). The claim is synchronous: it resolves to a
- * `PoolClaimResult` receipt once the USDC has moved, so refetch
- * {@link useUserProfit} afterwards to see `claimableReward` fall and
- * `claimedReward` rise.
+ * {@link useAuthenticateListing}). The claim is asynchronous: success means the request
+ * was **accepted** and resolves to a `PoolClaimResult` with its `claimRequestId`; the USDC
+ * is paid later. Follow it with {@link usePoolClaim} and report success only when the
+ * status is `completed`.
+ *
+ * On success the hook refreshes the claim summary, the pool balances and the claim history
+ * ({@link invalidateClaimReads}). It does the same when a claim for this pool is already
+ * running ({@link isClaimInProgressError}), for example after a retry, so the running claim
+ * shows up instead of a stale balance.
  *
  * Cap `amount` at the pool's `claimableReward` from {@link useUserProfit} — the
  * service rejects an over-claim — and, where `useListingConfig` reports
@@ -83,12 +91,11 @@ export function useClaimProfit(parameters: UseClaimProfitParameters = {}): UseCl
         throw normalizeSymmError(err);
       }
     },
-    onSuccess: () => {
-      // A claim moves the balances and adds a history row. Invalidate both by key
-      // tag so mounted `getUserProfit` (claimable/claimed) and `getClaimHistory`
-      // views refetch — the caller does not invalidate these by hand.
-      void queryClient.invalidateQueries({ queryKey: ["getUserProfit"] });
-      void queryClient.invalidateQueries({ queryKey: ["getClaimHistory"] });
+    // The rewards are reserved as soon as the claim is accepted. A claim that is already
+    // running (409 / 52) leaves the same state behind.
+    onSuccess: () => void invalidateClaimReads(queryClient),
+    onError: (error) => {
+      if (isClaimInProgressError(error)) void invalidateClaimReads(queryClient);
     },
   }) as UseClaimProfitReturnType;
 }
