@@ -72,6 +72,18 @@ it("asks the service for the next page", () => {
   expect(mocks.summary).toHaveBeenLastCalledWith(expect.objectContaining({ start: 10, size: 10 }));
 });
 
+it("leaves a way back when the next page cannot be read", () => {
+  answer({ ...SUMMARY, count: 25, items: [{ ...POOL, walletId: "1", tokenTicker: "ONE" }] });
+  const view = render(<ClaimSummaryCard />);
+  fireEvent.click(screen.getByRole("button", { name: /next page/i }));
+
+  answer(undefined, { status: 500, kind: "api", message: "down" });
+  view.rerender(<ClaimSummaryCard />);
+  expect(shown("claim-summary-error")).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: /previous page/i }));
+  expect(mocks.summary).toHaveBeenLastCalledWith(expect.objectContaining({ start: 0, size: 10 }));
+});
+
 it("never reads a loading or failed answer as zero", () => {
   answer(undefined);
   const view = render(<ClaimSummaryCard />);

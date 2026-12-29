@@ -331,11 +331,31 @@ describe("ClaimAllCard result", () => {
     expect(mocks.operation).toHaveBeenLastCalledWith(expect.objectContaining({ start: 10, size: 10 }));
   });
 
-  it("does not say paid when nothing was", () => {
+  it("keeps the result and the pager when another page of pools cannot be read", () => {
+    summary({ latestOperationId: "operation-1" });
+    mutation({ data: { ...ACCEPTED, operationId: "operation-1" } });
+    operation("completed", { succeeded: 25, count: 25 });
+    const view = render(<ClaimAllCard />);
+    fireEvent.click(screen.getByRole("button", { name: /next page/i }));
+
+    const error = { kind: "api", message: "down" };
+    mocks.operation.mockReturnValue({ data: undefined, error, isPlaceholderData: false, isFetching: false });
+    view.rerender(<ClaimAllCard />);
+    expect(shown("claim-all-status-stale")).toBe(true);
+    expect(shown("claim-all-completed")).toBe(true);
+    expect(shown("claim-all-processing")).toBe(false);
+    expect(shown("claim-all-table")).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: /previous page/i }));
+    expect(mocks.operation).toHaveBeenLastCalledWith(expect.objectContaining({ start: 0 }));
+  });
+
+  it("does not say claimed when nothing was", () => {
     summary({ latestOperationId: "operation-1" });
     operation("failed");
     render(<ClaimAllCard />);
-    expect(screen.getByTestId("claim-all-result").textContent).not.toMatch(/\bpaid to\b/i);
+    expect(shown("claim-all-failed")).toBe(true);
+    expect(screen.getByTestId("claim-all-result").textContent).not.toMatch(/\bclaimed\b/i);
   });
 
   it.each([

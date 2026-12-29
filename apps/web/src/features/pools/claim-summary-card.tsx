@@ -8,6 +8,7 @@ import { Badge } from "@symmio/ui/components/badge";
 import { DataTable, type DataTableColumn } from "@symmio/ui/components/data-table";
 import { Pagination } from "@symmio/ui/components/pagination";
 import { cn } from "@symmio/ui/lib/utils";
+import { useState } from "react";
 import { MethodCard } from "../inspector/method-card";
 import { useSolverKindActive } from "../solvers/solver-target";
 import { claimReasonLabel, ClaimStatusBadge } from "./claim-status-display";
@@ -112,11 +113,30 @@ function ClaimSummary({ accessToken }: Props) {
     query: { placeholderData: (previous) => previous },
   });
 
+  // Kept from the last page that was read, so a page that cannot be read leaves a way back.
+  const [count, setCount] = useState(0);
+  if (data !== undefined && data.count !== count) setCount(data.count);
+  const pagination =
+    count > 0 ? (
+      <Pagination
+        page={pager.page}
+        pageCount={pager.pageCount(count)}
+        pageSize={pager.pageSize}
+        total={count}
+        onPageChange={pager.setPage}
+        onPageSizeChange={pager.setPageSize}
+        testId="claim-summary-table-pagination"
+      />
+    ) : null;
+
   if (error) {
     return isClaimSummaryUnavailable(error) ? (
       <ResultNote testId="claim-summary-unavailable">This deployment does not offer a claim summary yet.</ResultNote>
     ) : (
-      <ResultError kind={error.kind} message={error.message} testId="claim-summary-error" />
+      <div className="flex flex-col gap-5">
+        <ResultError kind={error.kind} message={error.message} testId="claim-summary-error" />
+        {pagination}
+      </div>
     );
   }
   if (data === undefined) {
@@ -168,17 +188,7 @@ function ClaimSummary({ accessToken }: Props) {
         className={cn("transition-opacity", isPlaceholderData && "opacity-50")}
         emptyMessage="You have no pool positions."
       />
-      {data.count > 0 ? (
-        <Pagination
-          page={pager.page}
-          pageCount={pager.pageCount(data.count)}
-          pageSize={pager.pageSize}
-          total={data.count}
-          onPageChange={pager.setPage}
-          onPageSizeChange={pager.setPageSize}
-          testId="claim-summary-table-pagination"
-        />
-      ) : null}
+      {pagination}
     </div>
   );
 }

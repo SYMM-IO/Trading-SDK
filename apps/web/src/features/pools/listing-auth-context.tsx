@@ -8,6 +8,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -111,9 +112,10 @@ function getServerSnapshot(): null {
  * or chain resolves a different slot, so a token is never presented for an
  * account it was not minted for, and switching back restores the earlier
  * session. Because authed query keys carry no user identity, the cached authed
- * rows are emptied whenever the slot changes — one account's data is never
- * shown under another. The first client render matches the server (signed out)
- * and the stored token lands right after hydration.
+ * rows are emptied whenever the slot changes, before the cards get the new
+ * token — one account's data is never shown under another. The first client
+ * render matches the server (signed out) and the stored token lands right after
+ * hydration.
  *
  * Once the backend rejects the held token — an authed listing read or write
  * fails with `401` — the slot is cleared and every card falls back to its
@@ -130,7 +132,13 @@ export function ListingAuthProvider({ children }: { children: ReactNode }) {
 
   const getSnapshot = useCallback(() => (slot ? readListingTokenRaw(slot) : null), [slot]);
   const raw = useSyncExternalStore(subscribeListingTokens, getSnapshot, getServerSnapshot);
-  const token = useMemo(() => parseListingToken(raw), [raw]);
+  const storedToken = useMemo(() => parseListingToken(raw), [raw]);
+
+  /** The slot the cached authed rows belong to, or `undefined` while they may be another account's. */
+  const [readySlot, setReadySlot] = useState(() =>
+    lastSeenAuthedSlot === undefined || lastSeenAuthedSlot === slot ? slot : undefined,
+  );
+  const token = readySlot === slot ? storedToken : null;
 
   const signIn = useCallback(
     (source?: string) => {
@@ -157,15 +165,23 @@ export function ListingAuthProvider({ children }: { children: ReactNode }) {
    * previous account's balances would be served verbatim to the next one until
    * its refetch resolves. Empty the whole family the moment the slot changes.
    *
-   * Reset, not remove: the next account's cards may already be reading these
-   * queries, and a card whose query is removed keeps showing the old rows and
-   * never hears of the new ones.
+   * The cards get the new token only after that: a card that renders the old rows
+   * once can already have copied something out of them, such as the id of a claim
+   * to follow, and would ask for it with the new token. A layout effect, so the
+   * signed-out state in between is never painted.
+   *
+   * Reset, not remove: a card can be reading these queries all along, and one
+   * whose query is removed keeps showing the old rows and never hears of the new
+   * ones. And without the refetch of `resetQueries`: cards that are just unmounting
+   * still count as readers here, so it would ask again with the old token.
    */
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (lastSeenAuthedSlot !== undefined && lastSeenAuthedSlot !== slot) {
-      void queryClient.resetQueries({ predicate: (query) => isAuthedListingQueryKey(query.queryKey) });
+      const cached = queryClient.getQueryCache().findAll({ predicate: (q) => isAuthedListingQueryKey(q.queryKey) });
+      for (const query of cached) query.reset();
     }
     lastSeenAuthedSlot = slot;
+    setReadySlot(slot);
   }, [queryClient, slot]);
 
   /**

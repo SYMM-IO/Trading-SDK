@@ -59,6 +59,7 @@ function config(claimFeeUsdc: bigint | null, rest: object = {}) {
   mocks.config.mockReturnValue({
     data: { claimFeeUsdc },
     isPending: false,
+    isFetching: false,
     isError: false,
     error: null,
     refetch: refetchConfig,
@@ -119,6 +120,15 @@ describe("ClaimCard request", () => {
   });
 });
 
+it("keeps claiming possible with the known fee when a refresh of the config fails", () => {
+  config(UNIT / 10n, { isError: true, error: { kind: "api", message: "down" } });
+  render(<ClaimCard />);
+  pickAccount();
+  expect(shown("claim-config-error")).toBe(false);
+  fireEvent.click(submit());
+  expect(mutate.mock.calls[0]![0]).toMatchObject({ expectedFee: UNIT / 10n });
+});
+
 describe("ClaimCard retry", () => {
   const key = (call: number) => mutate.mock.calls[call]![0].idempotencyKey;
 
@@ -136,16 +146,28 @@ describe("ClaimCard retry", () => {
     expect(key(2)).not.toBe(key(0));
   });
 
-  it("reads the new fee on request, and confirms that one", () => {
-    config(UNIT / 10n);
+  it("does not send the refused fee again, and confirms the new one", () => {
+    // The hook reads the config again after this refusal.
+    config(UNIT / 10n, { isFetching: true });
     mutation({ variables: VARIABLES, error: { code: 64, kind: "api", message: "Fee changed" } });
     const view = render(<ClaimCard />);
     pickAccount();
+    expect(submit().disabled).toBe(true);
+
+    config(UNIT / 10n, { isError: true });
+    view.rerender(<ClaimCard />);
+    expect(submit().disabled).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Read the new fee" }));
     expect(refetchConfig).toHaveBeenCalledOnce();
 
+    // A refused fee means there is one: an answer without it is not "free".
+    config(null);
+    view.rerender(<ClaimCard />);
+    expect(submit().disabled).toBe(true);
+
     config(UNIT / 5n);
     view.rerender(<ClaimCard />);
+    expect(screen.getByTestId("claim-fee-changed").textContent).toContain("0.2 USDC");
     fireEvent.click(submit());
     expect(mutate.mock.calls[0]![0]).toMatchObject({ expectedFee: UNIT / 5n });
   });

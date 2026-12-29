@@ -316,7 +316,12 @@ function ClaimAllResult({ accessToken, operationId, accepted }: ClaimAllResultPr
     query: { placeholderData: (previous) => previous },
   });
 
-  const operation = data ?? accepted;
+  // Every page is a query of its own, so one that cannot be read has no `data`. The status covers
+  // every pool: keep what the last page said about it.
+  const [lastRead, setLastRead] = useState(data);
+  if (data !== undefined && data !== lastRead) setLastRead(data);
+  const known = data ?? lastRead;
+  const operation = known ?? accepted;
 
   if (operation === undefined) {
     return error ? (
@@ -354,12 +359,12 @@ function ClaimAllResult({ accessToken, operationId, accepted }: ClaimAllResultPr
           emptyMessage="This Claim All had no pools."
         />
       ) : null}
-      {data && data.count > 0 ? (
+      {known && known.count > 0 ? (
         <Pagination
           page={pager.page}
-          pageCount={pager.pageCount(data.count)}
+          pageCount={pager.pageCount(known.count)}
           pageSize={pager.pageSize}
-          total={data.count}
+          total={known.count}
           onPageChange={pager.setPage}
           onPageSizeChange={pager.setPageSize}
           testId="claim-all-table-pagination"

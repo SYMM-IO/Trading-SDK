@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, cleanup, render, screen } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ListingAuthProvider, useListingAuth } from "./listing-auth-context";
 import { listingTokenStorageKey, writeListingToken } from "./listing-token-storage";
@@ -87,4 +88,31 @@ it("shows the second wallet's rewards on a card that is on screen during the swi
   await act(async () => answerB("7 USDC of B"));
   await screen.findByText("7 USDC of B");
   expect(new Set(answers.mock.calls.map(([token]) => token))).toEqual(new Set(["token-b"]));
+});
+
+it("never renders a card with the second wallet's token and the first wallet's rows", async () => {
+  /** Keeps the first rows it renders, as the Claim All card keeps the ids of running claims. */
+  function FirstRows({ accessToken }: { accessToken: string }) {
+    const { data } = useQuery({ queryKey: ["getClaimSummary", {}], queryFn: () => answers(accessToken), retry: false });
+    const [first] = useState(data);
+    return <p data-testid="first">{first === undefined ? "nothing cached" : String(first)}</p>;
+  }
+  function KeepingCard() {
+    const { accessToken } = useListingAuth();
+    return accessToken ? <FirstRows key={accessToken} accessToken={accessToken} /> : <p>signed out</p>;
+  }
+  answers.mockImplementation((token: string) => Promise.resolve(`rows of ${token}`));
+  const view = render(tree(<KeepingCard />));
+  await vi.waitFor(() => expect(queryClient.getQueryData(["getClaimSummary", {}])).toBe("rows of token-a"));
+
+  wallet.address = WALLET_B;
+  view.rerender(tree(<KeepingCard />));
+  expect(screen.getByTestId("first").textContent).toBe("nothing cached");
+
+  // The same when the switch happens while the pools page is closed.
+  await vi.waitFor(() => expect(queryClient.getQueryData(["getClaimSummary", {}])).toBe("rows of token-b"));
+  view.unmount();
+  wallet.address = WALLET_A;
+  render(tree(<KeepingCard />));
+  expect(screen.getByTestId("first").textContent).toBe("nothing cached");
 });

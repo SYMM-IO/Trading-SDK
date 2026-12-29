@@ -79,10 +79,16 @@ export function ClaimCard() {
   const accountValid = isAddress(accountAddress);
   const formReady =
     selectedContractAddress.length > 0 && depositChain !== undefined && claimableReward > 0n && accountValid;
-  /** A claim must confirm the current fee, so wait until the config says whether there is one. */
-  const isLoadingFee = config.isPending || config.isError;
+  const feeChanged = isClaimFeeChangedError(claimError);
+  /**
+   * A claim must confirm the current fee: wait until the config says whether there is one, and
+   * after a refused fee until it was read again. Otherwise a failed refresh does not matter,
+   * because the service refuses a fee that is no longer current.
+   */
+  const isNewFeeUnread = config.isError || claimFee === null;
+  const isFeeUnknown = config.data === undefined || (feeChanged && (config.isFetching || isNewFeeUnread));
   const disabled =
-    !enigmaActive || isSigningIn || claim.isPending || (signedIn && (!formReady || isRunning || isLoadingFee));
+    !enigmaActive || isSigningIn || claim.isPending || (signedIn && (!formReady || isRunning || isFeeUnknown));
 
   function onSubmit() {
     if (!signedIn) {
@@ -180,12 +186,18 @@ export function ClaimCard() {
         <ResultNote testId="claim-already-running">
           A claim for this pool is already running. The claim history shows its status.
         </ResultNote>
-      ) : isClaimFeeChangedError(claimError) ? (
+      ) : feeChanged ? (
         <ResultWarning testId="claim-fee-changed">
           The claim fee changed, so nothing was claimed.{" "}
-          <Button type="button" size="xs" variant="outline" onClick={() => void config.refetch()}>
-            Read the new fee
-          </Button>
+          {config.isFetching ? (
+            "Reading the new fee…"
+          ) : isNewFeeUnread ? (
+            <Button type="button" size="xs" variant="outline" onClick={() => void config.refetch()}>
+              Read the new fee
+            </Button>
+          ) : (
+            `The fee is now ${formatListingRewardAmount(claimFee)} USDC. Claim again to accept it.`
+          )}
         </ResultWarning>
       ) : claimError ? (
         <ResultError kind={claimError.kind} message={claimError.message} testId="claim-error" />
@@ -207,7 +219,7 @@ export function ClaimCard() {
             </ResultWarning>
           ) : null}
         </>
-      ) : signedIn && config.error ? (
+      ) : signedIn && config.data === undefined && config.error ? (
         <ResultError kind={config.error.kind} message={config.error.message} testId="claim-config-error" />
       ) : signedIn && selectedContractAddress.length > 0 && profit.error ? (
         <ResultError kind={profit.error.kind} message={profit.error.message} testId="claim-profit-error" />
