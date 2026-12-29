@@ -2,7 +2,7 @@ import type { Config } from "../../core/config";
 import type { Compute, ConfigKeyParameter } from "../../shared/types/properties";
 import type { QueryParameter, SymmioQueryOptions } from "../../shared/types/query";
 import { filterQueryOptions } from "../../shared/utils/query";
-import { claimPollDelay, type ClaimPollPhase } from "../claim-poll-delay";
+import { claimPollDelay, shouldRetryClaimRead, type ClaimPollPhase } from "../claim-poll-delay";
 import { PoolClaimAllItemStatus, type PoolClaimAllOperation } from "../types";
 import { claimAllProfits, type ClaimAllProfitsParameters, type ClaimAllProfitsReturnType } from "./claim-all-profits";
 import {
@@ -91,6 +91,10 @@ function pollPhase(operation: PoolClaimAllOperation | undefined): ClaimPollPhase
  * has settled. A failed read is not a failed claim: the last known result stays in
  * `data`. Pass `query.refetchInterval` to use your own cadence.
  *
+ * A read that got no usable answer (a lost connection, a `404`, a `408` or a `5xx`) is first tried
+ * again a few times, unless the service sent a `Retry-After`. If the claim is still a `404` then,
+ * polling stops. Pass `query.retry` to change the retries.
+ *
  * Disabled while `accessToken` or `operationId` is empty, so it can be built before
  * there is an operation.
  *
@@ -125,5 +129,6 @@ export function getClaimAllOperationQueryOptions(
         size: options.size,
       }),
     refetchInterval: query?.refetchInterval ?? ((q) => claimPollDelay(pollPhase(q.state.data), q.state.error)),
+    retry: query?.retry ?? shouldRetryClaimRead,
   };
 }

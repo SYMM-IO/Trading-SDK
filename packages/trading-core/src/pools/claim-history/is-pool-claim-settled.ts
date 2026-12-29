@@ -6,7 +6,7 @@ import { PoolClaimStatus, type PoolClaim } from "../types";
  * Settled is not the same as paid: `failed` is settled and moved nothing. A `delayed`
  * claim is in manual review and still running, so do not claim again.
  *
- * @param claim - The claim, or anything with its `status`, such as `{ status: item.claimStatus }` for a claim summary item.
+ * @param claim - The claim, or anything with its `status`, such as `{ status: item.claimStatus }` for a claim summary item whose `claimStatus` is not `null`.
  * @returns `true` for `completed` and `failed`; `false` for `processing`, `delayed` and any status this SDK version does not know.
  *
  * @example

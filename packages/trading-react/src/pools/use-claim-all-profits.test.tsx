@@ -78,8 +78,8 @@ describe("useClaimAllProfits", () => {
     expect(await settle(vi.fn().mockResolvedValue(ACCEPTED))).toEqual(REFRESHED);
   });
 
-  it("refreshes them when the fee changed (409 / 64), so the new fee can be confirmed", async () => {
-    expect(await settle(vi.fn().mockRejectedValue(refusal(409, 64)))).toEqual(REFRESHED);
+  it("reads the fee again too when it changed (409 / 64), so the new one can be confirmed", async () => {
+    expect(await settle(vi.fn().mockRejectedValue(refusal(409, 64)))).toEqual([["getListingConfig"], ...REFRESHED]);
   });
 
   it.each([0, 408, 500, 503])("refreshes them after a %i: the claim may have been accepted", async (status) => {

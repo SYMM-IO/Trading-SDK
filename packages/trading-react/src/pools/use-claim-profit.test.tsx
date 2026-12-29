@@ -107,6 +107,10 @@ describe("useClaimProfit", () => {
     expect(await settle(vi.fn().mockRejectedValue(refusal(0, status)))).toEqual(REFRESHED);
   });
 
+  it("reads the fee again too when it changed (409 / 64), so the new one can be confirmed", async () => {
+    expect(await settle(vi.fn().mockRejectedValue(refusal(64)))).toEqual([["getListingConfig"], ...REFRESHED]);
+  });
+
   it("refreshes nothing on any other refusal", async () => {
     expect(await settle(vi.fn().mockRejectedValue(refusal(51)))).toEqual([]);
     expect(await settle(vi.fn().mockRejectedValue(refusal(25, 429)))).toEqual([]);

@@ -2,6 +2,7 @@
 
 import {
   claimProfitMutationOptions,
+  isClaimFeeChangedError,
   isClaimInProgressError,
   type ClaimProfitParameters,
   type ClaimProfitReturnType,
@@ -54,7 +55,9 @@ export type UseClaimProfitReturnType = UseMutationResult<
  * ({@link invalidateClaimReads}). It does the same when a claim for this pool is already
  * running ({@link isClaimInProgressError}), and when no answer came back (a timeout or a
  * `5xx`), because the claim may have been accepted. A running claim then shows up instead of
- * a stale balance.
+ * a stale balance. When the service refuses the claim because the fee changed
+ * ({@link isClaimFeeChangedError}), it also refreshes {@link useListingConfig}: ask the user to
+ * confirm the new fee, and send it with a new `idempotencyKey`.
  *
  * Cap `amount` at the pool's `claimableReward` from {@link useUserProfit} — the
  * service rejects an over-claim — and, where `useListingConfig` reports
@@ -70,15 +73,20 @@ export type UseClaimProfitReturnType = UseMutationResult<
  * const { data: listing } = useListingConfig();
  * const { data: profit } = useUserProfit({ accessToken, tokenContractAddress });
  *
- * claim.mutate({
- *   accessToken, // from useAuthenticateListing
- *   tokenContractAddress,
- *   depositChain: market.chainId,
- *   accountAddress: "0xSubAccount…",
- *   amount: profit?.claimableReward ?? 0n,
- *   expectedFee: listing?.claimFeeUsdc ?? undefined, // the fee the user confirmed
- *   idempotencyKey, // created when the user confirmed, and sent again on a retry
- * });
+ * function onConfirm() {
+ *   if (!listing || !profit) return; // the fee is not known yet
+ *   const { claimFeeUsdc } = listing;
+ *   claim.mutate({
+ *     accessToken, // from useAuthenticateListing
+ *     tokenContractAddress,
+ *     depositChain: market.chainId,
+ *     accountAddress: "0xSubAccount…",
+ *     amount: profit.claimableReward,
+ *     // The fee the user confirmed, with a key created when they did and sent again on a retry.
+ *     // Leave both out where the service reports no fee.
+ *     ...(claimFeeUsdc == null ? {} : { expectedFee: claimFeeUsdc, idempotencyKey }),
+ *   });
+ * }
  * ```
  */
 export function useClaimProfit(parameters: UseClaimProfitParameters = {}): UseClaimProfitReturnType {
@@ -100,7 +108,11 @@ export function useClaimProfit(parameters: UseClaimProfitParameters = {}): UseCl
     // running (409 / 52) leaves the same state behind.
     onSuccess: () => void invalidateClaimReads(queryClient),
     onError: (error) => {
-      if (isClaimInProgressError(error) || isClaimOutcomeUnknown(error)) void invalidateClaimReads(queryClient);
+      const feeChanged = isClaimFeeChangedError(error);
+      if (feeChanged) void queryClient.invalidateQueries({ queryKey: ["getListingConfig"] });
+      if (feeChanged || isClaimInProgressError(error) || isClaimOutcomeUnknown(error)) {
+        void invalidateClaimReads(queryClient);
+      }
     },
   }) as UseClaimProfitReturnType;
 }

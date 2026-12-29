@@ -98,15 +98,16 @@ export type ClaimProfitReturnType = PoolClaimResult;
  *
  * @example
  * ```ts
+ * const { claimFeeUsdc } = await getListingConfig(config); // show it to the user first
  * const receipt = await claimProfit(config, {
  *   accessToken: token.accessToken,
  *   tokenContractAddress: "0xToken…",
  *   depositChain: market.chainId,
  *   accountAddress: "0xSubAccount…",
  *   amount: profit.claimableReward, // never more than this
- *   // Where `claimFeeUsdc` is not `null`:
- *   expectedFee: listingConfig.claimFeeUsdc, // the fee the user confirmed
- *   idempotencyKey, // created when the user confirmed, and sent again on a retry
+ *   // The fee the user confirmed, with a key created when they did and sent again on a retry.
+ *   // Leave both out where the service reports no fee.
+ *   ...(claimFeeUsdc == null ? {} : { expectedFee: claimFeeUsdc, idempotencyKey }),
  * });
  * const claim = await getPoolClaim(config, {
  *   accessToken: token.accessToken,

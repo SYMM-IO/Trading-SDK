@@ -54,8 +54,7 @@ describe.each(FLOWS)("$name", ({ factory, useStatus, processing, settled }) => {
     return queryFn;
   }
 
-  function render(initialProps: { id: string }) {
-    const queryClient = createTestQueryClient();
+  function render(initialProps: { id: string }, queryClient = createTestQueryClient()) {
     const invalidate = vi.spyOn(queryClient, "invalidateQueries");
     const view = renderHookWithProviders(({ id }: { id: string }) => useStatus(id), { queryClient, initialProps });
     return { ...view, refreshed: () => invalidate.mock.calls.map(([filters]) => filters?.queryKey) };
@@ -99,6 +98,21 @@ describe.each(FLOWS)("$name", ({ factory, useStatus, processing, settled }) => {
 
     rerender({ id: "claim-2" });
     await waitFor(() => expect(refreshed()).toEqual([...REFRESHED, ...REFRESHED]));
+  });
+
+  it("does not refresh them again when a finished claim is shown again, or in two places", async () => {
+    mockStatuses([settled[0]!]);
+    const queryClient = createTestQueryClient();
+    const first = render({ id: "claim-1" }, queryClient);
+    await waitFor(() => expect(first.refreshed()).toEqual(REFRESHED));
+    const second = render({ id: "claim-1" }, queryClient);
+    await waitFor(() => expect(second.result.current.isSuccess).toBe(true));
+    first.unmount();
+    second.unmount();
+    const third = render({ id: "claim-1" }, queryClient);
+    await waitFor(() => expect(third.result.current.isFetching).toBe(false));
+
+    expect(third.refreshed()).toEqual(REFRESHED);
   });
 
   it("does not take the previous claim's placeholder for this claim's outcome", async () => {

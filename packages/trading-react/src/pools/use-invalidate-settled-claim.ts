@@ -1,6 +1,13 @@
-import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef } from "react";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
 import { invalidateClaimReads } from "./invalidate-claim-reads";
+
+/**
+ * The settled claims each query client was already refreshed for. Kept with the client and not
+ * in the component: a refresh can unmount the component that follows the claim, for example
+ * behind a loading state, and its next mount would refresh again, without end.
+ */
+const refreshedClaims = new WeakMap<QueryClient, Set<string>>();
 
 /**
  * Refresh the reads a claim changes, once per claim, when it is first seen settled.
@@ -16,11 +23,12 @@ import { invalidateClaimReads } from "./invalidate-claim-reads";
  */
 export function useInvalidateSettledClaim(claimId: string, settled: boolean): void {
   const queryClient = useQueryClient();
-  const refreshedFor = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!settled || refreshedFor.current === claimId) return;
-    refreshedFor.current = claimId;
+    if (!settled) return;
+    const refreshed = refreshedClaims.get(queryClient) ?? new Set<string>();
+    if (refreshed.has(claimId)) return;
+    refreshedClaims.set(queryClient, refreshed.add(claimId));
     void invalidateClaimReads(queryClient);
   }, [claimId, settled, queryClient]);
 }

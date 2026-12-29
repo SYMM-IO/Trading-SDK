@@ -6,8 +6,9 @@ import { hasListingErrorCode } from "../has-listing-error-code";
  * example on a second attempt after a lost response. A wallet has one active claim
  * per pool at a time.
  *
- * Follow the running claim instead of showing a failure: `getClaimSummary` reports
- * its `claimRequestId` and, when it came from Claim All, its `operationId`.
+ * Follow the running claim instead of showing a failure. The refusal names it, in
+ * `responseData.error_detail[0].claim_request_id`. Where the service offers it,
+ * `getClaimSummary` reports it too, with its `operationId` when it came from Claim All.
  *
  * Accepts any error carrying the response's `status` and `responseData`: core's
  * `SymmApiError` and React's normalized `SymmioRequestError` both do.

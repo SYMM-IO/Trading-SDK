@@ -1097,19 +1097,30 @@ Claim one pool's accrued LP rewards as USDC — POST the claim to the listing ba
 
 ```tsx
 const claim = useClaimProfit();
+const { data: listing } = useListingConfig();
+const { data: profit } = useUserProfit({ accessToken, tokenContractAddress });
 
-claim.mutate({
-  accessToken, // from useAuthenticateListing
-  tokenContractAddress: "0xToken…",
-  depositChain: market.chainId, // the pool's deposit chain
-  accountAddress: "0xSubAccount…", // which sub-account receives the USDC
-  amount: profit?.claimableReward ?? 0n, // the cap
-  expectedFee: listingConfig.claimFeeUsdc, // the fee the user confirmed; omit both where it is null
-  idempotencyKey, // one UUID per confirmation, reused on retry
-});
+function onConfirm() {
+  if (!listing || !profit) return; // the fee is not known yet
+  const { claimFeeUsdc } = listing;
+  claim.mutate({
+    accessToken, // from useAuthenticateListing
+    tokenContractAddress,
+    depositChain: market.chainId, // the pool's deposit chain
+    accountAddress: "0xSubAccount…", // which sub-account receives the USDC
+    amount: profit.claimableReward, // the cap
+    // The fee the user confirmed, with one UUID per confirmation that is reused on retry.
+    // Leave both out where the service reports no fee.
+    ...(claimFeeUsdc == null ? {} : { expectedFee: claimFeeUsdc, idempotencyKey }),
+  });
+}
 ```
 
-Pair it with [`useUserProfit`](#useuserprofit): its `claimableReward` is the ceiling `amount` may take. On success the hook invalidates `getClaimSummary`, `getUserProfit` and `getClaimHistory`, so mounted views refetch. It does the same on `409` / `52` (`isClaimInProgressError(claim.error)`): a claim for this pool is already running, for example after a retry, so show that claim instead of a failure. It also does so when no answer came back (a timeout or a `5xx`), because the claim may have been accepted. Like [`useWithdrawLp`](#usewithdrawlp) it takes the Bearer `accessToken` from [`useAuthenticateListing`](#useauthenticatelisting), and it is a mutation, so it stays inert until you call `mutate` / `mutateAsync`.
+Pair it with [`useUserProfit`](#useuserprofit): its `claimableReward` is the ceiling `amount` may take. On success the hook invalidates `getClaimSummary`, `getUserProfit` and `getClaimHistory`, so mounted views refetch. It does the same on `409` / `52` (`isClaimInProgressError(claim.error)`): a claim for this pool is already running, for example after a retry, so show that claim instead of a failure. It also does so when no answer came back (a timeout or a `5xx`), because the claim may have been accepted.
+
+When the fee changed (`409` / `64`, `isClaimFeeChangedError(claim.error)`), the claim is refused. The hook then refetches [`useListingConfig`](#uselistingconfig) too, so the new fee is on screen. Ask the user to confirm it, and send it with a new `idempotencyKey`.
+
+Like [`useWithdrawLp`](#usewithdrawlp) it takes the Bearer `accessToken` from [`useAuthenticateListing`](#useauthenticatelisting), and it is a mutation, so it stays inert until you call `mutate` / `mutateAsync`.
 
 ### Variables
 
@@ -1146,7 +1157,7 @@ const { data } = usePoolClaim({ accessToken, claimRequestId: claim.data?.claimRe
 const paid = data?.status === PoolClaimStatus.COMPLETED;
 ```
 
-It polls on its own: every 5 seconds while the claim is `processing`, every 60 seconds while it is `delayed` (manual review) or after a failed read, and not at all once it is `completed` or `failed`. It stays off while `claimRequestId` is empty. When it first sees the claim settled, it invalidates `getClaimSummary`, `getUserProfit` and `getClaimHistory` once. See [the statuses](/core/pools/claim#following-the-claim).
+It polls on its own: every 5 seconds while the claim is `processing`, every 60 seconds while it is `delayed` (manual review) or after a failed read, and not at all once it is `completed` or `failed`, or when no such claim exists (`404`). It stays off while `claimRequestId` is empty. When it first sees the claim settled, it invalidates `getClaimSummary`, `getUserProfit` and `getClaimHistory` once. See [the statuses](/core/pools/claim#following-the-claim).
 
 ### Return type
 
@@ -1163,6 +1174,14 @@ const canClaim = (summary?.totalEligibleReward ?? 0n) > 0n;
 
 The totals cover every page; `count` is what a pager divides. A `422` or `404` (`error.status`) means the deployment does not offer Claim All, not that there is nothing to claim. The fields are listed under [`getClaimSummary`](/core/pools/claim-summary#returns).
 
+<Callout type="warning">
+  The query key does not name the user, so the next wallet would see the previous one's totals. Reset the signed-in reads
+  when the signed-in wallet changes: `queryClient.resetQueries({ queryKey: ["getClaimSummary"] })`. Do it in a `useEffect`
+  after the hooks that read them, not in the handler that changes the wallet: a reset reads again at once, with the token
+  the hooks have at that moment. The same goes for `getUserProfit`, `getClaimHistory` and the other reads that take an
+  `accessToken`.
+</Callout>
+
 ### Return type
 
 `UseQueryResult<PoolClaimSummary, SymmioRequestError>`.
@@ -1175,17 +1194,20 @@ Claim every eligible pool's rewards with one request and one payout to a sub-acc
 const { data: summary } = useClaimSummary({ accessToken });
 const claimAll = useClaimAllProfits();
 
-claimAll.mutate({
-  accessToken, // from useAuthenticateListing
-  accountAddress: "0xSubAccount…", // receives the USDC
-  idempotencyKey, // one UUID per confirmation, reused on retry
-  expectedFee: summary.claimFeeUsdc, // the fee the user confirmed
-});
+function onConfirm() {
+  if (!summary) return;
+  claimAll.mutate({
+    accessToken, // from useAuthenticateListing
+    accountAddress: "0xSubAccount…", // receives the USDC
+    idempotencyKey, // one UUID per confirmation, reused on retry
+    expectedFee: summary.claimFeeUsdc, // the fee the user confirmed
+  });
+}
 ```
 
 Success means the request was **accepted** and resolves to a `PoolClaimAllOperation`, usually `processing`. Follow it with [`useClaimAllOperation`](#useclaimalloperation).
 
-On success the hook invalidates `getClaimSummary`, `getUserProfit` and `getClaimHistory`. It does the same when the fee changed (`isClaimFeeChangedError(claimAll.error)`), so the new fee is on screen before the user confirms again, and when no answer came back (a timeout or a `5xx`), because the claim may have been accepted. Read [Retrying safely](/core/pools/claim-all#retrying-safely) before you add a retry.
+On success the hook invalidates `getClaimSummary`, `getUserProfit` and `getClaimHistory`. It does the same when no answer came back (a timeout or a `5xx`), because the claim may have been accepted, and when the fee changed (`isClaimFeeChangedError(claimAll.error)`). It then refetches [`useListingConfig`](#uselistingconfig) too, so the new fee is on screen before the user confirms again. Read [Retrying safely](/core/pools/claim-all#retrying-safely) before you add a retry.
 
 ### Variables
 
@@ -1213,7 +1235,7 @@ const { data: operation } = useClaimAllOperation({ accessToken, operationId });
 
 An older operation can still be running behind the latest one. [Restoring a claim](/core/pools/claim-summary#restoring-a-claim) says how to find it.
 
-It polls on its own: every 5 seconds while a claim is in progress, every 60 seconds when the claims left on the page are delayed or after a failed read, and not at all once the operation has settled. A failed read is not a failed claim: the last known result stays in `data`. When it first sees the operation settled, it invalidates `getClaimSummary`, `getUserProfit` and `getClaimHistory` once.
+It polls on its own: every 5 seconds while a claim is in progress, every 60 seconds when the claims left on the page are delayed or after a failed read, and not at all once the operation has settled, or when it does not exist (`404`). A failed read is not a failed claim: the last known result stays in `data`. When it first sees the operation settled, it invalidates `getClaimSummary`, `getUserProfit` and `getClaimHistory` once.
 
 `isClaimAllSettled(operation)` is also `true` for `failed` and `skipped` operations, which paid nothing. See [the statuses](/core/pools/claim-all-operation#statuses).
 
@@ -1223,7 +1245,7 @@ It polls on its own: every 5 seconds while a claim is in progress, every 60 seco
 
 ## `invalidateClaimReads`
 
-Mark the reads a claim changes as stale: `getClaimSummary`, `getUserProfit` and `getClaimHistory`. The hooks above call it when a claim is accepted and when it settles. Call it yourself only when you follow a claim without them.
+Refetch the reads a claim changes: `getClaimSummary`, `getUserProfit` and `getClaimHistory`. The hooks above call it when a claim is accepted and when it settles. Call it yourself only when you follow a claim without them.
 
 ```tsx
 const queryClient = useQueryClient();

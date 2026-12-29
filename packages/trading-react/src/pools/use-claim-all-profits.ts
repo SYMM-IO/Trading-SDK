@@ -50,10 +50,10 @@ export type UseClaimAllProfitsReturnType = UseMutationResult<
  * `claimFeeUsdc` from {@link useClaimSummary} that the user confirmed.
  *
  * On success the hook refreshes the claim summary, the pool balances and the claim history
- * ({@link invalidateClaimReads}). It does the same when the service refuses the claim because
- * the fee changed ({@link isClaimFeeChangedError}), so the new fee is on screen before the
- * user confirms again, and when no answer came back (a timeout or a `5xx`), because the claim
- * may have been accepted.
+ * ({@link invalidateClaimReads}). It does the same when no answer came back (a timeout or a
+ * `5xx`), because the claim may have been accepted, and when the service refuses the claim
+ * because the fee changed ({@link isClaimFeeChangedError}). It then refreshes
+ * {@link useListingConfig} too, so the new fee is on screen before the user confirms again.
  *
  * Pools is **chain-level** — `mutate` / `mutateAsync` reject with a normalized
  * {@link SymmioRequestError} (`LISTING_NOT_CONFIGURED`) on a chain with no listing
@@ -65,12 +65,15 @@ export type UseClaimAllProfitsReturnType = UseMutationResult<
  * const { data: summary } = useClaimSummary({ accessToken });
  * const claimAll = useClaimAllProfits();
  *
- * claimAll.mutate({
- *   accessToken, // from useAuthenticateListing
- *   accountAddress: "0xSubAccount…",
- *   idempotencyKey, // created when the user confirmed
- *   expectedFee: summary.claimFeeUsdc,
- * });
+ * function onConfirm() {
+ *   if (!summary) return;
+ *   claimAll.mutate({
+ *     accessToken, // from useAuthenticateListing
+ *     accountAddress: "0xSubAccount…",
+ *     idempotencyKey, // created when the user confirmed
+ *     expectedFee: summary.claimFeeUsdc,
+ *   });
+ * }
  * ```
  */
 export function useClaimAllProfits(parameters: UseClaimAllProfitsParameters = {}): UseClaimAllProfitsReturnType {
@@ -91,7 +94,9 @@ export function useClaimAllProfits(parameters: UseClaimAllProfitsParameters = {}
     // The rewards are reserved as soon as the claim is accepted.
     onSuccess: () => void invalidateClaimReads(queryClient),
     onError: (error) => {
-      if (isClaimFeeChangedError(error) || isClaimOutcomeUnknown(error)) void invalidateClaimReads(queryClient);
+      const feeChanged = isClaimFeeChangedError(error);
+      if (feeChanged) void queryClient.invalidateQueries({ queryKey: ["getListingConfig"] });
+      if (feeChanged || isClaimOutcomeUnknown(error)) void invalidateClaimReads(queryClient);
     },
   }) as UseClaimAllProfitsReturnType;
 }

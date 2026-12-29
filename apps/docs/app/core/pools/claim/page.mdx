@@ -5,7 +5,9 @@ import { Callout } from "nextra/components";
 Claim one pool's **accrued LP rewards as USDC** — the authed write behind a pool's "claim" action. You pass the amount to claim, the pool's token contract address, the pool's deposit chain, and the sub-account that receives the USDC. The listing backend accepts the claim and pays it later. To claim every pool at once, use [`claimAllProfits`](/core/pools/claim-all): it is one payout with one fee.
 
 ```ts
-import { claimProfit, getPoolClaim } from "@symmio/trading-core";
+import { claimProfit, getListingConfig, getPoolClaim } from "@symmio/trading-core";
+
+const { claimFeeUsdc } = await getListingConfig(config); // show it, and let the user confirm it
 
 const receipt = await claimProfit(config, {
   accessToken: token.accessToken,
@@ -13,9 +15,9 @@ const receipt = await claimProfit(config, {
   depositChain: market.chainId,
   accountAddress: "0xSubAccount…",
   amount: profit.claimableReward, // never more than this
-  // Send both where `claimFeeUsdc` is not `null`, and neither where it is.
-  expectedFee: listingConfig.claimFeeUsdc, // the fee the user confirmed
-  idempotencyKey, // one UUID per confirmation, sent again on a retry
+  // The fee the user confirmed, with one UUID per confirmation that is sent again on a retry.
+  // Leave both out where the service reports no fee.
+  ...(claimFeeUsdc == null ? {} : { expectedFee: claimFeeUsdc, idempotencyKey }),
 });
 
 const claim = await getPoolClaim(config, { accessToken: token.accessToken, claimRequestId: receipt.claimRequestId });
@@ -31,7 +33,7 @@ Read the pool position with [`getUserProfit`](/core/pools/user-profit) first —
 
 ## Following the claim
 
-Read the claim by its `claimRequestId` with `getPoolClaim(config, { accessToken, claimRequestId })`. `getPoolClaimQueryOptions` does it on a schedule: every 5 seconds while `processing`, every 60 seconds while `delayed` or after a failed read, and not at all once the claim is final. `isPoolClaimSettled(claim)` tells when it is.
+Read the claim by its `claimRequestId` with `getPoolClaim(config, { accessToken, claimRequestId })`. `getPoolClaimQueryOptions` does it on a schedule: every 5 seconds while `processing`, every 60 seconds while `delayed` or after a failed read, and not at all once the claim is final. A read that got no usable answer (a lost connection, a `404`, a `408` or a `5xx`) is first tried again a few times, unless the service sent a `Retry-After`. If the claim is still a `404` then, there is no such claim and polling stops. `isPoolClaimSettled(claim)` tells when the claim is final.
 
 | `PoolClaimStatus` | Final | Meaning                                                                               |
 | ----------------- | ----- | ------------------------------------------------------------------------------------- |

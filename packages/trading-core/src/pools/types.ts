@@ -516,7 +516,7 @@ export interface PoolClaimAllItem {
 export interface PoolClaimAllOperation {
   /** The operation's id. */
   operationId: string;
-  /** The claim that owns the shared payout, or `null` when there was nothing to pay. */
+  /** The claim that owns the shared payout, or `null` when there is no shared payout to follow. */
   payoutClaimId: string | null;
   /** Overall status; only `completed` means every accepted pool was paid. */
   status: PoolClaimAllStatus;
@@ -550,8 +550,7 @@ export interface PoolClaimAllOperation {
  * One pool-reward claim, from the user's claim history (`getClaimHistory`) or
  * `getPoolClaim`. Running and failed claims are included; check `status`.
  *
- * The internal `wallet_id` / `market_id` UUIDs the service carries are dropped —
- * they address rows in the backend, not anything a consumer renders.
+ * `walletId` and `marketId` are the service's internal ids. Use them to match rows, not to show them.
  */
 export interface PoolClaim {
   /** Service wallet identity, retained for history correlation. */

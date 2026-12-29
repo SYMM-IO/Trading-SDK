@@ -2,7 +2,7 @@ import type { Config } from "../../core/config";
 import type { Compute, ConfigKeyParameter } from "../../shared/types/properties";
 import type { QueryParameter, SymmioQueryOptions } from "../../shared/types/query";
 import { filterQueryOptions } from "../../shared/utils/query";
-import { claimPollDelay, type ClaimPollPhase } from "../claim-poll-delay";
+import { claimPollDelay, shouldRetryClaimRead, type ClaimPollPhase } from "../claim-poll-delay";
 import { PoolClaimStatus, type PoolClaim } from "../types";
 import { getPoolClaim, type GetPoolClaimParameters } from "./get-pool-claim";
 import { isPoolClaimSettled } from "./is-pool-claim-settled";
@@ -53,6 +53,10 @@ function pollPhase(claim: PoolClaim | undefined): ClaimPollPhase | undefined {
  * while it is `delayed` (manual review) or after a failed read, and not at all once it is
  * `completed` or `failed`. Pass `query.refetchInterval` to use your own cadence.
  *
+ * A read that got no usable answer (a lost connection, a `404`, a `408` or a `5xx`) is first tried
+ * again a few times, unless the service sent a `Retry-After`. If the claim is still a `404` then,
+ * polling stops. Pass `query.retry` to change the retries.
+ *
  * Disabled while `accessToken` or `claimRequestId` is empty, so it can be built before
  * there is a claim.
  *
@@ -82,5 +86,6 @@ export function getPoolClaimQueryOptions(config: Config, options: GetPoolClaimOp
         claimRequestId: options.claimRequestId,
       }),
     refetchInterval: query?.refetchInterval ?? ((q) => claimPollDelay(pollPhase(q.state.data), q.state.error)),
+    retry: query?.retry ?? shouldRetryClaimRead,
   };
 }
