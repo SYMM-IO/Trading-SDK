@@ -313,7 +313,10 @@ export interface UserPoolProfit {
   userBalanceInTokens: bigint;
   /** LP balance valued in USDC, 18-dec bigint USD. */
   userBalanceInUsdc: bigint;
-  /** Rewards the user can claim now, 18-dec bigint USD. */
+  /**
+   * Rewards the user can claim now, 18-dec bigint USD. A claim is rounded down to six decimals and
+   * can be refused as too small, so above zero does not always mean claimable: see `claimProfit`.
+   */
   claimableReward: bigint;
   /** Rewards already claimed, 18-dec bigint USD. */
   claimedReward: bigint;
@@ -401,7 +404,7 @@ export enum PoolClaimAllItemStatus {
 export interface PoolClaimResult {
   /** `processing` for every accepted claim. */
   status: PoolClaimStatus;
-  /** USDC requested, before the fee, 18-dec bigint USD. */
+  /** The claimed USDC before the fee, rounded down to six decimals, 18-dec bigint USD. */
   amountClaimed: bigint;
   /** Fee kept from the payout, 18-dec bigint USD; `null` when the service does not report one. */
   fee: bigint | null;

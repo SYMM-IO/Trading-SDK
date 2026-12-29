@@ -27,10 +27,10 @@ import { useSolverKindActive } from "../solvers/solver-target";
 import { claimReasonLabel, ClaimStatusBadge } from "./claim-status-display";
 import { shortAddress, timestamp } from "./detail-tables/shared";
 import { ABSENT, depositChainLabel, formatListingRewardAmount } from "./format-listing-value";
-import { isClaimSummaryUnavailable } from "./is-claim-summary-unavailable";
 import { useListingAuth } from "./listing-auth-context";
 import { SignInNote } from "./sign-in-note";
 import { useClaimAttempt } from "./use-claim-attempt";
+import { useClaimSummaryUnavailable } from "./use-claim-summary-unavailable";
 import { useServerPage } from "./use-server-page";
 
 const COLUMNS: DataTableColumn<PoolClaimAllItem>[] = [
@@ -112,14 +112,15 @@ interface ClaimAllProps {
 /** Keyed on the session: another wallet starts without this one's request or result. */
 function ClaimAll({ accessToken, attempt }: ClaimAllProps) {
   const summary = useClaimSummary({ accessToken });
+  const isUnavailable = useClaimSummaryUnavailable(summary);
   const claimAll = useClaimAllProfits();
   const operationIds = useFollowedOperations(summary.data, claimAll.data?.operationId);
 
+  if (isUnavailable) {
+    return <ResultNote testId="claim-all-unavailable">This deployment does not offer Claim All yet.</ResultNote>;
+  }
   // A failed refresh keeps the last summary, so a running claim stays on screen.
   if (summary.data === undefined) {
-    if (isClaimSummaryUnavailable(summary.error)) {
-      return <ResultNote testId="claim-all-unavailable">This deployment does not offer Claim All yet.</ResultNote>;
-    }
     return summary.error ? (
       <ResultError kind={summary.error.kind} message={summary.error.message} testId="claim-all-summary-error" />
     ) : (
@@ -308,7 +309,7 @@ interface ClaimAllResultProps {
 /** Keyed on the operation, so its rows and page never carry over to the next one. */
 function ClaimAllResult({ accessToken, operationId, accepted }: ClaimAllResultProps) {
   const pager = useServerPage(10);
-  const { data, error, isFetching, isPlaceholderData, refetch } = useClaimAllOperation({
+  const { data, dataUpdatedAt, error, isFetching, isPlaceholderData, refetch } = useClaimAllOperation({
     accessToken,
     operationId,
     start: pager.start,
@@ -316,11 +317,11 @@ function ClaimAllResult({ accessToken, operationId, accepted }: ClaimAllResultPr
     query: { placeholderData: (previous) => previous },
   });
 
-  // Every page is a query of its own, so one that cannot be read has no `data`. The status covers
-  // every pool: keep what the last page said about it.
-  const [lastRead, setLastRead] = useState(data);
-  if (data !== undefined && data !== lastRead) setLastRead(data);
-  const known = data ?? lastRead;
+  // Every page is a query of its own: one that cannot be read has no `data`, and one that was opened
+  // before still has its old answer. The status covers every pool, so keep the newest answer of any page.
+  const [newest, setNewest] = useState({ operation: data, readAt: dataUpdatedAt });
+  if (dataUpdatedAt > newest.readAt) setNewest({ operation: data, readAt: dataUpdatedAt });
+  const known = newest.operation;
   const operation = known ?? accepted;
 
   if (operation === undefined) {

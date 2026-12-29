@@ -56,12 +56,14 @@ export type UseClaimProfitReturnType = UseMutationResult<
  * running ({@link isClaimInProgressError}), and when no answer came back (a timeout or a
  * `5xx`), because the claim may have been accepted. A running claim then shows up instead of
  * a stale balance. When the service refuses the claim because the fee changed
- * ({@link isClaimFeeChangedError}), it also refreshes {@link useListingConfig}: ask the user to
- * confirm the new fee, and send it with a new `idempotencyKey`.
+ * ({@link isClaimFeeChangedError}), it also refreshes {@link useListingConfig}, and the claim stays
+ * pending until that is done: ask the user to confirm the new fee, and send it with a new
+ * `idempotencyKey`.
  *
  * Cap `amount` at the pool's `claimableReward` from {@link useUserProfit} — the
- * service rejects an over-claim — and, where `useListingConfig` reports
- * `minimumClaimUsdc`, do not send less than it. Pools is **chain-level** — `mutate` /
+ * service rejects an over-claim. It rounds `amount` down to six decimals, and refuses the
+ * result when it is zero, below the `minimumClaimUsdc` of {@link useListingConfig}, or not
+ * above `claimFeeUsdc`. Pools is **chain-level** — `mutate` /
  * `mutateAsync` reject with a normalized {@link SymmioRequestError}
  * (`LISTING_NOT_CONFIGURED`) on a chain with no listing backend, and a bad or
  * expired token comes back as a `CLAIM_PROFIT_FAILED` `401`. Failures are
@@ -82,10 +84,15 @@ export type UseClaimProfitReturnType = UseMutationResult<
  *     depositChain: market.chainId,
  *     accountAddress: "0xSubAccount…",
  *     amount: profit.claimableReward,
- *     // The fee the user confirmed, with a key created when they did and sent again on a retry.
- *     // Leave both out where the service reports no fee.
- *     ...(claimFeeUsdc == null ? {} : { expectedFee: claimFeeUsdc, idempotencyKey }),
+ *     // The fee the user confirmed, with a new key for this confirmation. Leave both out where
+ *     // the service reports no fee.
+ *     ...(claimFeeUsdc == null ? {} : { expectedFee: claimFeeUsdc, idempotencyKey: crypto.randomUUID() }),
  *   });
+ * }
+ *
+ * // No answer came back: repeat the same request. The claimable reward may have changed since.
+ * function onCheckAgain() {
+ *   if (claim.variables?.idempotencyKey) claim.mutate({ ...claim.variables, accessToken });
  * }
  * ```
  */
@@ -107,10 +114,14 @@ export function useClaimProfit(parameters: UseClaimProfitParameters = {}): UseCl
     // The rewards are reserved as soon as the claim is accepted. A claim that is already
     // running (409 / 52) leaves the same state behind.
     onSuccess: () => void invalidateClaimReads(queryClient),
-    onError: (error) => {
-      const feeChanged = isClaimFeeChangedError(error);
-      if (feeChanged) void queryClient.invalidateQueries({ queryKey: ["getListingConfig"] });
-      if (feeChanged || isClaimInProgressError(error) || isClaimOutcomeUnknown(error)) {
+    onError: async (error) => {
+      if (isClaimFeeChangedError(error)) {
+        // Awaited, so the claim stays pending until the new fee is there to confirm.
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["getListingConfig"] }),
+          invalidateClaimReads(queryClient),
+        ]);
+      } else if (isClaimInProgressError(error) || isClaimOutcomeUnknown(error)) {
         void invalidateClaimReads(queryClient);
       }
     },

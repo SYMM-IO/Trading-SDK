@@ -21,13 +21,18 @@ describe("getPoolClaimQueryOptions", () => {
     const { config } = mockConfig();
     const getPoolClaim = vi.spyOn(await import("./get-pool-claim"), "getPoolClaim").mockResolvedValue({} as PoolClaim);
 
-    const options = getPoolClaimQueryOptions(config, { accessToken: "secret", claimRequestId: "claim-1" });
+    const options = getPoolClaimQueryOptions(config, {
+      accessToken: "secret",
+      claimRequestId: "claim-1",
+      userAddress: "0xA",
+    });
     await options.queryFn();
 
     expect(getPoolClaimQueryKey({ accessToken: "secret", claimRequestId: "claim-1" })).toEqual([
       "getPoolClaim",
       { claimRequestId: "claim-1" },
     ]);
+    expect(options.queryKey[1]).toMatchObject({ claimRequestId: "claim-1", userAddress: "0xA" });
     expect(getPoolClaim).toHaveBeenCalledWith(config, {
       chainId: undefined,
       accessToken: "secret",

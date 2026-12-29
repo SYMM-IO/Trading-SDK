@@ -37,6 +37,10 @@ An older Claim All can still be running, for example while its payout is in revi
     Bearer token from [`authenticateListing`](/core/pools/listing-auth). Sent as `Authorization: Bearer <token>`. A bad
     or expired token yields a `401`.
   </Property>
+  <Property name="userAddress" type="string" optional>
+    The wallet that signed in for this `accessToken`. It keeps wallets apart in the query key and is not sent to the
+    service. Supply it to every private read that takes it.
+  </Property>
   <Property name="start" type="number" optional>
     Row offset. Defaults to `0`.
   </Property>
@@ -88,7 +92,9 @@ import { useQuery } from "@tanstack/react-query";
 useQuery(getClaimSummaryQueryOptions(config, { accessToken }));
 ```
 
-The query is disabled while `accessToken` is empty. The token is dropped from the key, so the key does not name the user: reset the query (`queryClient.resetQueries`) when the signed-in wallet changes. Do it in a `useEffect` after the hooks that read it, not in the handler that changes the wallet: a reset reads again at once, with the token the hooks have at that moment.
+The query is disabled while `accessToken` is empty. `getClaimSummaryQueryKey` builds its key. The token is dropped from it, so only `userAddress` names the user. Without `userAddress`, reset the query (`queryClient.resetQueries`) when the signed-in wallet changes. Do it in a `useEffect` after the hooks that read it, not in the handler that changes the wallet: a reset reads again at once, with the token the hooks have at that moment.
+
+A read that got no usable answer (a lost connection, a `408` or a `5xx`) is tried again a few times, unless the service sent a `Retry-After`. A refusal is not, so a deployment without a claim summary is known after one request. Pass `query.retry` to change this.
 
 ## Throws
 

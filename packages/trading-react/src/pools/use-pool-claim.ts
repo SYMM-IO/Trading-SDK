@@ -32,6 +32,9 @@ export type UsePoolClaimReturnType = UseQueryResult<PoolClaim, SymmioRequestErro
  * is a claim. When it first sees the claim settled, it refreshes the claim summary, the
  * pool balances and the claim history once ({@link invalidateClaimReads}).
  *
+ * When another wallet signs in, call `claim.reset()`, or give the component a `key` per wallet: a
+ * mutation keeps its last answer, so the example would go on with the previous wallet's claim.
+ *
  * @example
  * ```tsx
  * const claim = useClaimProfit();

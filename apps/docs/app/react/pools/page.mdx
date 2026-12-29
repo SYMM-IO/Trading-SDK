@@ -1109,31 +1109,38 @@ function onConfirm() {
     depositChain: market.chainId, // the pool's deposit chain
     accountAddress: "0xSubAccount…", // which sub-account receives the USDC
     amount: profit.claimableReward, // the cap
-    // The fee the user confirmed, with one UUID per confirmation that is reused on retry.
-    // Leave both out where the service reports no fee.
-    ...(claimFeeUsdc == null ? {} : { expectedFee: claimFeeUsdc, idempotencyKey }),
+    // The fee the user confirmed, with a new key for this confirmation. Leave both out where
+    // the service reports no fee.
+    ...(claimFeeUsdc == null ? {} : { expectedFee: claimFeeUsdc, idempotencyKey: crypto.randomUUID() }),
   });
+}
+
+// No answer came back: repeat the same request, not `onConfirm`. The claimable reward may have changed since.
+function onCheckAgain() {
+  if (claim.variables?.idempotencyKey) claim.mutate({ ...claim.variables, accessToken });
 }
 ```
 
-Pair it with [`useUserProfit`](#useuserprofit): its `claimableReward` is the ceiling `amount` may take. On success the hook invalidates `getClaimSummary`, `getUserProfit` and `getClaimHistory`, so mounted views refetch. It does the same on `409` / `52` (`isClaimInProgressError(claim.error)`): a claim for this pool is already running, for example after a retry, so show that claim instead of a failure. It also does so when no answer came back (a timeout or a `5xx`), because the claim may have been accepted.
+Pair it with [`useUserProfit`](#useuserprofit): its `claimableReward` is the ceiling `amount` may take. On success the hook invalidates `getClaimSummary`, `getUserProfit` and `getClaimHistory`, so mounted views refetch. It does the same on `409` / `52` (`isClaimInProgressError(claim.error)`): a claim for this pool is already running, so show that claim instead of a failure.
 
-When the fee changed (`409` / `64`, `isClaimFeeChangedError(claim.error)`), the claim is refused. The hook then refetches [`useListingConfig`](#uselistingconfig) too, so the new fee is on screen. Ask the user to confirm it, and send it with a new `idempotencyKey`.
+It also does so when no answer came back (a timeout, a lost connection or a `5xx`), because the claim may have been accepted. Say so instead of showing a failure, and offer to check again with the same request: the service answers with the original claim. See [When no answer comes back](/core/pools/claim#when-no-answer-comes-back).
+
+When the fee changed (`409` / `64`, `isClaimFeeChangedError(claim.error)`), the claim is refused. The hook then refetches [`useListingConfig`](#uselistingconfig) too, and `claim.isPending` stays `true` until the new fee was read. Ask the user to confirm it, and send it with a new `idempotencyKey`.
 
 Like [`useWithdrawLp`](#usewithdrawlp) it takes the Bearer `accessToken` from [`useAuthenticateListing`](#useauthenticatelisting), and it is a mutation, so it stays inert until you call `mutate` / `mutateAsync`.
 
 ### Variables
 
-| Name                   | Type                    | Notes                                                                                                                              |
-| ---------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `accessToken`          | `string`                | **Required.** Bearer token from `useAuthenticateListing`. A bad or expired token yields a `401`.                                   |
-| `tokenContractAddress` | `string`                | **Required.** The pool's token contract address — EVM (`0x…`) or Solana (base58).                                                  |
-| `depositChain`         | `ListingDepositChainId` | **Required.** The pool's deposit chain — the market's `chainId` from the catalog.                                                  |
-| `accountAddress`       | `string`                | **Required.** The sub-account address that receives the claimed USDC.                                                              |
-| `amount`               | `bigint`                | **Required.** USDC to claim, raw 18-decimal integer. Cap at the pool's `claimableReward`; not below a reported `minimumClaimUsdc`. |
-| `expectedFee?`         | `bigint`                | The fee the user confirmed, from `useListingConfig`'s `claimFeeUsdc`. Send it whenever that is not `null`.                         |
-| `idempotencyKey?`      | `string`                | A UUID for this confirmation. Reuse it when you retry after a timeout. Send it together with `expectedFee`.                        |
-| `chainId?`             | `number`                | Which deployment's listing backend to write to. Defaults to the connected chain.                                                   |
+| Name                   | Type                    | Notes                                                                                                                                                           |
+| ---------------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `accessToken`          | `string`                | **Required.** Bearer token from `useAuthenticateListing`. A bad or expired token yields a `401`.                                                                |
+| `tokenContractAddress` | `string`                | **Required.** The pool's token contract address — EVM (`0x…`) or Solana (base58).                                                                               |
+| `depositChain`         | `ListingDepositChainId` | **Required.** The pool's deposit chain — the market's `chainId` from the catalog.                                                                               |
+| `accountAddress`       | `string`                | **Required.** The sub-account address that receives the claimed USDC.                                                                                           |
+| `amount`               | `bigint`                | **Required.** USDC to claim, raw 18-decimal integer. Cap at the pool's `claimableReward`. It can be [too small to claim](/core/pools/claim#too-small-to-claim). |
+| `expectedFee?`         | `bigint`                | The fee the user confirmed, from `useListingConfig`'s `claimFeeUsdc`. Send it whenever that is not `null`.                                                      |
+| `idempotencyKey?`      | `string`                | A UUID for this confirmation. A retry after a timeout sends it again with the same amount, account and fee. Send it together with `expectedFee`.                |
+| `chainId?`             | `number`                | Which deployment's listing backend to write to. Defaults to the connected chain.                                                                                |
 
 ### Return type
 
@@ -1142,8 +1149,8 @@ Like [`useWithdrawLp`](#usewithdrawlp) it takes the Bearer `accessToken` from [`
 <Callout type="info">
   **Enigma-only**, like the rest of Pools. `mutate` rejects with `LISTING_NOT_CONFIGURED` off a chain with no listing
   backend, and a bad or expired token comes back as a `CLAIM_PROFIT_FAILED` `401`. An amount above the pool's
-  `claimableReward`, below the [`minimumClaimUsdc`](#uselistingconfig) the service reports, or exceeding the per-day
-  claim cap, is rejected by the service, so check it client-side. Gate the entry point with
+  `claimableReward`, one that is [too small to claim](/core/pools/claim#too-small-to-claim), or one exceeding the
+  per-day claim cap, is rejected by the service, so check it client-side. Gate the entry point with
   [`useSupportsListingService`](#gate-the-feature-first), and re-run `useAuthenticateListing` on a `401`.
 </Callout>
 
@@ -1156,6 +1163,8 @@ const claim = useClaimProfit();
 const { data } = usePoolClaim({ accessToken, claimRequestId: claim.data?.claimRequestId ?? "" });
 const paid = data?.status === PoolClaimStatus.COMPLETED;
 ```
+
+`claim.data` stays when another wallet signs in. [Start the hooks over](#when-another-wallet-signs-in) then.
 
 It polls on its own: every 5 seconds while the claim is `processing`, every 60 seconds while it is `delayed` (manual review) or after a failed read, and not at all once it is `completed` or `failed`, or when no such claim exists (`404`). It stays off while `claimRequestId` is empty. When it first sees the claim settled, it invalidates `getClaimSummary`, `getUserProfit` and `getClaimHistory` once. See [the statuses](/core/pools/claim#following-the-claim).
 
@@ -1174,13 +1183,24 @@ const canClaim = (summary?.totalEligibleReward ?? 0n) > 0n;
 
 The totals cover every page; `count` is what a pager divides. A `422` or `404` (`error.status`) means the deployment does not offer Claim All, not that there is nothing to claim. The fields are listed under [`getClaimSummary`](/core/pools/claim-summary#returns).
 
-<Callout type="warning">
-  The query key does not name the user, so the next wallet would see the previous one's totals. Reset the signed-in reads
-  when the signed-in wallet changes: `queryClient.resetQueries({ queryKey: ["getClaimSummary"] })`. Do it in a `useEffect`
-  after the hooks that read them, not in the handler that changes the wallet: a reset reads again at once, with the token
-  the hooks have at that moment. The same goes for `getUserProfit`, `getClaimHistory` and the other reads that take an
-  `accessToken`.
-</Callout>
+### When another wallet signs in
+
+Start the claim hooks over. A mutation keeps its last answer, so `claimAll.data` and `claim.data` still name the previous wallet's claim, and a query key names the user only by `userAddress`:
+
+```tsx
+// A new wallet starts with new hooks.
+<ClaimRewards key={wallet} wallet={wallet} accessToken={accessToken} />;
+
+// In ClaimRewards. `wallet` is the one that signed in for this token, which can differ from the connected one.
+const { data: summary } = useClaimSummary({ accessToken, userAddress: wallet });
+```
+
+Pass `userAddress` to `useClaimAllOperation`, `usePoolClaim` and `useUserProfit` too. It is not sent to the service.
+
+- Instead of the `key`, you can call `claimAll.reset()` and `claim.reset()`.
+- Signed-in reads without `userAddress`, such as `useClaimHistory`, have to be reset: `queryClient.resetQueries({ queryKey: ["getClaimHistory"] })`. The same goes for `getClaimSummary`, `getClaimAllOperation`, `getPoolClaim` and `getUserProfit` if you do not pass it.
+
+Do either in a `useEffect` after the hooks, not in the handler that changes the wallet: a reset reads again at once, with the token the hooks have at that moment.
 
 ### Return type
 
@@ -1207,7 +1227,7 @@ function onConfirm() {
 
 Success means the request was **accepted** and resolves to a `PoolClaimAllOperation`, usually `processing`. Follow it with [`useClaimAllOperation`](#useclaimalloperation).
 
-On success the hook invalidates `getClaimSummary`, `getUserProfit` and `getClaimHistory`. It does the same when no answer came back (a timeout or a `5xx`), because the claim may have been accepted, and when the fee changed (`isClaimFeeChangedError(claimAll.error)`). It then refetches [`useListingConfig`](#uselistingconfig) too, so the new fee is on screen before the user confirms again. Read [Retrying safely](/core/pools/claim-all#retrying-safely) before you add a retry.
+On success the hook invalidates `getClaimSummary`, `getUserProfit` and `getClaimHistory`. It does the same when no answer came back (a timeout or a `5xx`), because the claim may have been accepted, and when the fee changed (`isClaimFeeChangedError(claimAll.error)`). It then refetches [`useListingConfig`](#uselistingconfig) too, and `claimAll.isPending` stays `true` until the new fee was read, so it is on screen before the user can confirm again. Read [Retrying safely](/core/pools/claim-all#retrying-safely) before you add a retry.
 
 ### Variables
 
@@ -1232,6 +1252,8 @@ Follow a Claim All to its outcome, pool by pool.
 const operationId = claimAll.data?.operationId ?? summary?.latestOperationId ?? "";
 const { data: operation } = useClaimAllOperation({ accessToken, operationId });
 ```
+
+`claimAll.data` stays when another wallet signs in. [Start the hooks over](#when-another-wallet-signs-in) then.
 
 An older operation can still be running behind the latest one. [Restoring a claim](/core/pools/claim-summary#restoring-a-claim) says how to find it.
 

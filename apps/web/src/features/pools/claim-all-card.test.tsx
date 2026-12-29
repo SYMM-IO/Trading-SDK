@@ -51,8 +51,11 @@ function summary(data: Partial<typeof SUMMARY> | undefined, rest: object = {}) {
   });
 }
 
-function operation(status: string, rest: object = {}) {
+/** Each answer is a second newer than the one before, unless `readAt` says otherwise. */
+let clock = 0;
+function operation(status: string, rest: object = {}, readAt = (clock += 1_000), error: object | null = null) {
   mocks.operation.mockReturnValue({
+    dataUpdatedAt: readAt,
     data: {
       operationId: "operation-1",
       status,
@@ -68,7 +71,7 @@ function operation(status: string, rest: object = {}) {
       items: [],
       ...rest,
     },
-    error: null,
+    error,
     isPlaceholderData: false,
   });
 }
@@ -253,6 +256,20 @@ describe("ClaimAllCard request", () => {
     expect(shown("claim-all-unavailable")).toBe(true);
     expect(shown("claim-all-submit")).toBe(false);
   });
+
+  it("keeps saying so while the summary is read again, until there is one", () => {
+    summary(undefined, { isError: true, error: { status: 422, kind: "api", message: "Unprocessable" } });
+    const view = render(<ClaimAllCard />);
+    summary(undefined, { isFetching: true });
+    view.rerender(<ClaimAllCard />);
+    expect(shown("claim-all-unavailable")).toBe(true);
+    expect(shown("claim-all-loading")).toBe(false);
+
+    summary({});
+    view.rerender(<ClaimAllCard />);
+    expect(shown("claim-all-unavailable")).toBe(false);
+    expect(shown("claim-all-submit")).toBe(true);
+  });
 });
 
 describe("ClaimAllCard result", () => {
@@ -299,6 +316,7 @@ describe("ClaimAllCard result", () => {
     const checkAgain = vi.fn();
     mocks.operation.mockReturnValue({
       data: undefined,
+      dataUpdatedAt: 0,
       error: { status: 404, kind: "api", message: "Claim not found" },
       refetch: checkAgain,
     });
@@ -313,7 +331,8 @@ describe("ClaimAllCard result", () => {
 
   it("reports the status of an earlier claim that cannot be read", () => {
     summary({ latestOperationId: "operation-1" });
-    mocks.operation.mockReturnValue({ data: undefined, error: { status: 503, kind: "api", message: "down" } });
+    const error = { status: 503, kind: "api", message: "down" };
+    mocks.operation.mockReturnValue({ data: undefined, dataUpdatedAt: 0, error });
     render(<ClaimAllCard />);
     expect(screen.getByTestId("claim-all-status-error").textContent).toContain("down");
   });
@@ -339,7 +358,7 @@ describe("ClaimAllCard result", () => {
     fireEvent.click(screen.getByRole("button", { name: /next page/i }));
 
     const error = { kind: "api", message: "down" };
-    mocks.operation.mockReturnValue({ data: undefined, error, isPlaceholderData: false, isFetching: false });
+    mocks.operation.mockReturnValue({ data: undefined, dataUpdatedAt: 0, error, isPlaceholderData: false });
     view.rerender(<ClaimAllCard />);
     expect(shown("claim-all-status-stale")).toBe(true);
     expect(shown("claim-all-completed")).toBe(true);
@@ -348,6 +367,24 @@ describe("ClaimAllCard result", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /previous page/i }));
     expect(mocks.operation).toHaveBeenLastCalledWith(expect.objectContaining({ start: 0 }));
+  });
+
+  it.each([
+    { name: "while it is read again", error: null },
+    { name: "when it cannot be read again", error: { kind: "api", message: "down" } },
+  ])("keeps the paid result on a page that was opened before, $name", ({ error }) => {
+    summary({ latestOperationId: "operation-1" });
+    operation("processing", { processing: 25, count: 25 });
+    const openedAt = clock;
+    const view = render(<ClaimAllCard />);
+    operation("completed", { succeeded: 25, count: 25 });
+    view.rerender(<ClaimAllCard />);
+
+    operation("processing", { processing: 25, count: 25 }, openedAt, error);
+    view.rerender(<ClaimAllCard />);
+    expect(shown("claim-all-completed")).toBe(true);
+    expect(shown("claim-all-processing")).toBe(false);
+    expect(shown("claim-all-status-stale")).toBe(error !== null);
   });
 
   it("does not say claimed when nothing was", () => {

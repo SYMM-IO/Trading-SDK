@@ -101,3 +101,17 @@ it.each([404, 422])("reads a %i as not offered here", (status) => {
   expect(shown("claim-summary-unavailable")).toBe(true);
   expect(shown("claim-summary-error")).toBe(false);
 });
+
+it("keeps saying so while the summary is read again, until there is one", () => {
+  answer(undefined, { status: 422, kind: "api", message: "Unprocessable" });
+  const view = render(<ClaimSummaryCard />);
+  answer(undefined);
+  view.rerender(<ClaimSummaryCard />);
+  expect(shown("claim-summary-unavailable")).toBe(true);
+  expect(shown("claim-summary-loading")).toBe(false);
+
+  answer(SUMMARY);
+  view.rerender(<ClaimSummaryCard />);
+  expect(shown("claim-summary-unavailable")).toBe(false);
+  expect(shown("claim-summary-eligible")).toBe(true);
+});

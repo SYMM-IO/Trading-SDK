@@ -21,6 +21,8 @@ export type GetClaimSummaryParameters = Compute<
      * `401`.
      */
     accessToken: string;
+    /** Optional authenticated wallet cache scope. Supply it consistently in all private read hooks; it is not sent to the endpoint. */
+    userAddress?: string;
     /** Row offset. @default 0 */
     start?: number;
     /** Page size, at most 100. @default 100 */

@@ -37,6 +37,9 @@ export type UseClaimAllOperationReturnType = UseQueryResult<GetClaimAllOperation
  * Report success only on `completed`, or for the paid pools on `partial`: `failed` and
  * `skipped` operations are settled too, and paid nothing.
  *
+ * When another wallet signs in, call `claimAll.reset()`, or give the component a `key` per wallet:
+ * a mutation keeps its last answer, so the example would go on with the previous wallet's claim.
+ *
  * @example
  * ```tsx
  * const claimAll = useClaimAllProfits();

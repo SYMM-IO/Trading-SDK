@@ -2,6 +2,7 @@ import type { Config } from "../../core/config";
 import type { Compute, ConfigKeyParameter } from "../../shared/types/properties";
 import type { QueryParameter, SymmioQueryOptions } from "../../shared/types/query";
 import { filterQueryOptions } from "../../shared/utils/query";
+import { shouldRetryClaimRead } from "../claim-poll-delay";
 import { getClaimSummary, type GetClaimSummaryParameters, type GetClaimSummaryReturnType } from "./get-claim-summary";
 
 /** Data resolved by the {@link getClaimSummaryQueryOptions} query. */
@@ -11,8 +12,8 @@ export type GetClaimSummaryData = GetClaimSummaryReturnType;
  * Build the TanStack Query key for {@link getClaimSummaryQueryOptions}.
  *
  * The bearer `accessToken` is dropped from the key: it is a credential, not a cache
- * dimension. The key therefore does not name the user, so clear or refetch it when the
- * signed-in wallet changes.
+ * dimension. Only `userAddress` names the user. Without it, reset the query when another
+ * wallet signs in.
  *
  * @param options - The action's parameters plus the resolved config key.
  * @returns A stable, hashable query key.
@@ -40,9 +41,18 @@ export type GetClaimSummaryQueryOptions = SymmioQueryOptions<
   GetClaimSummaryQueryKey
 >;
 
+/** A `404` says that the deployment has no claim summary. Asking again would not change that. */
+function shouldRetryClaimSummary(failureCount: number, error: Error): boolean {
+  return (error as { status?: unknown }).status !== 404 && shouldRetryClaimRead(failureCount, error);
+}
+
 /**
  * Build TanStack Query options for {@link getClaimSummary}. Disabled while
  * `accessToken` is empty.
+ *
+ * A read that got no usable answer (a lost connection, a `408` or a `5xx`) is tried again a few
+ * times, unless the service sent a `Retry-After`. A refusal is not, so a deployment without a
+ * claim summary (`422` or `404`) is known after one request. Pass `query.retry` to change this.
  *
  * @param config - The SDK config.
  * @param options - The action's parameters (including the required `accessToken`) and TanStack overrides.
@@ -71,5 +81,6 @@ export function getClaimSummaryQueryOptions(
         start: options.start,
         size: options.size,
       }),
+    retry: options.query?.retry ?? shouldRetryClaimSummary,
   };
 }

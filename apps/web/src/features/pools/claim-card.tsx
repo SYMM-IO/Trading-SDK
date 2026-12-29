@@ -9,6 +9,7 @@ import {
   useListingConfig,
   usePoolClaim,
   useUserProfit,
+  type ClaimProfitVariables,
 } from "@symmio/trading-react";
 import { Button } from "@symmio/ui/components/button";
 import { Spinner } from "@symmio/ui/components/spinner";
@@ -20,7 +21,10 @@ import { useSolverKindActive } from "../solvers/solver-target";
 import { formatListingRewardAmount } from "./format-listing-value";
 import { useListingAuth } from "./listing-auth-context";
 import { usePoolScope } from "./pool-scope";
-import { useClaimAttempt } from "./use-claim-attempt";
+import { isClaimUnanswered, useClaimAttempt } from "./use-claim-attempt";
+
+/** A payout is made in whole units of USDC, which has six decimals: the service rounds a claim down to them. */
+const USDC_UNIT = 10n ** 12n;
 
 /**
  * Claim — move the signed-in user's accrued LP rewards from one pool to a
@@ -34,7 +38,8 @@ import { useClaimAttempt } from "./use-claim-attempt";
  * so the user picks *which account* receives the USDC.
  *
  * An accepted claim is not a payout: the card says "submitted" and follows the claim with
- * {@link usePoolClaim} until the service reports it paid or failed.
+ * {@link usePoolClaim} until the service reports it paid or failed. A lost answer is not a refusal
+ * either: the card offers to send the same request again, which brings the original claim back.
  *
  * The bearer token comes from the shared {@link useListingAuth} session, so the
  * user signs in **once** and this card reuses it. Enigma-only: the listing
@@ -69,6 +74,9 @@ export function ClaimCard() {
     claim.variables.accessToken === accessToken &&
     claim.variables.tokenContractAddress === selectedContractAddress &&
     claim.variables.depositChain === depositChain;
+  /** The last request without an answer. It may have been accepted, and only the service can tell. */
+  const [unanswered, setUnanswered] = useState<ClaimProfitVariables | null>(null);
+  const isUnanswered = sentHere && claim.variables === unanswered;
   const receipt = sentHere ? claim.data : undefined;
   const claimError = sentHere ? claim.error : null;
 
@@ -77,8 +85,9 @@ export function ClaimCard() {
   const isRunning = status === PoolClaimStatus.PROCESSING || status === PoolClaimStatus.DELAYED;
 
   const accountValid = isAddress(accountAddress);
+  const tooSmall = tooSmallReason(claimableReward, config.data?.minimumClaimUsdc ?? null, claimFee);
   const formReady =
-    selectedContractAddress.length > 0 && depositChain !== undefined && claimableReward > 0n && accountValid;
+    selectedContractAddress.length > 0 && depositChain !== undefined && tooSmall === null && accountValid;
   const feeChanged = isClaimFeeChangedError(claimError);
   /**
    * A claim must confirm the current fee: wait until the config says whether there is one, and
@@ -96,31 +105,37 @@ export function ClaimCard() {
       return;
     }
     if (accessToken === null || depositChain === undefined || !accountValid) return;
-    // No invalidation here: useClaimProfit and usePoolClaim refresh the claim reads
-    // when the claim is accepted and when it settles.
-    claim.mutate(
-      {
-        accessToken,
-        tokenContractAddress: selectedContractAddress,
-        depositChain,
-        accountAddress,
-        amount: claimableReward,
-        // A service that reports no fee predates both fields.
-        ...(claimFee === null
-          ? {}
-          : {
-              expectedFee: claimFee,
-              idempotencyKey: attempt.keyFor(
-                selectedContractAddress,
-                depositChain,
-                accountAddress,
-                claimableReward,
-                claimFee,
-              ),
-            }),
+    send({
+      accessToken,
+      tokenContractAddress: selectedContractAddress,
+      depositChain,
+      accountAddress,
+      amount: claimableReward,
+      // A service that reports no fee predates both fields.
+      ...(claimFee === null
+        ? {}
+        : {
+            expectedFee: claimFee,
+            idempotencyKey: attempt.keyFor(
+              selectedContractAddress,
+              depositChain,
+              accountAddress,
+              claimableReward,
+              claimFee,
+            ),
+          }),
+    });
+  }
+
+  // No invalidation here: useClaimProfit and usePoolClaim refresh the claim reads
+  // when the claim is accepted and when it settles.
+  function send(request: ClaimProfitVariables) {
+    claim.mutate(request, {
+      onSettled: (_receipt, error) => {
+        if (attempt.settle(error)) setUnanswered(null);
+        else if (error && isClaimUnanswered(error)) setUnanswered(request);
       },
-      { onSettled: (_receipt, error) => attempt.settle(error) },
-    );
+    });
   }
 
   const claimableHint = !signedIn
@@ -129,7 +144,9 @@ export function ClaimCard() {
       ? "Pick a pool above to see your claimable rewards."
       : profit.isPending
         ? "Loading your claimable rewards…"
-        : `Claimable: ${claimableLabel} USDC`;
+        : profit.data === undefined
+          ? "Your claimable rewards could not be read."
+          : `Claimable: ${claimableLabel} USDC.${tooSmall === null ? "" : ` ${tooSmall}`}`;
 
   return (
     <MethodCard
@@ -182,6 +199,24 @@ export function ClaimCard() {
 
       {!enigmaActive ? (
         <ResultNote testId="claim-gate">Switch to Enigma (Arbitrum) to claim pool rewards.</ResultNote>
+      ) : isUnanswered ? (
+        <ResultWarning testId="claim-unanswered">
+          The service did not confirm this claim{claimError ? ` (${claimError.message})` : ""}, so it may have been
+          accepted.{" "}
+          {unanswered?.idempotencyKey ? (
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              disabled={claim.isPending}
+              onClick={() => send(unanswered)}
+            >
+              Check again
+            </Button>
+          ) : (
+            "Look for it in the claim history before you claim again."
+          )}
+        </ResultWarning>
       ) : isClaimInProgressError(claimError) ? (
         <ResultNote testId="claim-already-running">
           A claim for this pool is already running. The claim history shows its status.
@@ -196,7 +231,7 @@ export function ClaimCard() {
               Read the new fee
             </Button>
           ) : (
-            `The fee is now ${formatListingRewardAmount(claimFee)} USDC. Claim again to accept it.`
+            `The fee is now ${formatListingRewardAmount(claimFee)} USDC.${tooSmall === null ? " Claim again to accept it." : ""}`
           )}
         </ResultWarning>
       ) : claimError ? (
@@ -232,6 +267,19 @@ export function ClaimCard() {
       )}
     </MethodCard>
   );
+}
+
+/** Why the service would refuse to claim this reward, or `null` when it would not. */
+function tooSmallReason(reward: bigint, minimum: bigint | null, fee: bigint | null): string | null {
+  const payable = reward - (reward % USDC_UNIT);
+  if (payable === 0n) return "There is nothing to claim now.";
+  if (minimum !== null && payable < minimum) {
+    return `The minimum claim is ${formatListingRewardAmount(minimum)} USDC.`;
+  }
+  if (fee !== null && payable <= fee) {
+    return `The claim fee is ${formatListingRewardAmount(fee)} USDC, so nothing would be left.`;
+  }
+  return null;
 }
 
 interface ClaimOutcomeProps {

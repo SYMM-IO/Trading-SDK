@@ -57,7 +57,8 @@ Two inputs are required — the endpoint returns nothing without either.
     The LP balance valued in USDC. 18-decimal `bigint` (USD).
   </Property>
   <Property name="claimableReward" type="bigint">
-    Rewards the user can claim now, without the part a running claim holds. 18-decimal `bigint` (USD).
+    Rewards the user can claim now, without the part a running claim holds. 18-decimal `bigint` (USD). A small reward
+    can be [too small to claim](/core/pools/claim#too-small-to-claim).
   </Property>
   <Property name="claimedReward" type="bigint">
     Rewards already paid out. 18-decimal `bigint` (USD).

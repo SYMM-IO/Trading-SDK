@@ -31,9 +31,10 @@ export type UseClaimSummaryReturnType = UseQueryResult<GetClaimSummaryReturnType
  * {@link useClaimAllOperation}. The claim hooks refetch this read when a claim is accepted
  * and when it settles.
  *
- * The query key does not name the user. When another wallet signs in, clear the previous one's
- * rows yourself: `queryClient.resetQueries({ queryKey: ["getClaimSummary"] })`, in a `useEffect`
- * after this hook. A reset reads again at once, with the token the hook has at that moment.
+ * Pass `userAddress`, the wallet that signed in for this `accessToken`, to keep wallets apart in
+ * the cache. Without it, clear the previous wallet's rows yourself when another one signs in:
+ * `queryClient.resetQueries({ queryKey: ["getClaimSummary"] })`, in a `useEffect` after this hook.
+ * A reset reads again at once, with the token the hook has at that moment.
  *
  * A `422` or `404` means the deployment does not offer Claim All, not that there is
  * nothing to claim. Errors are normalized to {@link SymmioRequestError}.

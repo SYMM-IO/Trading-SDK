@@ -13,9 +13,9 @@ import { MethodCard } from "../inspector/method-card";
 import { useSolverKindActive } from "../solvers/solver-target";
 import { claimReasonLabel, ClaimStatusBadge } from "./claim-status-display";
 import { ABSENT, depositChainLabel, formatListingRewardAmount, formatListingRewardUsd } from "./format-listing-value";
-import { isClaimSummaryUnavailable } from "./is-claim-summary-unavailable";
 import { useListingAuth } from "./listing-auth-context";
 import { SignInNote } from "./sign-in-note";
+import { useClaimSummaryUnavailable } from "./use-claim-summary-unavailable";
 import { useServerPage } from "./use-server-page";
 
 const COLUMNS: DataTableColumn<PoolClaimSummaryItem>[] = [
@@ -112,6 +112,7 @@ function ClaimSummary({ accessToken }: Props) {
     /** Keep the current page on screen, dimmed, while the next one loads. */
     query: { placeholderData: (previous) => previous },
   });
+  const isUnavailable = useClaimSummaryUnavailable({ data, error });
 
   // Kept from the last page that was read, so a page that cannot be read leaves a way back.
   const [count, setCount] = useState(0);
@@ -129,10 +130,13 @@ function ClaimSummary({ accessToken }: Props) {
       />
     ) : null;
 
-  if (error) {
-    return isClaimSummaryUnavailable(error) ? (
+  if (isUnavailable) {
+    return (
       <ResultNote testId="claim-summary-unavailable">This deployment does not offer a claim summary yet.</ResultNote>
-    ) : (
+    );
+  }
+  if (error) {
+    return (
       <div className="flex flex-col gap-5">
         <ResultError kind={error.kind} message={error.message} testId="claim-summary-error" />
         {pagination}

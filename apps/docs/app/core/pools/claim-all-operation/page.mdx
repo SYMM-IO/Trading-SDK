@@ -44,6 +44,10 @@ Each pool has its own `PoolClaimAllItemStatus`: `PROCESSING`, `COMPLETED`, `FAIL
   <Property name="operationId" type="string" required>
     The operation's id.
   </Property>
+  <Property name="userAddress" type="string" optional>
+    The wallet that signed in for this `accessToken`. It keeps wallets apart in the query key and is not sent to the
+    service. Supply it to every private read that takes it.
+  </Property>
   <Property name="start" type="number" optional>
     Row offset into the pool results. Defaults to `0`.
   </Property>
@@ -84,7 +88,7 @@ useQuery(getClaimAllOperationQueryOptions(config, { accessToken, operationId }))
 - every 60 seconds when the claims left on the page are delayed, or after a failed read (later if the service sent a longer `Retry-After`);
 - not at all once the operation has settled, or when it does not exist (`404`).
 
-A failed read is not a failed claim: the last known result stays in `data`. A read that got no usable answer (a lost connection, a `404`, a `408` or a `5xx`) is first tried again a few times, unless the service sent a `Retry-After`. Pass `query.refetchInterval` to use your own cadence. The query is disabled while `accessToken` or `operationId` is empty.
+A failed read is not a failed claim: the last known result stays in `data`. A read that got no usable answer (a lost connection, a `404`, a `408` or a `5xx`) is first tried again a few times, unless the service sent a `Retry-After`. Pass `query.refetchInterval` to use your own cadence. The query is disabled while `accessToken` or `operationId` is empty. `getClaimAllOperationQueryKey` builds its key.
 
 ## Throws
 

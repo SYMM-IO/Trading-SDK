@@ -12,7 +12,8 @@ export type GetPoolClaimData = PoolClaim;
 
 /**
  * Build the TanStack Query key for {@link getPoolClaimQueryOptions}. The bearer
- * `accessToken` is dropped from the key: it is a credential, not a cache dimension.
+ * `accessToken` is dropped from the key: it is a credential, not a cache dimension. Only
+ * `userAddress` names the user.
  *
  * @param options - The action's parameters plus the resolved config key.
  * @returns A stable, hashable query key.

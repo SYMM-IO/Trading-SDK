@@ -12,6 +12,8 @@ export type GetClaimAllOperationParameters = Compute<
   ChainIdParameter & {
     /** Bearer token from `authenticateListing`; an operation is readable only by its owner. */
     accessToken: string;
+    /** Optional authenticated wallet cache scope. Supply it consistently in all private read hooks; it is not sent to the endpoint. */
+    userAddress?: string;
     /** The operation's id, from `claimAllProfits` or `getClaimSummary`'s `latestOperationId`. */
     operationId: string;
     /** Row offset into the pool results. @default 0 */

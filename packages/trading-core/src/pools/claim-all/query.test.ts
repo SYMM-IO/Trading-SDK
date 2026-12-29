@@ -58,6 +58,10 @@ describe("getClaimAllOperationQueryOptions", () => {
     const key = getClaimAllOperationQueryKey({ accessToken: "secret", operationId: "op", start: 100 });
 
     expect(key).toEqual(["getClaimAllOperation", { operationId: "op", start: 100 }]);
+    expect(getClaimAllOperationQueryKey({ accessToken: "secret", operationId: "op", userAddress: "0xA" })).toEqual([
+      "getClaimAllOperation",
+      { operationId: "op", userAddress: "0xA" },
+    ]);
   });
 
   it("reads the operation and the page it was asked for", async () => {

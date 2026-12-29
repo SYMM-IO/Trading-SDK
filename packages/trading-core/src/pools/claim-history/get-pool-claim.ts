@@ -8,7 +8,12 @@ import { getClaimProfitV2ClaimClaimRequestIdGet } from "../types/generated/listi
 import { toPoolClaim } from "./to-pool-claim";
 
 /** Identity and bearer token for a single accepted claim. */
-export type GetPoolClaimParameters = ChainIdParameter & { claimRequestId: string; accessToken: string };
+export type GetPoolClaimParameters = ChainIdParameter & {
+  claimRequestId: string;
+  accessToken: string;
+  /** Optional authenticated wallet cache scope. Supply it consistently in all private read hooks; it is not sent to the endpoint. */
+  userAddress?: string;
+};
 
 /**
  * Read one claim by its id, to follow it from `processing` to its outcome or to restore it

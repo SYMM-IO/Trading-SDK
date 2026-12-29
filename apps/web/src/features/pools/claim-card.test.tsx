@@ -12,10 +12,11 @@ const mocks = vi.hoisted(() => ({
   claim: vi.fn(),
   config: vi.fn(),
   poolClaim: vi.fn(),
+  reward: { claimable: 0n },
 }));
 
 vi.mock("@symmio/trading-react", () => ({
-  useUserProfit: () => ({ data: { claimableReward: 5n * 10n ** 18n }, isPending: false, error: null }),
+  useUserProfit: () => ({ data: { claimableReward: mocks.reward.claimable }, isPending: false, error: null }),
   useListingConfig: mocks.config,
   useClaimProfit: mocks.claim,
   usePoolClaim: mocks.poolClaim,
@@ -29,8 +30,11 @@ vi.mock("../inspector/method-card", () => ({
   MethodCard: ({ children }: { children: ReactNode }) => <section>{children}</section>,
 }));
 vi.mock("../inspector/subaccount-field", () => ({
-  SubAccountField: ({ value, onValueChange }: { value: string; onValueChange: (value: string) => void }) => (
-    <input data-testid="account" value={value} onChange={(event) => onValueChange(event.target.value)} />
+  SubAccountField: (props: { value: string; onValueChange: (value: string) => void; hint: string }) => (
+    <>
+      <input data-testid="account" value={props.value} onChange={(event) => props.onValueChange(event.target.value)} />
+      <p data-testid="hint">{props.hint}</p>
+    </>
   ),
 }));
 
@@ -55,9 +59,9 @@ function mutation(rest: object = {}) {
     ...rest,
   });
 }
-function config(claimFeeUsdc: bigint | null, rest: object = {}) {
+function config(claimFeeUsdc: bigint | null, rest: object = {}, minimumClaimUsdc: bigint | null = null) {
   mocks.config.mockReturnValue({
-    data: { claimFeeUsdc },
+    data: { claimFeeUsdc, minimumClaimUsdc },
     isPending: false,
     isFetching: false,
     isError: false,
@@ -76,6 +80,7 @@ const pickAccount = () => fireEvent.change(screen.getByTestId("account"), { targ
 beforeEach(() => {
   mocks.auth = { ...mocks.auth, accessToken: "token-a" };
   mocks.scope = { contractAddress: "0xPool", market: { chainId: 8453 } };
+  mocks.reward.claimable = 5n * UNIT;
   mutate = vi.fn();
   mutation();
   config(null);
@@ -117,6 +122,42 @@ describe("ClaimCard request", () => {
     render(<ClaimCard />);
     pickAccount();
     expect(submit().disabled).toBe(true);
+  });
+});
+
+describe("ClaimCard reward the service would refuse", () => {
+  const USDC_UNIT = 10n ** 12n;
+
+  it.each([
+    { name: "nothing", reward: 0n, fee: 0n, minimum: 0n, reason: "nothing to claim" },
+    { name: "a leftover below one unit of USDC", reward: USDC_UNIT - 1n, fee: 0n, minimum: 0n, reason: "nothing to" },
+    { name: "a leftover without a fee or a minimum", reward: 7n, fee: null, minimum: null, reason: "nothing to claim" },
+    {
+      name: "less than the minimum",
+      reward: 20n * UNIT - 1n,
+      fee: 0n,
+      minimum: 20n * UNIT,
+      reason: "minimum claim is 20",
+    },
+    { name: "no more than the fee", reward: UNIT + USDC_UNIT - 1n, fee: UNIT, minimum: 0n, reason: "claim fee is 1" },
+  ])("does not offer $name, and says why", ({ reward, fee, minimum, reason }) => {
+    mocks.reward.claimable = reward;
+    config(fee, {}, minimum);
+    render(<ClaimCard />);
+    pickAccount();
+    expect(submit().disabled).toBe(true);
+    expect(screen.getByTestId("hint").textContent).toContain(reason);
+  });
+
+  it.each([
+    { name: "exactly the minimum", reward: 20n * UNIT, fee: 0n, minimum: 20n * UNIT },
+    { name: "one unit of USDC more than the fee", reward: UNIT + USDC_UNIT, fee: UNIT, minimum: 0n },
+  ])("offers $name", ({ reward, fee, minimum }) => {
+    mocks.reward.claimable = reward;
+    config(fee, {}, minimum);
+    render(<ClaimCard />);
+    pickAccount();
+    expect(submit().disabled).toBe(false);
   });
 });
 
@@ -170,6 +211,75 @@ describe("ClaimCard retry", () => {
     expect(screen.getByTestId("claim-fee-changed").textContent).toContain("0.2 USDC");
     fireEvent.click(submit());
     expect(mutate.mock.calls[0]![0]).toMatchObject({ expectedFee: UNIT / 5n });
+  });
+});
+
+describe("ClaimCard lost answer", () => {
+  type Failure = { status?: number; code?: number; message: string };
+
+  /** The service's next answer: `null` accepts the claim. */
+  function answer(error: Failure | null) {
+    mutate.mockImplementation((variables, options) => {
+      mutation(error ? { variables, error: { kind: "api", ...error } } : { variables, data: RECEIPT });
+      options.onSettled(error ? undefined : RECEIPT, error);
+    });
+  }
+  const checkAgain = () => fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+
+  it.each([{ message: "Network Error" }, { status: 408, message: "Timeout" }, { status: 502, message: "Bad gateway" }])(
+    "repeats the same request after %o, and follows the claim it brings back",
+    (failure) => {
+      config(0n);
+      render(<ClaimCard />);
+      pickAccount();
+      answer(failure);
+      fireEvent.click(submit());
+      expect(screen.getByTestId("claim-unanswered").textContent).toContain(failure.message);
+      expect(shown("claim-error")).toBe(false);
+
+      // The accepted claim holds the reward by now, and new rewards came in.
+      mocks.reward.claimable = 2n * UNIT;
+      answer(null);
+      checkAgain();
+      expect(mutate.mock.calls[1]![0]).toEqual(mutate.mock.calls[0]![0]);
+      expect(shown("claim-unanswered")).toBe(false);
+      expect(shown("claim-submitted")).toBe(true);
+      expect(mocks.poolClaim).toHaveBeenLastCalledWith(expect.objectContaining({ claimRequestId: "claim-1" }));
+    },
+  );
+
+  it("still offers the check when the check itself hits a rate limit", () => {
+    config(0n);
+    const view = render(<ClaimCard />);
+    pickAccount();
+    answer({ message: "Network Error" });
+    fireEvent.click(submit());
+    answer({ status: 429, message: "Too many requests" });
+    checkAgain();
+    view.rerender(<ClaimCard />);
+    expect(screen.getByTestId("claim-unanswered").textContent).toContain("Too many requests");
+  });
+
+  it("shows the refusal once the service gave one", () => {
+    config(0n);
+    render(<ClaimCard />);
+    pickAccount();
+    answer({ message: "Network Error" });
+    fireEvent.click(submit());
+    answer({ status: 400, message: "Refused" });
+    checkAgain();
+    expect(shown("claim-unanswered")).toBe(false);
+    expect(screen.getByTestId("claim-error").textContent).toContain("Refused");
+  });
+
+  it("does not repeat a request the service could not recognize, and points at the history", () => {
+    config(null);
+    render(<ClaimCard />);
+    pickAccount();
+    answer({ message: "Network Error" });
+    fireEvent.click(submit());
+    expect(screen.getByTestId("claim-unanswered").textContent).toContain("claim history");
+    expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
   });
 });
 

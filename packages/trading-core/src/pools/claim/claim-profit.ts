@@ -12,9 +12,10 @@ import { toClaimResult } from "./to-claim-result";
  * Parameters for {@link claimProfit}.
  *
  * Pool listing is chain-level, so this takes only a `chainId`: the listing
- * backend is resolved from the chain. Every other field is required — the
- * endpoint is authed and the service needs the amount, the market, the deposit
- * chain, and the sub-account to credit.
+ * backend is resolved from the chain. The endpoint is authed and the service needs
+ * the amount, the market, the deposit chain, and the sub-account to credit.
+ * `expectedFee` and `idempotencyKey` are optional only because a service that reports
+ * no fee predates them.
  */
 export type ClaimProfitParameters = Compute<
   ChainIdParameter & {
@@ -44,9 +45,11 @@ export type ClaimProfitParameters = Compute<
     /**
      * USDC to claim, before the fee, as a raw integer at `LISTING_VALUE_DECIMALS` (18) — the same
      * scale `UserPoolProfit.claimableReward` is reported in. Must not exceed
-     * `UserPoolProfit.claimableReward`; the service rejects an over-claim. Where
-     * the service reports a claim minimum (`ListingConfig.minimumClaimUsdc`), it
-     * also rejects an amount below it.
+     * `UserPoolProfit.claimableReward`; the service rejects an over-claim.
+     *
+     * The service rounds the amount down to six decimals, the units of USDC. It refuses the
+     * claim when the result is zero, below `ListingConfig.minimumClaimUsdc`, or not above
+     * `ListingConfig.claimFeeUsdc`. Check this before you offer the claim.
      */
     amount: bigint;
     /**
@@ -57,10 +60,11 @@ export type ClaimProfitParameters = Compute<
      */
     expectedFee?: bigint;
     /**
-     * A UUID that identifies this one user confirmation. Send the same one when you
-     * retry after a timeout or a lost response: the service then answers with the
-     * original claim instead of a new one. Omit it on a service that reports no
-     * `claimFeeUsdc`: it predates this field.
+     * A UUID that identifies this one user confirmation. Send the same one, with the same
+     * amount, account and fee, when you retry after a timeout or a lost response: the service
+     * then answers with the original claim instead of a new one. With other values it refuses
+     * the request (`409` / `65`). Omit it on a service that reports no `claimFeeUsdc`: it
+     * predates this field.
      */
     idempotencyKey?: string;
   }

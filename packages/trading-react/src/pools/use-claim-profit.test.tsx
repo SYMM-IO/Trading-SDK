@@ -1,4 +1,5 @@
 import { ListingDepositChainId, PoolClaimStatus, SymmApiError } from "@symmio/trading-core";
+import { useQuery } from "@tanstack/react-query";
 import { act, waitFor } from "@testing-library/react";
 import { arbitrum, base } from "viem/chains";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -109,6 +110,28 @@ describe("useClaimProfit", () => {
 
   it("reads the fee again too when it changed (409 / 64), so the new one can be confirmed", async () => {
     expect(await settle(vi.fn().mockRejectedValue(refusal(64)))).toEqual([["getListingConfig"], ...REFRESHED]);
+  });
+
+  it("stays pending until the new fee was read, so the old one cannot be confirmed again", async () => {
+    const { config } = createMockSymmioConfig();
+    mockMutationFn(vi.fn().mockRejectedValue(refusal(64)));
+    let fee = "old";
+    const shownOnceRefused: unknown[] = [];
+    const { result } = renderHookWithProviders(() => {
+      const claim = useClaimProfit({ config });
+      const { data: shown } = useQuery({
+        queryKey: ["getListingConfig"],
+        queryFn: () => new Promise((resolve) => setTimeout(() => resolve(fee), 20)),
+      });
+      if (claim.isError) shownOnceRefused.push(shown);
+      return { claim, shown };
+    });
+    await waitFor(() => expect(result.current.shown).toBe("old"));
+
+    fee = "new";
+    act(() => result.current.claim.mutate(VARIABLES));
+    await waitFor(() => expect(result.current.claim.isError).toBe(true));
+    expect(shownOnceRefused[0]).toBe("new");
   });
 
   it("refreshes nothing on any other refusal", async () => {

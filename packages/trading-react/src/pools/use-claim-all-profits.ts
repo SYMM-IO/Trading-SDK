@@ -53,7 +53,8 @@ export type UseClaimAllProfitsReturnType = UseMutationResult<
  * ({@link invalidateClaimReads}). It does the same when no answer came back (a timeout or a
  * `5xx`), because the claim may have been accepted, and when the service refuses the claim
  * because the fee changed ({@link isClaimFeeChangedError}). It then refreshes
- * {@link useListingConfig} too, so the new fee is on screen before the user confirms again.
+ * {@link useListingConfig} too, and the claim stays pending until the new fee was read, so it is
+ * on screen before the user can confirm again.
  *
  * Pools is **chain-level** — `mutate` / `mutateAsync` reject with a normalized
  * {@link SymmioRequestError} (`LISTING_NOT_CONFIGURED`) on a chain with no listing
@@ -93,10 +94,16 @@ export function useClaimAllProfits(parameters: UseClaimAllProfitsParameters = {}
     },
     // The rewards are reserved as soon as the claim is accepted.
     onSuccess: () => void invalidateClaimReads(queryClient),
-    onError: (error) => {
-      const feeChanged = isClaimFeeChangedError(error);
-      if (feeChanged) void queryClient.invalidateQueries({ queryKey: ["getListingConfig"] });
-      if (feeChanged || isClaimOutcomeUnknown(error)) void invalidateClaimReads(queryClient);
+    onError: async (error) => {
+      if (isClaimFeeChangedError(error)) {
+        // Awaited, so the claim stays pending until the new fee is there to confirm.
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["getListingConfig"] }),
+          invalidateClaimReads(queryClient),
+        ]);
+      } else if (isClaimOutcomeUnknown(error)) {
+        void invalidateClaimReads(queryClient);
+      }
     },
   }) as UseClaimAllProfitsReturnType;
 }
