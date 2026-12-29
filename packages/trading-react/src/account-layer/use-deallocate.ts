@@ -18,6 +18,7 @@ import type { SymmioRequestError } from "../errors/symmio-request-error";
 import { useSymmioChainId } from "../provider/use-symmio-chain-id";
 import { useSymmioConfig } from "../provider/use-symmio-config";
 import { resolveWriteResult, type AutomaticTimelockWriteParameters, type WriteResult } from "../transactions";
+import { shouldRefreshWriteReads } from "../transactions/should-refresh-write-reads";
 import { predicateMatch } from "../utils";
 import { useAutomaticTimelock } from "./use-automatic-timelock";
 
@@ -110,7 +111,8 @@ export function useDeallocate(parameters: UseDeallocateParameters = {}): UseDeal
         throw authorization ? normalizeProtectedWriteError(err, authorization) : normalizeSymmError(err);
       }
     },
-    onSuccess: (_result, variables) => {
+    onSettled: (_result, error, variables) => {
+      if (!shouldRefreshWriteReads(error)) return;
       const partial = { account: variables.account };
       void queryClient.invalidateQueries({ predicate: predicateMatch(getAccountBalanceInfoQueryKey, partial) });
       void queryClient.invalidateQueries({ predicate: predicateMatch(getAccountBalanceOfQueryKey, partial) });

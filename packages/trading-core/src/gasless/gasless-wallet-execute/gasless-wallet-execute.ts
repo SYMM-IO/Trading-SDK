@@ -283,6 +283,12 @@ export async function gaslessWalletExecute(
   }
 
   return withGaslessNonceLock(config, streamKey, async () => {
+    // A concurrent attempt may have been accepted while this one queued.
+    if (callerOwnedKey) {
+      const earlier = getGaslessPendingAcceptance(config, [streamKey], idempotencyKey);
+      if (earlier) return earlier;
+    }
+
     const [wallet, currentNonce] = await Promise.all([
       getGaslessWalletAddress(config, { chainId, owner, walletId }),
       readGaslessStreamNonce(

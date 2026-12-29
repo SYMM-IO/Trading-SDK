@@ -290,6 +290,7 @@ function CreateSubaccountInline({ owner, onCreated }: { owner: Address; onCreate
         <ResultError
           testId="subaccount-step-create-error"
           kind={mutation.error.kind}
+          code={mutation.error.code}
           message={mutation.error.message}
         />
       ) : null}

@@ -1,17 +1,28 @@
-import { createConfig, GaslessRequestStatus, type GaslessRequest } from "@symmio/trading-core";
+import { createConfig, GaslessRequestStatus, type GaslessRequest, type GaslessService } from "@symmio/trading-core";
 import { waitFor } from "@testing-library/react";
 import type { PublicClient } from "viem";
 import { arbitrum } from "viem/chains";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { renderHookWithProviders } from "../test/test-utils";
+import { createTestQueryClient, renderHookWithProviders } from "../test/test-utils";
 import { useGaslessRequest } from "./use-gasless-request";
 
 const watchGaslessRequest = vi.hoisted(() => vi.fn());
 const supportsGaslessStatusStream = vi.hoisted(() => vi.fn());
+const invalidateAccountBalances = vi.hoisted(() => vi.fn());
+vi.mock("../utils/invalidate-account-balances", () => ({ invalidateAccountBalances }));
 
 vi.mock("@symmio/trading-core", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@symmio/trading-core")>();
-  return { ...actual, watchGaslessRequest, supportsGaslessStatusStream };
+  return {
+    ...actual,
+    watchGaslessRequest,
+    supportsGaslessStatusStream,
+    getGaslessRequestQueryOptions: (...args: Parameters<typeof actual.getGaslessRequestQueryOptions>) => ({
+      ...actual.getGaslessRequestQueryOptions(...args),
+      // Keep the first poll in flight until the test stream delivers a snapshot and cancels it.
+      queryFn: () => new Promise<never>(() => {}),
+    }),
+  };
 });
 
 const GASLESS_LAYER = "0x000000000000000000000000000000000000ea51" as const;
@@ -84,6 +95,47 @@ function captureStream() {
 describe("useGaslessRequest with the status stream", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it("keeps a successful stream result and accepts a missing hash from an older snapshot", async () => {
+    supportsGaslessStatusStream.mockReturnValue(true);
+    const stream = captureStream();
+    const config = buildConfig();
+    const { result } = renderHookWithProviders(() => useGaslessRequest({ config, requestId: REQUEST_ID }));
+    await waitFor(() => expect(watchGaslessRequest).toHaveBeenCalled());
+    const success = { ...record(GaslessRequestStatus.SUCCEEDED), updatedAt: "2026-09-18T00:00:02Z" };
+    stream.emit(success);
+    await waitFor(() => expect(result.current.data?.status).toBe("succeeded"));
+    stream.emit({ ...success, txHash: "0xabc", updatedAt: "2026-09-18T00:00:01Z" });
+    await waitFor(() => expect(result.current.data?.txHash).toBe("0xabc"));
+    expect(invalidateAccountBalances).toHaveBeenCalledTimes(1);
+  });
+
+  it("refreshes both services when their request IDs coincide", async () => {
+    supportsGaslessStatusStream.mockReturnValue(true);
+    const stream = captureStream();
+    const config = buildConfig();
+    const { result, rerender } = renderHookWithProviders(
+      (service: GaslessService) => useGaslessRequest({ config, service, requestId: REQUEST_ID }),
+      { initialProps: "operations" as GaslessService, queryClient: createTestQueryClient() },
+    );
+    await waitFor(() => expect(watchGaslessRequest).toHaveBeenCalledTimes(1));
+    stream.emit(record(GaslessRequestStatus.SUCCEEDED));
+    await waitFor(() => expect(invalidateAccountBalances).toHaveBeenCalledTimes(1));
+    rerender("deposits");
+    await waitFor(() => expect(watchGaslessRequest).toHaveBeenCalledTimes(2));
+    stream.emit({
+      ...record(GaslessRequestStatus.SUCCEEDED),
+      service: "deposits",
+      depositAddress: null,
+      walletId: 0n,
+      accountName: null,
+      amountRaw: null,
+      feeRaw: null,
+      creditedRaw: null,
+    });
+    await waitFor(() => expect(result.current.data?.service).toBe("deposits"));
+    expect(invalidateAccountBalances).toHaveBeenCalledTimes(2);
   });
 
   it("renders records the stream delivered and reports the stream live", async () => {

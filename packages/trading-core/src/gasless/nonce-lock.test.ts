@@ -19,6 +19,7 @@ import {
   withGaslessNonceLock,
   withGaslessNonceLocks,
 } from "./nonce-lock";
+import { recordGaslessTerminal } from "./pending-nonces";
 import { GASLESS_TEST_CHAIN, gaslessTestConfig } from "./test/config";
 import { operationRequestFixture } from "./test/records";
 import { requireGaslessRequestId } from "./to-gasless-submit-receipt";
@@ -376,7 +377,9 @@ describe("gasless pending-nonce guard", () => {
     await expect(readGaslessStreamNonce(config, STREAM, async () => 5n)).resolves.toBe(6n);
 
     await submitAccepted(config, { signedNonce: 7n, deadline: deadlineIn(600), requestId: "req-2" });
-    waitForGaslessRequest.mockResolvedValueOnce(operationRequestFixture({ status: GaslessRequestStatus.REJECTED }));
+    waitForGaslessRequest.mockResolvedValueOnce(
+      operationRequestFixture({ requestId: "req-2", status: GaslessRequestStatus.REJECTED }),
+    );
 
     /** Request 2 consumed nothing, so 7 is free again — and 6 is still spent. */
     await expect(readGaslessStreamNonce(config, STREAM, async () => 5n)).resolves.toBe(6n);
@@ -403,6 +406,42 @@ describe("gasless pending-nonce guard", () => {
 
     await expect(readGaslessStreamNonce(config, STREAM, async () => 6n)).resolves.toBe(6n);
     expect(waitForGaslessRequest).not.toHaveBeenCalled();
+  });
+
+  it("keeps an observed SDK-keyed success as a floor when the next RPC already sees its nonce", async () => {
+    const { config } = gaslessTestConfig();
+    await submitAccepted(config, { signedNonce: 6n, deadline: deadlineIn(600) });
+    recordGaslessTerminal(
+      config,
+      GASLESS_TEST_CHAIN,
+      operationRequestFixture({ status: GaslessRequestStatus.SUCCEEDED }),
+    );
+
+    await expect(readGaslessStreamNonce(config, STREAM, async () => 6n)).resolves.toBe(6n);
+    // The next prompt was cancelled and a different node is behind.
+    await expect(readGaslessStreamNonce(config, STREAM, async () => 5n)).resolves.toBe(6n);
+  });
+
+  it("prevents a late sibling of a failed batch read from clearing the next accepted signature", async () => {
+    const { config } = gaslessTestConfig();
+    await submitAccepted(config, { signedNonce: 6n, deadline: deadlineIn(600) });
+    const slowRead = deferred<ReturnType<typeof operationRequestFixture>>();
+    waitForGaslessRequest.mockReturnValueOnce(slowRead.promise);
+    const abandoned = readGaslessStreamNonce(config, STREAM, async () => 5n);
+    await flush();
+    expect(waitForGaslessRequest).toHaveBeenCalledOnce();
+
+    // A parallel RPC rejected and released the lock while the first status read was in flight.
+    recordGaslessTerminal(
+      config,
+      GASLESS_TEST_CHAIN,
+      operationRequestFixture({ status: GaslessRequestStatus.SUCCEEDED }),
+    );
+    await readGaslessStreamNonce(config, STREAM, async () => 6n);
+    await submitAccepted(config, { signedNonce: 7n, deadline: deadlineIn(600), requestId: "req-2", callerKey: "new" });
+    slowRead.resolve(operationRequestFixture({ status: GaslessRequestStatus.SUCCEEDED }));
+    await abandoned;
+    expect(getGaslessPendingAcceptance(config, [STREAM], "new")?.requestId).toBe("req-2");
   });
 
   it("frees the stream once the signed deadline has passed", async () => {
@@ -597,7 +636,9 @@ describe("gasless pending-nonce guard", () => {
     const { config } = gaslessTestConfig();
     /** The retry signed nonce 7, but the service answered with the earlier request under the key, which used 6. */
     await submitAccepted(config, { signedNonce: 7n, deadline: deadlineIn(600), callerKey: "action-1" });
-    waitForGaslessRequest.mockResolvedValue(operationRequestFixture({ status: GaslessRequestStatus.SUCCEEDED }));
+    waitForGaslessRequest.mockResolvedValue(
+      operationRequestFixture({ status: GaslessRequestStatus.SUCCEEDED, txHash: "0xabc" }),
+    );
 
     /** The stream re-reads the chain instead of assuming 7 was consumed. */
     await expect(readGaslessStreamNonce(config, STREAM, async () => 6n)).resolves.toBe(6n);
@@ -616,6 +657,24 @@ describe("gasless pending-nonce guard", () => {
 
   describe("after a caller-keyed success", () => {
     const SUCCESS_TX = `0x${"ab".repeat(32)}` as const;
+
+    it("keeps a successful keyed request past expiry while the RPC nonce is stale and its hash is missing", async () => {
+      vi.useFakeTimers();
+      const { config, getTransactionReceipt } = gaslessTestConfig();
+      await submitAccepted(config, { signedNonce: 7n, deadline: deadlineIn(60), callerKey: "action-1" });
+      waitForGaslessRequest
+        .mockResolvedValueOnce(operationRequestFixture({ status: GaslessRequestStatus.SUCCEEDED }))
+        .mockResolvedValueOnce(operationRequestFixture({ status: GaslessRequestStatus.FAILED }))
+        .mockResolvedValueOnce(operationRequestFixture({ status: GaslessRequestStatus.SUCCEEDED, txHash: SUCCESS_TX }));
+      const next = () => readGaslessStreamNonce(config, STREAM, async () => 6n, "action-2");
+      await expect(next()).rejects.toMatchObject({ code: "GASLESS_NONCE_STREAM_BUSY" });
+      vi.advanceTimersByTime(61_000);
+      await expect(next()).rejects.toMatchObject({ code: "GASLESS_NONCE_STREAM_BUSY" });
+      expect(getGaslessPendingAcceptance(config, [STREAM], "action-1")?.status).toBe("succeeded");
+      expect(getTransactionReceipt).not.toHaveBeenCalled();
+      await expect(next()).resolves.toBe(6n);
+      expect(getTransactionReceipt).toHaveBeenCalledWith({ hash: SUCCESS_TX });
+    });
 
     it("waits for this RPC to see the transaction before another action reads the nonce", async () => {
       vi.useFakeTimers();

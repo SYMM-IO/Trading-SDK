@@ -15,6 +15,7 @@ import type { SymmioRequestError } from "../errors/symmio-request-error";
 import { useSymmioChainId } from "../provider/use-symmio-chain-id";
 import { useSymmioConfig } from "../provider/use-symmio-config";
 import { resolveWriteResult, type AutomaticTimelockWriteParameters, type WriteResult } from "../transactions";
+import { shouldRefreshWriteReads } from "../transactions/should-refresh-write-reads";
 import { predicateMatch } from "../utils";
 import { useAutomaticTimelock } from "./use-automatic-timelock";
 
@@ -88,7 +89,8 @@ export function useDeleteSubAccount(parameters: UseDeleteSubAccountParameters = 
         throw authorization ? normalizeProtectedWriteError(err, authorization) : normalizeSymmError(err);
       }
     },
-    onSuccess: () => {
+    onSettled: (_result, error) => {
+      if (!shouldRefreshWriteReads(error)) return;
       const partial = address ? { user: address } : undefined;
       void queryClient.invalidateQueries({ predicate: predicateMatch(getUserSubAccountsQueryKey, partial) });
       void queryClient.invalidateQueries({ predicate: predicateMatch(getUserSubAccountsAddressesQueryKey, partial) });

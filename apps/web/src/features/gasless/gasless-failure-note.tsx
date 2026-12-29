@@ -107,6 +107,9 @@ interface Props {
 export function GaslessFailureNote({ error, headline, label, children, testId }: Props) {
   const reason = classifyGaslessFailure(error);
   const request = error instanceof SymmioRequestError ? error : null;
+  if (request?.code === "GASLESS_SUCCEEDED_WITHOUT_TX") {
+    return <ResultError code={request.code} testId={testId} message={request.message} />;
+  }
   const unclassified = reason === "unknown";
   const diagnostics = {
     reason,

@@ -228,6 +228,12 @@ export async function transferBetweenSubAccounts(
    * uPnL signature and approvals are fetched inside them, right before signing.
    */
   return withGaslessNonceLocks(config, [sourceKey, targetKey], async () => {
+    // A concurrent attempt may have been accepted while this one queued.
+    if (sameKey !== undefined) {
+      const earlier = getGaslessPendingAcceptance(config, [sourceKey, targetKey], sameKey);
+      if (earlier) return earlier;
+    }
+
     const [sourceNonce, targetNonce] = await Promise.all([
       readGaslessStreamNonce(
         config,

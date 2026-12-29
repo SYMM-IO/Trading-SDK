@@ -254,6 +254,12 @@ export async function relayGaslessBatch(
    * next caller waits for them lazily instead of signing them again.
    */
   return withGaslessNonceLocks(config, streamKeys, async () => {
+    // A concurrent attempt may have been accepted while this one queued.
+    if (sameKey !== undefined) {
+      const earlier = getGaslessPendingAcceptance(config, streamKeys, sameKey);
+      if (earlier) return earlier;
+    }
+
     const [instantNonce, walletTargets, walletNonces] = await Promise.all([
       instantKey === null
         ? 0n

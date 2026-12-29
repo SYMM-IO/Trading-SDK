@@ -55,7 +55,7 @@ export interface GaslessRelayParameters extends ConfigParameter {
    * request id that never left memory is unrecoverable: a reload, a crash or a
    * closed tab loses the only handle on a workflow that keeps running and will
    * spend the user's collateral. Persist `{ service, protocolInstance,
-   * requestId, owner, walletIds, idempotencyKey }` here, not in `onSuccess`,
+   * requestId, status, owner, walletIds, idempotencyKey }` here, not in `onSuccess`,
    * which does not run until the relay has landed — or never, if the wait
    * times out.
    *
@@ -74,7 +74,7 @@ export interface GaslessRelayParameters extends ConfigParameter {
  * holding "queued" on a result that means success.
  */
 export interface GaslessRelayResult<accepted> {
-  /** The `202` acceptance. Its `status` is never success. */
+  /** The acceptance. A replay of a completed request can already report `succeeded`. */
   accepted: accepted;
   /** The confirmation. Absent only when `confirmation: "none"`. */
   confirmed?: GaslessConfirmedRequest;
@@ -89,13 +89,12 @@ export interface GaslessRelayResult<accepted> {
  */
 export interface GaslessRelayProgress {
   /**
-   * Coarse phase, suitable for driving a label or a spinner.
+   * Coarse phase, suitable for driving a label or a spinner. A `confirmed`
+   * request can still need a hash lookup by ID when a replay reports success.
    *
-   * `"unconfirmed"` is the one that needs a deliberate UI: the wait ran out of
-   * budget, so the relay's outcome is **unknown**, not failed. The request is
-   * still running server-side — show the request id and keep watching it (the
-   * mutation itself still rejects, because it cannot report a result it does not
-   * have). Never re-run the intent through the wallet from this phase.
+   * `"unconfirmed"` means the wait timed out or the status could not be verified.
+   * Keep the request ID and follow it. The mutation rejects without a result.
+   * Never re-run the intent through the wallet from this phase.
    */
   phase: "idle" | "submitting" | "queued" | "submitted" | "awaiting-receipt" | "confirmed" | "unconfirmed" | "error";
   /** Present from acceptance onward — persist it; a lost id is unrecoverable. */

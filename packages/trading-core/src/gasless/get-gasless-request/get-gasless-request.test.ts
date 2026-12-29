@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SymmApiError } from "../../shared/errors/symm-error";
+import { confirmGaslessRequest } from "../confirm-gasless-request/confirm-gasless-request";
+import { readGaslessStreamNonce, submitOnGaslessNonceStream } from "../nonce-lock";
 import { GASLESS_TEST_CHAIN, TEST_GASLESS, gaslessTestConfig } from "../test/config";
 import { GaslessRequestStatus } from "../types";
 
@@ -14,9 +16,89 @@ import { getGaslessRequest } from "./get-gasless-request";
 
 const HEADERS = { "x-gaslessq-protocol-instance": TEST_GASLESS.protocolInstance };
 
+async function acceptedRequest(status: GaslessRequestStatus) {
+  const { config } = gaslessTestConfig();
+  await submitOnGaslessNonceStream(
+    config,
+    "stream",
+    {
+      signedNonce: 6n,
+      deadline: BigInt(Math.floor(Date.now() / 1000) + 600),
+      chainId: GASLESS_TEST_CHAIN,
+      service: "operations",
+      idempotencyKey: "key-1",
+      callerOwnedKey: true,
+    },
+    async () => ({
+      requestId: "req-1",
+      status,
+      idempotencyKey: "key-1",
+      protocolInstance: null,
+      owner: TEST_GASLESS.gaslessLayerAddress,
+      walletIds: [0n],
+      paidFee: null,
+      remainingFeeAllowance: null,
+    }),
+    () => true,
+  );
+  return config;
+}
+
 describe("getGaslessRequest", () => {
   beforeEach(() => {
     get.mockReset();
+  });
+
+  it("uses a matching standalone failed status immediately on the next action", async () => {
+    const config = await acceptedRequest(GaslessRequestStatus.QUEUED);
+    get.mockResolvedValue({ headers: HEADERS, data: { id: "req-1", status: "failed" } });
+    await getGaslessRequest(config, { chainId: GASLESS_TEST_CHAIN, requestId: "req-1" });
+    await expect(readGaslessStreamNonce(config, "stream", async () => 5n, "key-2")).resolves.toBe(5n);
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a successful acceptance on a contradictory confirmation, then reads its hash", async () => {
+    const config = await acceptedRequest(GaslessRequestStatus.SUCCEEDED);
+    const onUpdate = vi.fn();
+    const parameters = { chainId: GASLESS_TEST_CHAIN, requestId: "req-1", onUpdate, timeoutMs: 1 };
+    get
+      .mockResolvedValueOnce({ headers: HEADERS, data: { id: "req-1", status: "failed" } })
+      .mockResolvedValueOnce({ headers: HEADERS, data: { id: "req-1", status: "succeeded", tx_hash: "0xabc" } });
+    await expect(confirmGaslessRequest(config, parameters)).rejects.toMatchObject({
+      code: "GASLESS_SUCCEEDED_WITHOUT_TX",
+      responseData: { request_id: "req-1", status: "succeeded" },
+    });
+    expect(onUpdate).not.toHaveBeenCalled();
+    await expect(confirmGaslessRequest(config, parameters)).resolves.toMatchObject({ txHash: "0xabc" });
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+    expect(get).toHaveBeenCalledTimes(2);
+  });
+
+  it("reuses a successful final hash for confirmation even if the next read is stale", async () => {
+    const { config } = gaslessTestConfig();
+    const parameters = { chainId: GASLESS_TEST_CHAIN, requestId: "req-1" };
+    get
+      .mockResolvedValueOnce({ headers: HEADERS, data: { id: "req-1", status: "succeeded", tx_hash: "0xabc" } })
+      .mockResolvedValueOnce({ headers: HEADERS, data: { id: "req-1", status: "failed" } });
+    await getGaslessRequest(config, parameters);
+    const onUpdate = vi.fn();
+    await expect(confirmGaslessRequest(config, { ...parameters, onUpdate })).resolves.toMatchObject({
+      txHash: "0xabc",
+    });
+    expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({ status: "succeeded", txHash: "0xabc" }));
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { id: "other", status: "failed" },
+    { status: "succeeded", tx_hash: "0xabc" },
+    { request_id: "req-1", deposit_address: "0xvault", status: "succeeded" },
+  ])("rejects a status outside the requested service and ID: %j", async (data) => {
+    const { config } = gaslessTestConfig();
+    get.mockResolvedValue({ headers: HEADERS, data });
+    await expect(getGaslessRequest(config, { chainId: GASLESS_TEST_CHAIN, requestId: "req-1" })).rejects.toMatchObject({
+      code: "GASLESS_STATUS_FETCH_FAILED",
+    });
   });
 
   it("fetches the operations record and normalizes it", async () => {

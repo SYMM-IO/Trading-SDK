@@ -80,7 +80,7 @@ describe("relayGrantDelegation", () => {
       vi.useRealTimers();
     });
 
-    it("sends the key, and answers a same-key retry with the accepted receipt instead of a second prompt", async () => {
+    it("shares the acceptance across concurrent and later retries with the same grant key", async () => {
       const { config, readContract, signTypedData } = gaslessWriteTestConfig();
       readContract.mockResolvedValue(2n);
       post.mockResolvedValue({
@@ -88,8 +88,10 @@ describe("relayGrantDelegation", () => {
         data: { request_id: "req-d1", status: "queued", paid_fee: "0", remaining_fee_allowance: "0" },
       });
 
-      const first = await relayGrantDelegation(config, { ...GRANT, idempotencyKey: "grant-1" });
-      const retry = await relayGrantDelegation(config, { ...GRANT, idempotencyKey: "grant-1" });
+      const send = () => relayGrantDelegation(config, { ...GRANT, idempotencyKey: "grant-1" });
+      const [first, concurrent] = await Promise.all([send(), send()]);
+      const retry = await send();
+      expect(concurrent).toEqual(first);
 
       expect((post.mock.calls[0]?.[1] as { idempotencyKey: string }).idempotencyKey).toBe("grant-1");
       expect(retry).toEqual(first);

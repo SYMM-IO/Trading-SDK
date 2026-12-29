@@ -136,6 +136,12 @@ export async function relayGrantDelegation(
   });
 
   return withGaslessNonceLock(config, streamKey, async () => {
+    // A concurrent attempt may have been accepted while this one queued.
+    if (callerOwnedKey) {
+      const earlier = getGaslessPendingAcceptance(config, [streamKey], idempotencyKey);
+      if (earlier) return earlier;
+    }
+
     const currentNonce = await readGaslessStreamNonce(
       config,
       streamKey,

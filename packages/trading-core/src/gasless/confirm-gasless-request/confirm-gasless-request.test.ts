@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SymmioSupportedChainId } from "../../core/chains";
 import type { GaslessExecutionConfig } from "../../core/chains/types";
 import { createConfig, type Config } from "../../core/config";
-import { SymmApiError, SymmError } from "../../shared/errors/symm-error";
+import { SymmApiError } from "../../shared/errors/symm-error";
 import { TEST_GASLESS } from "../test/config";
 import { operationRequestFixture } from "../test/records";
 import { GaslessRequestStatus, type GaslessRequest } from "../types";
@@ -101,9 +101,10 @@ describe("confirmGaslessRequest", () => {
     waitForGaslessRequest.mockResolvedValue(record(GaslessRequestStatus.SUCCEEDED, null));
     const { config } = buildConfig();
 
-    await expect(confirmGaslessRequest(config, { chainId: CHAIN, requestId: "req-1" })).rejects.toBeInstanceOf(
-      SymmError,
-    );
+    await expect(confirmGaslessRequest(config, { chainId: CHAIN, requestId: "req-1" })).rejects.toMatchObject({
+      code: "GASLESS_SUCCEEDED_WITHOUT_TX",
+      responseData: { request_id: "req-1", status: "succeeded", tx_hash: null },
+    });
   });
 
   it("forwards the abort signal and the observer to the driver", async () => {

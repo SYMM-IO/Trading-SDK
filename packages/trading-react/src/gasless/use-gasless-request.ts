@@ -8,7 +8,7 @@ import {
   type GetGaslessRequestOptions,
   type GetGaslessRequestReturnType,
 } from "@symmio/trading-core";
-import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { hashKey, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { normalizeSymmError } from "../errors/normalize-symm-error";
 import type { SymmioRequestError } from "../errors/symmio-request-error";
@@ -120,17 +120,18 @@ export function useGaslessRequest(parameters: UseGaslessRequestParameters): UseG
   }) as UseGaslessRequestReturnType;
 
   /**
-   * Invalidate balances exactly once per request id on the transition into
+   * Invalidate balances exactly once per request identity on the transition into
    * `succeeded` — after on-chain reality, per the invalidation timing rule.
    */
   const invalidatedForRef = useRef<string | null>(null);
+  const requestKey = hashKey(options.queryKey);
   const status = result.data?.status;
   useEffect(() => {
     if (!invalidateOnSuccess || status !== GaslessRequestStatus.SUCCEEDED) return;
-    if (invalidatedForRef.current === parameters.requestId) return;
-    invalidatedForRef.current = parameters.requestId;
+    if (invalidatedForRef.current === requestKey) return;
+    invalidatedForRef.current = requestKey;
     invalidateAccountBalances(queryClient, { configKey: config.getChainConfigKey(resolvedChainId) });
-  }, [invalidateOnSuccess, status, parameters.requestId, queryClient, config, resolvedChainId]);
+  }, [invalidateOnSuccess, status, requestKey, queryClient, config, resolvedChainId]);
 
   return { ...result, stream } as UseGaslessRequestReturnType;
 }

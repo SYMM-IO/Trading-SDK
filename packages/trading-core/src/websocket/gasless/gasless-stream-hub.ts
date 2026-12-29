@@ -115,12 +115,18 @@ function clearAllTimers(hub: Hub): void {
   for (const name of Object.keys(hub.timers) as (keyof Hub["timers"])[]) clearTimer(hub, name);
 }
 
+/** A subscribed request still needs HTTP until the gateway delivers a matching record. */
+function selectorStatus(entry: SelectorEntry, status: GaslessStreamStatus): GaslessStreamStatus {
+  if (status !== "live") return status;
+  if (entry.state !== "live" || (entry.selector.kind === "request" && !entry.lastUpdate?.request)) return "degraded";
+  return "live";
+}
+
 function setStatus(hub: Hub, status: GaslessStreamStatus, detail: GaslessStreamStatusDetail | null): void {
   hub.status = status;
   hub.detail = detail;
   for (const entry of hub.selectors.values()) {
-    /** An overflowed selector is never `live`, whatever the socket is doing. */
-    const effective = status === "live" && entry.state !== "live" ? "degraded" : status;
+    const effective = selectorStatus(entry, status);
     for (const listener of entry.listeners) listener.onStatusChange?.(effective, detail);
   }
 }
@@ -447,7 +453,25 @@ function handleMessage(hub: Hub, data: unknown): void {
   }
   entry.state = "live";
   entry.notFoundRetries = 0;
-  setStatus(hub, "live", null);
+  if (
+    entry.selector.kind === "request" &&
+    message.request &&
+    (message.request.requestId !== entry.selector.requestId || message.request.service !== hub.endpoint.service)
+  ) {
+    // Keep the subscription, but neither stop polling nor replay a mismatched frame to a later watcher.
+    entry.lastUpdate = undefined;
+    setStatus(hub, "live", null);
+    notifyError(
+      hub,
+      key,
+      new SymmError(
+        "api",
+        "GASLESS_STATUS_FETCH_FAILED",
+        `Gasless: the stream update did not match ${hub.endpoint.service} request ${entry.selector.requestId}.`,
+      ),
+    );
+    return;
+  }
   const update: GaslessRequestStreamUpdate = {
     kind: message.type,
     request: message.request,
@@ -455,6 +479,7 @@ function handleMessage(hub: Hub, data: unknown): void {
   };
   /** Kept so a watcher that joins this subscription later starts from it. */
   entry.lastUpdate = update;
+  setStatus(hub, "live", null);
   for (const listener of entry.listeners) listener.onUpdate(update);
 }
 
@@ -612,10 +637,7 @@ export function acquireGaslessStreamSelector(
   ensureSubscribed(currentHub, key, currentEntry);
 
   /** Sync the late joiner to the stream's current health. */
-  listener.onStatusChange?.(
-    currentHub.status === "live" && currentEntry.state !== "live" ? "degraded" : currentHub.status,
-    currentHub.detail,
-  );
+  listener.onStatusChange?.(selectorStatus(currentEntry, currentHub.status), currentHub.detail);
 
   /**
    * A watcher joining a subscription that already delivered starts from what it

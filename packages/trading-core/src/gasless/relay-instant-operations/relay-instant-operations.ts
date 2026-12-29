@@ -6,6 +6,7 @@ import type { SignedOperation } from "../../solvers/instant-open/shared/types";
 import { formatGaslessOperation } from "../format-gasless-operation";
 import { postGaslessSubmit, resolveGaslessHttp } from "../http";
 import { resolveGaslessIdempotencyKey } from "../idempotency-key";
+import { rememberGaslessAcceptance } from "../request-outcomes";
 import { toGaslessSubmitReceipt } from "../to-gasless-submit-receipt";
 import type { GaslessSubmitReceipt } from "../types";
 import { assertGaslessWalletId, toGaslessWalletIdWire } from "../wallet-id";
@@ -207,10 +208,11 @@ export async function relayInstantOperations(
     idempotencyKey,
   );
 
-  return toGaslessSubmitReceipt(raw, {
+  const receipt = toGaslessSubmitReceipt(raw, {
     owner: userAddress,
     walletIds,
     idempotencyKey,
     protocolInstance: context.protocolInstance,
   });
+  return rememberGaslessAcceptance(config, context.chainId, "operations", receipt);
 }

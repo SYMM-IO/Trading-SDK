@@ -14,7 +14,11 @@ const { request, txHash, receipt } = await confirmGaslessRequest(config, {
 });
 ```
 
-Where the driver reports facts — it resolves with whatever terminal it reaches — this asserts the outcome a caller is waiting for: it resolves **only** on `succeeded`, and throws for `reverted` / `failed` / `rejected` with the record attached to the error's `responseData`.
+This method returns a confirmed request with a real transaction hash. A terminal `reverted`, `failed` or `rejected` result throws with the request record in `responseData`.
+
+A repeated POST can report `succeeded` without `tx_hash`. Confirm the same `requestId` on the same service. GET normally includes the hash. If a known success still lacks a hash, the method throws `GASLESS_SUCCEEDED_WITHOUT_TX` with `responseData.status === "succeeded"` and `responseData.request_id`. Show the operation as successful and retry only the [status read](/core/gasless/get-gasless-request).
+
+Confirmation reuses a final hash from a matching successful record already seen by this config. If only success is known, it makes one status lookup for the final hash. A hash from an earlier `submitted` record is insufficient.
 
 With `until: "receipt"` it then waits for the receipt on **this config's own client**. That is not belt-and-braces: the relayer's `succeeded` is the relayer's node's view, and invalidating cached reads against a node that has not yet seen the block re-reads pre-state — which looks exactly like the stalled UI this whole mechanism exists to prevent.
 
@@ -97,14 +101,14 @@ React consumers rarely call this directly: every relay hook in `@symmio/trading-
 
 ## Errors
 
-| Code                           | When                                                                          |
-| ------------------------------ | ----------------------------------------------------------------------------- |
-| `GASLESS_RELAY_REJECTED`       | The worker refused the request before any broadcast.                          |
-| `GASLESS_RELAY_REVERTED`       | The relayed transaction mined with `status = 0`; all charges rolled back.     |
-| `GASLESS_RELAY_FAILED`         | A service or RPC failure before a successful receipt.                         |
-| `GASLESS_SUCCEEDED_WITHOUT_TX` | A `succeeded` record carried no transaction hash — a service invariant break. |
-| `GASLESS_WAIT_ABORTED`         | `signal` aborted. Nobody is watching; the request continues.                  |
-| `GASLESS_TERMINAL_TIMEOUT`     | The terminal budget ran out. Keep the `requestId` and keep watching.          |
+| Code                           | When                                                                                                                               |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `GASLESS_RELAY_REJECTED`       | The worker refused the request before any broadcast.                                                                               |
+| `GASLESS_RELAY_REVERTED`       | The relayed transaction mined with `status = 0`; all charges rolled back.                                                          |
+| `GASLESS_RELAY_FAILED`         | The matching request ended with `failed`. Follow the [deployment's retry rules](/core/gasless/recovering-writes#read-the-outcome). |
+| `GASLESS_SUCCEEDED_WITHOUT_TX` | The action succeeded. The transaction hash is unavailable.                                                                         |
+| `GASLESS_WAIT_ABORTED`         | `signal` aborted. Nobody is watching; the request continues.                                                                       |
+| `GASLESS_TERMINAL_TIMEOUT`     | The terminal budget ran out. Keep the `requestId` and keep watching.                                                               |
 
 The first three carry the terminal record on `responseData`, so the real cause is readable without parsing a message.
 

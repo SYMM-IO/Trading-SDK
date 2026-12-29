@@ -212,6 +212,16 @@ describe("gaslessWalletExecute caller-owned idempotency key", () => {
     vi.useRealTimers();
   });
 
+  it("shares the first acceptance between concurrent wallet calls with the same key", async () => {
+    const { config, signTypedData } = walletExecuteRig();
+    const send = () =>
+      gaslessWalletExecute(config, { chainId: GASLESS_TEST_CHAIN, calls: CALLS, idempotencyKey: "exit-1" });
+    const [first, retry] = await Promise.all([send(), send()]);
+    expect(retry).toEqual(first);
+    expect(signTypedData).toHaveBeenCalledOnce();
+    expect(post).toHaveBeenCalledOnce();
+  });
+
   it("sends the key, and answers a same-key retry with the accepted receipt instead of a second prompt", async () => {
     const { config, signTypedData } = walletExecuteRig();
 

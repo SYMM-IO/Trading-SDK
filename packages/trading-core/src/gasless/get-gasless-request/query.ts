@@ -2,6 +2,7 @@ import type { Config } from "../../core/config";
 import type { Compute, ConfigKeyParameter, ExactPartial } from "../../shared/types/properties";
 import type { QueryParameter, SymmioQueryOptions } from "../../shared/types/query";
 import { filterQueryOptions } from "../../shared/utils/query";
+import { isNewerGaslessRequest } from "../is-newer-gasless-request";
 import { gaslessQueryPollDelay } from "../query-poll-delay";
 import { gaslessTransientReadDelay, isTransientGaslessReadError } from "../transient-read";
 import { gaslessPollDelay, isGaslessRequestTerminal } from "../types";
@@ -132,6 +133,18 @@ export function getGaslessRequestQueryOptions(
       configKey: config.getChainConfigKey(options.chainId),
     }),
     enabled: query?.enabled ?? true,
+    // Apply the guard at cache commit time, including manual refetches racing a stream update.
+    structuralSharing:
+      query?.structuralSharing ??
+      ((previous, next) => {
+        if (
+          previous &&
+          next &&
+          !isNewerGaslessRequest(previous as GetGaslessRequestData, next as GetGaslessRequestData)
+        )
+          return previous;
+        return next;
+      }),
     queryFn: (context) => {
       const { chainId, requestId, service } = options;
       return getGaslessRequest(config, { chainId, requestId, service, signal: context?.signal ?? options.signal });

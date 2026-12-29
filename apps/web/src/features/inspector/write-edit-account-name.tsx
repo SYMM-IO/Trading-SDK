@@ -119,7 +119,12 @@ function WritePanel({ mutation }: { mutation: ReturnType<typeof useEditAccountNa
   }
   if (mutation.error) {
     return (
-      <ResultError testId="result-editAccountName-error" kind={mutation.error.kind} message={mutation.error.message} />
+      <ResultError
+        testId="result-editAccountName-error"
+        kind={mutation.error.kind}
+        code={mutation.error.code}
+        message={mutation.error.message}
+      />
     );
   }
   if (mutation.isSuccess) {

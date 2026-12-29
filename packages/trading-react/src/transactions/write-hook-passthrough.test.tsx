@@ -1,11 +1,12 @@
 import {
   GASLESS_SESSION_KEY_SELECTORS,
   SubAccountIsolationType,
+  SymmApiError,
   type GaslessWriteOptions,
   type SingleUpnlSig,
   type WithdrawReceiverPart,
 } from "@symmio/trading-core";
-import type { UseMutationResult } from "@tanstack/react-query";
+import { QueryClient, type UseMutationResult } from "@tanstack/react-query";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Address, Hex } from "viem";
@@ -498,6 +499,46 @@ const PROBES: Probe<never>[] = [
     variables: { amount: 1n, receiver: ACCOUNT, upnlSig: UPNL_SIG },
   }),
 ];
+
+describe("named writes refresh changed reads even when the final hash is missing", () => {
+  const affected = new Set([
+    "useAllocate",
+    "useDeallocate",
+    "useDeleteSubAccount",
+    "useAddMargin",
+    "useRemoveMargin",
+    "useCreateSubAccounts",
+    "useEditAccountName",
+    "useDeposit",
+    "useDepositAndAllocate",
+  ]);
+  for (const row of PROBES.filter((item) => affected.has(item.name))) {
+    it.each(["succeeded", "failed"])(`handles %s for ${row.name}`, async (status) => {
+      const { config } = createMockSymmioConfig();
+      const queryClient = new QueryClient();
+      const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+      const code = status === "succeeded" ? "GASLESS_SUCCEEDED_WITHOUT_TX" : "GASLESS_RELAY_FAILED";
+      relayed.mockReset().mockRejectedValue(
+        new SymmApiError({
+          code,
+          message: status,
+          status: 200,
+          statusText: "OK",
+          url: "https://relay.test",
+          method: "GET",
+          responseData: { status, request_id: "req-1", tx_hash: null },
+        }),
+      );
+      const { result } = renderHookWithProviders(() => row.useWrite(config), { queryClient });
+      await expect(
+        result.current.mutateAsync({ ...(row.variables as object), gasless: SENTINEL_GASLESS } as never),
+      ).rejects.toMatchObject({ code, responseData: { status, request_id: "req-1" } });
+      if (status === "succeeded") expect(invalidate).toHaveBeenCalled();
+      else expect(invalidate).not.toHaveBeenCalled();
+      expect(relayed).toHaveBeenCalledTimes(1);
+    });
+  }
+});
 
 describe("write hooks forward their mutation variables to the core action", () => {
   beforeEach(() => {

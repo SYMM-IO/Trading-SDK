@@ -1,10 +1,17 @@
-import type { Hash } from "viem";
+import { keccak256, stringToHex, type Hash } from "viem";
 import type { Config } from "../core/config";
 import { SymmError } from "../shared/errors/symm-error";
 import { isGaslessAcceptedInstanceMismatchError } from "./http";
+import { pendingFor, recordGaslessTerminal } from "./pending-nonces";
+import { rememberGaslessAcceptance } from "./request-outcomes";
 import { isGaslessAcceptanceInvalidError } from "./to-gasless-submit-receipt";
-import { GaslessRequestStatus, type GaslessRequest, type GaslessService, type GaslessSubmitReceipt } from "./types";
-import { getGaslessUnconfirmedSubmit } from "./unconfirmed-submit";
+import {
+  GaslessRequestStatus,
+  isGaslessRequestTerminal,
+  type GaslessService,
+  type GaslessSubmitReceipt,
+} from "./types";
+import { getGaslessUnconfirmedSubmit, type GaslessUnconfirmedSubmit } from "./unconfirmed-submit";
 import { waitForGaslessRequest } from "./wait-for-gasless-request/wait-for-gasless-request";
 
 /**
@@ -131,39 +138,6 @@ export function withGaslessNonceLocks<result>(
 }
 
 /**
- * A signature that left this SDK on one nonce stream and has not been seen
- * consumed on-chain yet.
- *
- * @internal
- */
-interface GaslessPendingNonce {
-  /** The highest nonce the submitted batch signed on this stream. */
-  signedNonce: bigint;
-  /** The accepted request's id, or `null` when the submit's outcome is unknown. */
-  requestId: string | null;
-  /** Which service stores the request. */
-  service: GaslessService;
-  /** The chain the request was submitted on. */
-  chainId: number;
-  /** When the signature expires (ms since epoch) — after that it can never land. */
-  expiresAtMs: number;
-  /** The idempotency key the submit was sent under. */
-  idempotencyKey: string;
-  /**
-   * Whether a `succeeded` outcome may raise the stream's consumed-nonce floor.
-   * `false` for a caller-owned key: the service may answer a repeat with the
-   * earlier request under that key, whose nonce is not the one just signed.
-   * The next read then waits for this RPC to see the transaction instead.
-   */
-  raisesFloor: boolean;
-  /** The acceptance receipt, once the service accepted the submit. */
-  accepted: GaslessSubmitReceipt | null;
-}
-
-/** The pending signature per stream, per config. @internal */
-const pendingNonces = new WeakMap<Config, Map<string, GaslessPendingNonce>>();
-
-/**
  * The highest nonce a `succeeded` relay consumed, per stream, per config.
  *
  * `succeeded` is the relayer's node's view, and a public RPC can trail it by a
@@ -180,18 +154,9 @@ const GASLESS_NONCE_STREAM_WAIT_MS = 120_000;
 /** Cadence of the on-chain nonce re-read while waiting for an unconfirmed submit. */
 const GASLESS_NONCE_STREAM_POLL_MS = 1_500;
 
-function pendingFor(config: Config): Map<string, GaslessPendingNonce> {
-  let byKey = pendingNonces.get(config);
-  if (!byKey) {
-    byKey = new Map();
-    pendingNonces.set(config, byKey);
-  }
-  return byKey;
-}
-
 /** Forget a stream's pending signature. @internal */
 export function clearGaslessPendingNonce(config: Config, key: string): void {
-  pendingNonces.get(config)?.delete(key);
+  pendingFor(config).delete(key);
 }
 
 /** Record that a stream has consumed at least `nonce`, whatever this config's RPC still reports. */
@@ -273,6 +238,27 @@ export function blocksGaslessNonceStream(err: unknown): boolean {
   );
 }
 
+/** Match a persisted replay without retaining the signed body in the nonce guard. @internal */
+export function gaslessReplayDigest(submit: GaslessUnconfirmedSubmit): Hash | undefined {
+  const { chainId, service, path, idempotencyKey, body } = submit;
+  try {
+    return keccak256(stringToHex(JSON.stringify([chainId, service, path, idempotencyKey, body])));
+  } catch {
+    // An unserializable payload must never mask the original submit error or unblock a nonce.
+    return undefined;
+  }
+}
+
+/** Attach a recovered request ID to the original unconfirmed operation on all of its streams. @internal */
+export function linkGaslessNonceReplay(config: Config, digest: Hash | undefined, receipt: GaslessSubmitReceipt): void {
+  if (!digest) return;
+  for (const pending of pendingFor(config).values()) {
+    if (pending.accepted || pending.replayDigest !== digest) continue;
+    pending.requestId = receipt.requestId;
+    pending.accepted = { ...receipt };
+  }
+}
+
 /**
  * Submit a relay while keeping the stream's pending-signature record honest.
  *
@@ -342,7 +328,7 @@ export async function submitOnGaslessNonceStreams<result extends GaslessSubmitRe
   blocksStream: (err: unknown) => boolean,
 ): Promise<result> {
   const expiresAtMs = Number(pending.deadline) * 1_000;
-  const record = (accepted: result | null) => {
+  const record = (accepted: result | null, replayDigest?: Hash) => {
     for (const stream of streams) {
       pendingFor(config).set(stream.key, {
         signedNonce: stream.signedNonce,
@@ -352,7 +338,9 @@ export async function submitOnGaslessNonceStreams<result extends GaslessSubmitRe
         expiresAtMs,
         idempotencyKey: pending.idempotencyKey,
         raisesFloor: !pending.callerOwnedKey,
-        accepted,
+        // Never allow a caller mutating the returned status to release a pending signature.
+        accepted: accepted ? { ...accepted } : null,
+        replayDigest,
       });
     }
   };
@@ -361,12 +349,15 @@ export async function submitOnGaslessNonceStreams<result extends GaslessSubmitRe
   try {
     receipt = await submit();
   } catch (err) {
-    if (blocksStream(err)) record(null);
+    if (blocksStream(err)) {
+      const lost = getGaslessUnconfirmedSubmit(err);
+      record(null, lost ? gaslessReplayDigest(lost) : undefined);
+    }
     throw err;
   }
 
   record(receipt);
-  return receipt;
+  return rememberGaslessAcceptance(config, pending.chainId, pending.service, receipt);
 }
 
 /**
@@ -406,8 +397,8 @@ export function getGaslessPendingAcceptance(
   idempotencyKey: string,
 ): GaslessSubmitReceipt | null {
   for (const key of keys) {
-    const entry = pendingNonces.get(config)?.get(key);
-    if (entry?.accepted && entry.idempotencyKey === idempotencyKey) return entry.accepted;
+    const entry = pendingFor(config).get(key);
+    if (entry?.accepted && entry.idempotencyKey === idempotencyKey) return { ...entry.accepted };
   }
   return null;
 }
@@ -425,9 +416,9 @@ export function getGaslessPendingAcceptance(
  *
  * Waiting ends as soon as the pending request reaches **any** terminal status —
  * a failed one frees the nonce, a successful one advances it — or as soon as
- * the nonce is observed to have moved past what was signed. The budget is
- * `min(signature deadline, 120 s)`: past the deadline the signature can never
- * land, so the nonce is free.
+ * the nonce is observed to have moved past what was signed. Unconfirmed
+ * signatures wait up to the earlier of their deadline and 120 s. A known
+ * success still needs nonce reconciliation after the signature expires.
  *
  * A successful terminal advances the stream without waiting for this RPC to
  * see the block. `succeeded` is the relayer's node's view and a public RPC can
@@ -476,65 +467,68 @@ export async function readGaslessStreamNonce(
   /** A retry of the same action: the service, not this stream, decides which attempt stands. */
   if (idempotencyKey !== undefined && pending.idempotencyKey === idempotencyKey) return consumed;
 
-  const budgetEndsAt = Math.min(pending.expiresAtMs, Date.now() + GASLESS_NONCE_STREAM_WAIT_MS);
-  /** Already consumed, or expired past any chance of landing: the stream is free. */
-  if (pending.signedNonce <= consumed || budgetEndsAt <= Date.now()) {
+  // A sibling read can outlive a rejected Promise.all and finish after another relay owns the stream.
+  const clearObserved = () => {
+    if (pendingFor(config).get(key) !== pending) return;
+    if (pending.raisesFloor && pending.accepted?.status === GaslessRequestStatus.SUCCEEDED) {
+      raiseConsumedFloor(config, key, pending.signedNonce);
+    }
     clearGaslessPendingNonce(config, key);
+  };
+  const succeeded = pending.accepted?.status === GaslessRequestStatus.SUCCEEDED;
+  const budgetEndsAt = Math.min(succeeded ? Infinity : pending.expiresAtMs, Date.now() + GASLESS_NONCE_STREAM_WAIT_MS);
+  // Expiry only settles a possible future execution. An observed success already spent a nonce.
+  if (pending.signedNonce <= consumed || budgetEndsAt <= Date.now()) {
+    clearObserved();
     return consumed;
   }
 
-  if (pending.requestId !== null) {
-    let terminal: GaslessRequest | null = null;
-    try {
-      terminal = await waitForGaslessRequest(config, {
-        chainId: pending.chainId,
-        requestId: pending.requestId,
-        service: pending.service,
-        until: "terminal",
-        timeoutMs: budgetEndsAt - Date.now(),
-      });
-    } catch {
-      /**
-       * The wait timed out or the status read kept failing. The signature is
-       * still unaccounted for, so fall through to watching the nonce itself —
-       * the one fact that settles it without the service.
-       */
-    }
-
-    if (terminal !== null) {
-      /**
-       * `succeeded` proves every signed nonce consumed — a relay that fails any
-       * operation reverts whole — even while this RPC still reports the old one.
-       * Any other terminal frees the nonce: `reverted` and `rejected` consumed
-       * nothing, and since two signatures on one nonce never both execute, even
-       * a `failed` transaction that mines late costs one rejection, never a
-       * double run.
-       */
-      if (terminal.status === GaslessRequestStatus.SUCCEEDED) {
-        if (pending.raisesFloor) {
-          raiseConsumedFloor(config, key, pending.signedNonce);
-        } else if (
-          terminal.txHash !== null &&
-          !(await waitForReceiptOnRpc(config, pending.chainId, terminal.txHash, budgetEndsAt))
-        ) {
-          /** The record stays, so the next caller waits for the receipt too instead of signing a spent nonce. */
-          throw new SymmError(
-            "api",
-            "GASLESS_NONCE_STREAM_BUSY",
-            `Gasless: request ${terminal.requestId} succeeded in transaction ${terminal.txHash}, but this RPC has not returned its receipt yet, so its nonce is stale. Signing now would reuse a spent nonce — retry once the RPC has caught up.`,
-          );
+  // A replay can recover the ID while we are polling the nonce of an unconfirmed submit.
+  let checkedStatus = false;
+  for (;;) {
+    if (pending.requestId !== null && !checkedStatus) {
+      checkedStatus = true;
+      const status = pending.accepted?.status;
+      const needsHash = status === GaslessRequestStatus.SUCCEEDED && !pending.raisesFloor && !pending.successHash;
+      if (!status || !isGaslessRequestTerminal(status) || needsHash) {
+        try {
+          const terminal = await waitForGaslessRequest(config, {
+            chainId: pending.chainId,
+            requestId: pending.requestId,
+            service: pending.service,
+            until: "terminal",
+            timeoutMs: needsHash ? 0 : budgetEndsAt - Date.now(),
+            ...(needsHash ? { transport: "poll" as const } : {}),
+          });
+          recordGaslessTerminal(config, pending.chainId, terminal);
+        } catch {
+          // A failed read leaves the last observed outcome unchanged.
         }
       }
-      clearGaslessPendingNonce(config, key);
+    }
+    if (pending.accepted && isGaslessRequestTerminal(pending.accepted.status)) {
+      if (
+        pending.accepted.status === GaslessRequestStatus.SUCCEEDED &&
+        !pending.raisesFloor &&
+        (!pending.successHash ||
+          !(await waitForReceiptOnRpc(config, pending.chainId, pending.successHash, budgetEndsAt)))
+      ) {
+        // A caller-owned key can match a different attempt. Its most recently signed nonce is no proof.
+        throw new SymmError(
+          "api",
+          "GASLESS_NONCE_STREAM_BUSY",
+          `Gasless: request ${pending.requestId} succeeded. Wait for its transaction hash and receipt or an updated nonce before signing another action.`,
+        );
+      }
+      clearObserved();
       return await readFloored();
     }
-  }
 
-  while (Date.now() < budgetEndsAt) {
+    if (Date.now() >= budgetEndsAt) break;
     await sleep(GASLESS_NONCE_STREAM_POLL_MS);
     const latest = await readFloored();
     if (latest >= pending.signedNonce) {
-      clearGaslessPendingNonce(config, key);
+      clearObserved();
       return latest;
     }
   }

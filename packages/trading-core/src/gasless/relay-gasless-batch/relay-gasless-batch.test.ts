@@ -413,6 +413,22 @@ describe("relayGaslessBatch", () => {
   describe("caller-owned idempotency key", () => {
     const CALLS = [{ functionName: "allocate", args: [5n] }] as const;
 
+    it("shares the first acceptance between concurrent batches with the same key", async () => {
+      const { config, readContract, signTypedData } = gaslessWriteTestConfig();
+      programReads(readContract);
+      const send = () =>
+        relayGaslessBatch(config, {
+          chainId: GASLESS_TEST_CHAIN,
+          account: SUB_ACCOUNT,
+          calls: CALLS,
+          idempotencyKey: "onboard-1",
+        });
+      const [first, retry] = await Promise.all([send(), send()]);
+      expect(retry).toEqual(first);
+      expect(signTypedData).toHaveBeenCalledOnce();
+      expect(post).toHaveBeenCalledOnce();
+    });
+
     it("sends the key, and answers a same-key retry with the accepted receipt instead of more prompts", async () => {
       const { config, readContract, signTypedData } = gaslessWriteTestConfig();
       programReads(readContract);

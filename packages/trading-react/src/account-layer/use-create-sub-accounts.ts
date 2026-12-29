@@ -13,6 +13,7 @@ import type { SymmioRequestError } from "../errors/symmio-request-error";
 import { useSymmioChainId } from "../provider/use-symmio-chain-id";
 import { useSymmioConfig } from "../provider/use-symmio-config";
 import { resolveWriteResult, type WriteParameters, type WriteResult } from "../transactions";
+import { shouldRefreshWriteReads } from "../transactions/should-refresh-write-reads";
 import { predicateMatch } from "../utils";
 
 /**
@@ -70,7 +71,7 @@ export function useCreateSubAccounts(parameters: UseCreateSubAccountsParameters 
       try {
         const resolvedChainId = variables.chainId ?? chainId;
         const hash = await base.mutationFn({ ...variables, chainId: resolvedChainId });
-        return resolveWriteResult(config, hash, {
+        return await resolveWriteResult(config, hash, {
           chainId: resolvedChainId,
           waitForReceipt: parameters.waitForReceipt,
           confirmations: parameters.confirmations,
@@ -79,7 +80,8 @@ export function useCreateSubAccounts(parameters: UseCreateSubAccountsParameters 
         throw normalizeSymmError(err);
       }
     },
-    onSuccess: () => {
+    onSettled: (_result, error) => {
+      if (!shouldRefreshWriteReads(error)) return;
       // The host resolver may use an embedded owner or a session key unrelated to wagmi.
       // Invalidate every owner variant; active lists refetch without an extra owner RPC.
       void queryClient.invalidateQueries({ predicate: predicateMatch(getUserSubAccountsQueryKey) });

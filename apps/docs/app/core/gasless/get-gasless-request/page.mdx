@@ -24,6 +24,10 @@ One `GET {base}/{request_id}` against the chain's gasless service. Operation rel
   treat a post-accept `404` as "the relay is unavailable".
 </Callout>
 
+HTTP and WebSocket reads check the request ID and service. A mismatch reports `GASLESS_STATUS_FETCH_FAILED` and leaves the original request unresolved. A `succeeded` response is final even when `txHash` is still null. Read the same ID again for the hash without repeating the write.
+
+In one SDK config, the last 64 successful requests are tracked by chain, service and request ID. A late HTTP or WebSocket update cannot downgrade a known success or replace its final hash. When only a successful POST is available and the read disagrees, the SDK reports `GASLESS_SUCCEEDED_WITHOUT_TX` instead of fabricating a full record. Persist the request ID and outcome separately for reloads.
+
 **The query factory polls on its own.** A relay request is a workflow, not a value: fetching it once answers `queued` and freezes there, which reads as a stalled UI even though the relayer finished seconds later. So the factory ships the service-recommended cadence — a jittered 1–2 s while `queued`, 3–5 s after `submitted`, and **stop** once terminal, because a terminal record is immutable and polling one forever bills the service for an answer that cannot change.
 
 ```ts
@@ -60,7 +64,7 @@ if (delay !== false) setTimeout(poll, delay);
 
 The stale-response guard for anything that writes a polled record somewhere shared — a query cache, a progress state, a stored row. Status reads are concurrent by construction: a poll, a retry after a transient failure and a relay's own wait can all be in flight at once, and they do not answer in the order they were sent. Without this guard a slow `queued` response that lands after the `succeeded` one repaints a finished workflow as pending, which is exactly the "it looks stuck, submit it again" bug the lifecycle contract forbids.
 
-The order is the lifecycle first — `queued` < `submitted` < terminal, with **terminal sticky**, because a terminal record is immutable — then `updatedAt` within one rank. When either record carries no usable timestamp the newer fetch wins, since a record with no timestamp cannot be proven stale.
+The guard compares lifecycle stage first, then `updatedAt`. Within one stage the latest fetch wins if either timestamp is missing. Once a request succeeds it keeps that status and any known hash. A later successful record can fill a missing hash even with an older timestamp. The guard compares only records belonging to the same ID and service. The query factory applies this guard to cache updates by default, including manual refetches. A custom `query.structuralSharing` replaces this default.
 
 ```ts
 import { isNewerGaslessRequest } from "@symmio/trading-core";

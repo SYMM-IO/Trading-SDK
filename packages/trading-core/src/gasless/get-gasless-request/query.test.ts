@@ -196,9 +196,26 @@ describe("getGaslessRequestQueryOptions — polling defaults", () => {
     expect(delay).toBeLessThanOrEqual(1_000);
   });
 
-  it("lets a consumer override every default", () => {
-    const options = build({ refetchInterval: 42, staleTime: 7, retry: false, retryDelay: 9 });
+  it("protects the cached success when manual hash lookups return stale records", async () => {
+    const { QueryClient } = await import("@tanstack/query-core");
+    const client = new QueryClient();
+    const options = build({ staleTime: 0 });
+    const load = (data: GaslessRequest) => client.fetchQuery({ ...options, queryFn: async () => data });
+    const success = record(GaslessRequestStatus.SUCCEEDED);
+    await load(success);
+    await load(record(GaslessRequestStatus.FAILED));
+    expect(client.getQueryData(options.queryKey)).toEqual(success);
+    const complete = { ...success, txHash: "0xabc" as const };
+    await load(complete);
+    await load(success);
+    expect(client.getQueryData(options.queryKey)).toEqual(complete);
+    client.clear();
+  });
 
+  it("lets a consumer override every default", () => {
+    const options = build({ refetchInterval: 42, staleTime: 7, retry: false, retryDelay: 9, structuralSharing: false });
+
+    expect(options.structuralSharing).toBe(false);
     expect(options.refetchInterval).toBe(42);
     expect(options.staleTime).toBe(7);
     expect(options.retry).toBe(false);

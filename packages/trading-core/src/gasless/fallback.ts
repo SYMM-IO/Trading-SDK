@@ -156,8 +156,8 @@ export function isConfirmedGaslessRefusalError(error: unknown): boolean {
  * The service does not try it again, so the action under its key did not
  * happen.
  *
- * A `failed` request is deliberately excluded: the service lost track of it,
- * and its transaction may still mine. Treat it as unresolved.
+ * Handle `failed` separately. On deployments that guarantee no later execution,
+ * a matching failed record allows a new user action with a fresh key.
  *
  * @param error - Anything a gasless write, relay or confirmation threw, including a React-wrapped error.
  * @returns `true` when the error's code is `GASLESS_RELAY_REJECTED` or `GASLESS_RELAY_REVERTED`

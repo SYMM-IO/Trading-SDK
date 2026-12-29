@@ -339,6 +339,8 @@ export interface GaslessRequestTransaction {
 export interface GaslessAcceptedRequest {
   /** Stable service tracking id. */
   requestId: string;
+  /** Status on the submit response. An idempotent replay can already be `succeeded` before a status read supplies its hash. */
+  status?: GaslessRequestStatus;
   /** Which sub-service stores the request (its poll URL and its stream). */
   service: GaslessService;
   /** The chain the request was accepted on. */

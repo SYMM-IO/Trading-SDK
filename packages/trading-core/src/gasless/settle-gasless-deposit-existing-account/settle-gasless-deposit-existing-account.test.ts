@@ -1,13 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SymmApiError } from "../../shared/errors/symm-error";
+import { confirmGaslessRequest } from "../confirm-gasless-request/confirm-gasless-request";
 import { buildGaslessHttpContext } from "../http";
 import { GASLESS_TEST_CHAIN, TEST_GASLESS, gaslessTestConfig } from "../test/config";
 import { GaslessRequestStatus } from "../types";
 
+const get = vi.hoisted(() => vi.fn());
 const post = vi.hoisted(() => vi.fn());
 
 vi.mock("axios", () => ({
-  default: { post },
+  default: { post, get },
   isAxiosError: (err: unknown) => Boolean((err as { isAxiosError?: boolean })?.isAxiosError),
 }));
 
@@ -47,10 +49,33 @@ function settleTestConfig() {
 describe("settleGaslessDepositExistingAccount", () => {
   beforeEach(() => {
     post.mockReset();
+    get.mockReset();
   });
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it("keeps a completed settlement separate from an operation with the same ID", async () => {
+    const { config } = settleTestConfig();
+    post.mockResolvedValue({ ...ACCEPTED, data: { ...ACCEPTED.data, status: "succeeded" } });
+    const { requestId } = await settleGaslessDepositExistingAccount(config, {
+      chainId: GASLESS_TEST_CHAIN,
+      owner: OWNER,
+      walletId: 1n,
+      subAccount: SUB_ACCOUNT,
+      idempotencyKey: "dep-key-2",
+    });
+    const params = { chainId: GASLESS_TEST_CHAIN, requestId, timeoutMs: 10 };
+    get.mockResolvedValueOnce({ headers: HEADERS, data: { id: requestId, status: "failed" } }).mockResolvedValueOnce({
+      headers: HEADERS,
+      data: { request_id: requestId, deposit_address: DEPOSIT_ADDRESS, status: "failed" },
+    });
+    await expect(confirmGaslessRequest(config, params)).rejects.toMatchObject({ code: "GASLESS_RELAY_FAILED" });
+    await expect(confirmGaslessRequest(config, { ...params, service: "deposits" })).rejects.toMatchObject({
+      code: "GASLESS_SUCCEEDED_WITHOUT_TX",
+      responseData: { request_id: requestId, status: "succeeded" },
+    });
   });
 
   it("posts the strict existing-account body to the deposits service and parses the receipt", async () => {

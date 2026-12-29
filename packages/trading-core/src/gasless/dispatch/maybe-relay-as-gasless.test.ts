@@ -25,6 +25,7 @@ import { executeAccountCalls } from "../../symmio-contracts/symmio/execute-accou
 import { createClassicWithdrawPart } from "../../symmio-contracts/symmio/parts";
 import { GASLESS_SIGNATURE_LIFETIME_SECONDS } from "../constants";
 import { parseGaslessErrorDetail } from "../errors";
+import { getGaslessRequest } from "../get-gasless-request/get-gasless-request";
 import { GASLESS_RELAYABLE_WRITES, isGaslessRelayableSelector } from "../relayable-writes";
 import { GASLESS_TEST_CHAIN, TEST_GASLESS_SIGNER, TEST_GASLESS_TX_HASH, gaslessWriteTestConfig } from "../test/config";
 import { asReadContractError, feeQuoteRawRevert, feeQuoteRevert, rawFeeQuote } from "../test/fee-quote";
@@ -1271,11 +1272,129 @@ describe("transparent gasless dispatch", () => {
     });
   });
 
+  describe("recovering a completed write", () => {
+    function setup() {
+      const onEvent = vi.fn();
+      const { config, readContract, signTypedData, writeContract } = gaslessWriteTestConfig({
+        execution: { mode: "gasless", onEvent },
+      });
+      programReads(readContract);
+      const send = (idempotencyKey = "action-1") =>
+        initiateWithdraw(config, {
+          account: SUB_ACCOUNT,
+          parts: PARTS,
+          gasless: { idempotencyKey },
+        });
+      return { send, onEvent, signTypedData, writeContract };
+    }
+
+    it("keeps an independent success ahead of a late fee rejection, without wallet fallback", async () => {
+      const onEvent = vi.fn();
+      const { config, readContract, writeContract } = gaslessWriteTestConfig({
+        execution: { mode: "gasless", fallback: "wallet", onEvent },
+      });
+      programReads(readContract);
+      post.mockResolvedValue({ headers: HEADERS, data: { request_id: "req-1", status: "queued" } });
+      get
+        .mockImplementationOnce(async () => {
+          await getGaslessRequest(config, { chainId: GASLESS_TEST_CHAIN, requestId: "req-1" });
+          return { headers: HEADERS, data: { id: "req-1", status: "rejected", error_code: "INSUFFICIENT_ALLOWANCE" } };
+        })
+        .mockResolvedValueOnce({ headers: HEADERS, data: { id: "req-1", status: "succeeded", tx_hash: null } });
+      await expect(initiateWithdraw(config, { account: SUB_ACCOUNT, parts: PARTS })).rejects.toMatchObject({
+        code: "GASLESS_SUCCEEDED_WITHOUT_TX",
+        responseData: { request_id: "req-1", status: "succeeded" },
+      });
+      expect(writeContract).not.toHaveBeenCalled();
+      expect(post).toHaveBeenCalledTimes(1);
+      expect(onEvent).not.toHaveBeenCalledWith(expect.objectContaining({ type: "terminal", status: "rejected" }));
+    });
+
+    it.each(["POST", "GET"])("allows a new action immediately after an identified %s failure", async (source) => {
+      const { send, onEvent, signTypedData, writeContract } = setup();
+      post.mockResolvedValueOnce({
+        headers: HEADERS,
+        data: { request_id: "req-1", status: source === "POST" ? "failed" : "queued" },
+      });
+      if (source === "GET")
+        get.mockResolvedValueOnce({
+          headers: HEADERS,
+          data: { id: "req-1", status: "failed", tx_hash: RELAY_TX_HASH },
+        });
+      await expect(send()).rejects.toMatchObject({
+        code: "GASLESS_RELAY_FAILED",
+        responseData: { request_id: "req-1", status: "failed" },
+      });
+      expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({ type: "terminal", status: "failed" }));
+      expect(onEvent).not.toHaveBeenCalledWith(expect.objectContaining({ type: "broadcast" }));
+      expect(get).toHaveBeenCalledTimes(source === "POST" ? 0 : 1);
+      expect(post).toHaveBeenCalledTimes(1);
+      post.mockResolvedValueOnce({ headers: HEADERS, data: { request_id: "req-2", status: "queued" } });
+      get.mockResolvedValueOnce({
+        headers: HEADERS,
+        data: { id: "req-2", status: "submitted", tx_hash: RELAY_TX_HASH },
+      });
+      await expect(send("action-2")).resolves.toBe(RELAY_TX_HASH);
+      expect(post).toHaveBeenCalledTimes(2);
+      expect(signTypedData).toHaveBeenCalledTimes(2);
+      expect(writeContract).not.toHaveBeenCalled();
+    });
+
+    it.each(["queued", "succeeded"])(
+      "keeps a %s acceptance recoverable when status succeeds without a hash",
+      async (status) => {
+        const { send, onEvent, signTypedData, writeContract } = setup();
+        post.mockResolvedValue({ headers: HEADERS, data: { request_id: "req-1", status } });
+        get.mockResolvedValueOnce({ headers: HEADERS, data: { id: "req-1", status: "succeeded" } });
+        await expect(send()).rejects.toMatchObject({
+          code: "GASLESS_SUCCEEDED_WITHOUT_TX",
+          responseData: { request_id: "req-1", status: "succeeded", tx_hash: null },
+        });
+        expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({ type: "accepted", requestId: "req-1", status }));
+        expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({ type: "terminal", status: "succeeded" }));
+
+        get.mockResolvedValueOnce({
+          headers: HEADERS,
+          data: { id: "req-1", status: "succeeded", tx_hash: RELAY_TX_HASH },
+        });
+        await expect(send()).resolves.toBe(RELAY_TX_HASH);
+        expect(get).toHaveBeenLastCalledWith("/req-1", expect.anything());
+        expect(post).toHaveBeenCalledTimes(1);
+        expect(signTypedData).toHaveBeenCalledTimes(1);
+        expect(writeContract).not.toHaveBeenCalled();
+      },
+    );
+
+    it("keeps a replay's success across unavailable, conflicting and unrelated status reads", async () => {
+      const { send, onEvent, signTypedData, writeContract } = setup();
+      post.mockResolvedValue({ headers: HEADERS, data: { request_id: "req-1", status: "succeeded" } });
+      get
+        .mockRejectedValueOnce(new Error("offline"))
+        .mockResolvedValueOnce({ headers: HEADERS, data: { id: "req-1", status: "failed" } })
+        .mockResolvedValueOnce({ headers: HEADERS, data: { id: "other", status: "succeeded", tx_hash: RELAY_TX_HASH } })
+        .mockResolvedValueOnce({
+          headers: HEADERS,
+          data: { id: "req-1", status: "submitted", tx_hash: RELAY_TX_HASH },
+        });
+      for (let attempt = 0; attempt < 4; attempt++) {
+        await expect(send()).rejects.toMatchObject({
+          code: "GASLESS_SUCCEEDED_WITHOUT_TX",
+          responseData: { request_id: "req-1", status: "succeeded", tx_hash: null },
+        });
+      }
+      expect(get).toHaveBeenCalledTimes(4);
+      expect(post).toHaveBeenCalledTimes(1);
+      expect(signTypedData).toHaveBeenCalledTimes(1);
+      expect(onEvent).not.toHaveBeenCalledWith(expect.objectContaining({ type: "broadcast" }));
+      expect(writeContract).not.toHaveBeenCalled();
+    });
+  });
+
   describe("terminal without a broadcast", () => {
     const ERROR_MESSAGE = "operational-fee allowance exhausted";
 
     /** Accept the relay, then report a terminal record that never got a transaction. */
-    function programTerminal(status: "rejected" | "failed", errorCode: string): void {
+    function programTerminal(status: "rejected" | "failed" | "reverted", errorCode: string): void {
       post.mockResolvedValue({
         headers: HEADERS,
         data: { request_id: "req-1", status: "queued", paid_fee: "0", remaining_fee_allowance: "0" },
@@ -1342,6 +1461,12 @@ describe("transparent gasless dispatch", () => {
         status: "rejected",
         errorCode: "SIMULATION_REVERTED",
         code: "GASLESS_RELAY_REJECTED",
+      },
+      {
+        label: "a revert with an omitted transaction hash",
+        status: "reverted",
+        errorCode: "EXECUTION_REVERTED",
+        code: "GASLESS_RELAY_REVERTED",
       },
       {
         label: "a failure, even with a fee-limit code",

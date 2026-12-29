@@ -1,12 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  blocksGaslessNonceStream,
+  getGaslessPendingAcceptance,
+  readGaslessStreamNonce,
+  submitOnGaslessNonceStreams,
+} from "../nonce-lock";
 import { GASLESS_TEST_CHAIN, TEST_GASLESS, gaslessTestConfig } from "../test/config";
 import { GaslessRequestStatus } from "../types";
 import type { GaslessUnconfirmedSubmit } from "../unconfirmed-submit";
 
-const post = vi.hoisted(() => vi.fn());
+const { post, get } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn() }));
 
 vi.mock("axios", () => ({
-  default: { post },
+  default: { post, get },
   isAxiosError: (err: unknown) => Boolean((err as { isAxiosError?: boolean })?.isAxiosError),
 }));
 
@@ -45,6 +51,7 @@ const DEPOSIT_SUBMIT: GaslessUnconfirmedSubmit = {
 describe("resubmitGaslessRequest", () => {
   beforeEach(() => {
     post.mockReset();
+    get.mockReset();
   });
 
   afterEach(() => {
@@ -71,6 +78,86 @@ describe("resubmitGaslessRequest", () => {
     });
     expect((receipt as { walletIds: readonly bigint[] }).walletIds).toEqual([0n, 2n]);
   });
+
+  async function lostBatch(callerOwnedKey = true) {
+    const { config } = gaslessTestConfig();
+    const streams = [
+      { key: "instant", signedNonce: 6n },
+      { key: "wallet", signedNonce: 3n },
+    ];
+    const lost = { code: "GASLESS_SUBMIT_UNCONFIRMED", responseData: RELAY_SUBMIT };
+    await expect(
+      submitOnGaslessNonceStreams(
+        config,
+        streams,
+        {
+          chainId: GASLESS_TEST_CHAIN,
+          service: "operations",
+          idempotencyKey: "key-1",
+          callerOwnedKey,
+          deadline: BigInt(Math.floor(Date.now() / 1000) + 600),
+        },
+        async () => {
+          throw lost;
+        },
+        blocksGaslessNonceStream,
+      ),
+    ).rejects.toBe(lost);
+    return { config, streams };
+  }
+
+  it("links only a byte-identical replay under the original key, including while a stream is waiting", async () => {
+    vi.useFakeTimers();
+    const { config, streams } = await lostBatch();
+    post.mockResolvedValue({ headers: HEADERS, data: { request_id: "req-1", status: "failed" } });
+
+    await resubmitGaslessRequest(config, { ...RELAY_SUBMIT, body: { ...RELAY_BODY, signatures: [] } });
+    await resubmitGaslessRequest(config, { ...RELAY_SUBMIT, idempotencyKey: "other" });
+    expect(getGaslessPendingAcceptance(config, ["instant", "wallet"], "key-1")).toBeNull();
+
+    // Another action is already waiting for one of the two streams.
+    const waiting = readGaslessStreamNonce(config, "instant", async () => 5n, "fresh");
+    await vi.advanceTimersByTimeAsync(1);
+    const replay = await resubmitGaslessRequest(config, JSON.parse(JSON.stringify(RELAY_SUBMIT)));
+    for (const { key } of streams) {
+      expect(getGaslessPendingAcceptance(config, [key], "key-1")).toEqual(replay);
+    }
+    await vi.advanceTimersByTimeAsync(1_500);
+    await expect(waiting).resolves.toBe(5n);
+    await expect(readGaslessStreamNonce(config, "wallet", async () => 2n, "fresh")).resolves.toBe(2n);
+  });
+
+  it("frees a recovered queued request when a later replay reports failed for the same ID", async () => {
+    const { config } = await lostBatch();
+    post
+      .mockResolvedValueOnce({ headers: HEADERS, data: { request_id: "req-1", status: "queued" } })
+      .mockResolvedValueOnce({ headers: HEADERS, data: { request_id: "req-1", status: "failed" } });
+
+    const queued = await resubmitGaslessRequest(config, RELAY_SUBMIT);
+    // Mutating the public receipt is not a service verdict.
+    queued.status = GaslessRequestStatus.FAILED;
+    const lookup = () => getGaslessPendingAcceptance(config, ["instant"], "key-1");
+    expect(lookup()?.status).toBe(GaslessRequestStatus.QUEUED);
+    await resubmitGaslessRequest(config, RELAY_SUBMIT);
+    expect(lookup()?.status).toBe(GaslessRequestStatus.FAILED);
+    await expect(readGaslessStreamNonce(config, "instant", async () => 5n, "fresh")).resolves.toBe(5n);
+  });
+
+  it.each([true, false])(
+    "preserves successful POST nonce evidence after replay with callerOwnedKey=%s",
+    async (callerOwnedKey) => {
+      const { config } = await lostBatch(callerOwnedKey);
+      post.mockResolvedValue({ headers: HEADERS, data: { request_id: "req-1", status: "succeeded" } });
+      get.mockResolvedValue({ headers: HEADERS, data: { id: "req-1", status: "succeeded", tx_hash: null } });
+      await resubmitGaslessRequest(config, RELAY_SUBMIT);
+      expect(getGaslessPendingAcceptance(config, ["instant"], "key-1")?.status).toBe(GaslessRequestStatus.SUCCEEDED);
+
+      const next = readGaslessStreamNonce(config, "instant", async () => 5n, "fresh");
+      if (callerOwnedKey) await expect(next).rejects.toMatchObject({ code: "GASLESS_NONCE_STREAM_BUSY" });
+      else await expect(next).resolves.toBe(6n);
+      expect(get).toHaveBeenCalledTimes(callerOwnedKey ? 1 : 0);
+    },
+  );
 
   it("verifies a deposit replay against the wallet it was recorded for, reading the address first", async () => {
     const { config, readContract } = gaslessTestConfig();

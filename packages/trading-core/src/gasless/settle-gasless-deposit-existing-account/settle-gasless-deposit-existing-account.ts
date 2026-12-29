@@ -4,6 +4,7 @@ import type { ChainIdParameter, Compute, GaslessIdempotencyKeyParameter } from "
 import { getGaslessWalletAddress } from "../get-gasless-wallet-address/get-gasless-wallet-address";
 import { postGaslessSubmit, resolveGaslessHttp } from "../http";
 import { resolveGaslessIdempotencyKey } from "../idempotency-key";
+import { rememberGaslessAcceptance } from "../request-outcomes";
 import { assertGaslessDepositWallet, toGaslessDepositReceipt } from "../to-gasless-deposit-receipt";
 import type { GaslessDepositSubmitReceipt } from "../types";
 import { assertGaslessWalletId, toGaslessWalletIdWire } from "../wallet-id";
@@ -111,5 +112,5 @@ export async function settleGaslessDepositExistingAccount(
     url: context.baseURL,
     path: SETTLE_EXISTING_ACCOUNT_PATH,
   });
-  return receipt;
+  return rememberGaslessAcceptance(config, context.chainId, "deposits", receipt);
 }

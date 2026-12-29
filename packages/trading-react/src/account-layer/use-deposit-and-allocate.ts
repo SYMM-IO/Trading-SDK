@@ -15,6 +15,7 @@ import type { SymmioRequestError } from "../errors/symmio-request-error";
 import { useSymmioChainId } from "../provider/use-symmio-chain-id";
 import { useSymmioConfig } from "../provider/use-symmio-config";
 import { resolveWriteResult, type WriteParameters, type WriteResult } from "../transactions";
+import { shouldRefreshWriteReads } from "../transactions/should-refresh-write-reads";
 import { predicateMatch } from "../utils";
 
 /**
@@ -66,7 +67,7 @@ export function useDepositAndAllocate(
       try {
         const resolvedChainId = variables.chainId ?? chainId;
         const hash = await base.mutationFn({ ...variables, chainId: resolvedChainId });
-        return resolveWriteResult(config, hash, {
+        return await resolveWriteResult(config, hash, {
           chainId: resolvedChainId,
           waitForReceipt: parameters.waitForReceipt,
           confirmations: parameters.confirmations,
@@ -75,7 +76,8 @@ export function useDepositAndAllocate(
         throw normalizeSymmError(err);
       }
     },
-    onSuccess: (_result, variables) => {
+    onSettled: (_result, error, variables) => {
+      if (!shouldRefreshWriteReads(error)) return;
       // Deposit side: the connected wallet's collateral allowance + balance drop.
       const walletPartial = address ? { owner: address } : undefined;
       void queryClient.invalidateQueries({ predicate: predicateMatch(getCollateralAllowanceQueryKey, walletPartial) });
