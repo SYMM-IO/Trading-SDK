@@ -88,6 +88,8 @@ Keys include the batch and projection inputs; changed amounts/accounts select a 
 
 A cached result is never a submission guard. Reconcile pending operations and perform a fresh check for the final calls before a new relay. The hooks do not alter existing write behavior. Public hook types are `UseGaslessBatchFundingParameters`, `UseGaslessBatchFundingReturnType`, `UseGaslessMarginFundingParameters` and `UseGaslessMarginFundingReturnType`.
 
+A verified `GASLESS_SUCCEEDED_WITHOUT_TX` refreshes the same affected queries as a confirmed write, including account balances, pending withdrawals, fee allowances, delegations, quotes and timelock state as applicable. A rejected or unresolved write does not trigger a success refresh.
+
 ## Request lifecycle
 
 ### `useGaslessRequest`
@@ -146,6 +148,10 @@ set. `status` is a cadence input, not cache identity — it never enters the que
   protocolInstance, service, requestId)` with the receipt's `owner`, `walletIds` and `idempotencyKey`. The transparent
   mode hands the same shape to the config's `execution.onEvent` observer as a `GaslessAcceptedRequest`.
 </Callout>
+
+## Mutation retries
+
+Relay hooks and write hooks that accept `gasless` disable TanStack mutation retries. A global `mutations.retry` setting also stays disabled for wallet calls and preflight errors on these hooks. This prevents a second submission with a new key when a confirmed write has no hash. Track the original ID and [recover the action](/core/gasless/recovering-writes). Status polling and retries of the exact signed payload keep their own policies.
 
 ## Relays
 

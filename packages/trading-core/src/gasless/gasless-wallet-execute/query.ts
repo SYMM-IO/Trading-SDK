@@ -19,6 +19,7 @@ import {
 export function gaslessWalletExecuteMutationOptions(config: Config) {
   return {
     mutationKey: ["gaslessWalletExecute"] as const,
+    retry: false as const,
     mutationFn: (variables: GaslessWalletExecuteParameters): Promise<GaslessWalletExecuteReturnType> =>
       gaslessWalletExecute(config, variables),
   };

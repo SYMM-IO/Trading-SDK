@@ -21,6 +21,7 @@ import {
 export function requestToCancelCloseRequestMutationOptions(config: Config) {
   return {
     mutationKey: ["requestToCancelCloseRequest"] as const,
+    retry: false as const,
     mutationFn: (variables: RequestToCancelCloseRequestParameters) => requestToCancelCloseRequest(config, variables),
   };
 }

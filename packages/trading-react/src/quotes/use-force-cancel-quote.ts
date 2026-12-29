@@ -8,12 +8,13 @@ import {
   getQuoteQueryKey,
   type ForceCancelQuoteParameters,
 } from "@symmio/trading-core";
-import { useMutation, useQueryClient, type UseMutationResult } from "@tanstack/react-query";
+import { useQueryClient, type UseMutationResult } from "@tanstack/react-query";
 import { normalizeSymmError } from "../errors/normalize-symm-error";
 import type { SymmioRequestError } from "../errors/symmio-request-error";
 import { useSymmioChainId } from "../provider/use-symmio-chain-id";
 import { useSymmioConfig } from "../provider/use-symmio-config";
 import { resolveWriteResult, type WriteParameters, type WriteResult } from "../transactions";
+import { useWriteMutation } from "../transactions/use-write-mutation";
 import { invalidateAccountBalances, predicateMatch } from "../utils";
 
 /** Parameters for {@link useForceCancelQuote}. */
@@ -50,8 +51,8 @@ export function useForceCancelQuote(parameters: UseForceCancelQuoteParameters = 
 
   const base = forceCancelQuoteMutationOptions(config);
 
-  return useMutation<ForceCancelQuoteResult, SymmioRequestError, ForceCancelQuoteParameters>({
-    mutationKey: base.mutationKey,
+  return useWriteMutation<ForceCancelQuoteResult, ForceCancelQuoteParameters>({
+    ...base,
     mutationFn: async (variables) => {
       try {
         const resolvedChainId = variables.chainId ?? chainId;
@@ -65,7 +66,7 @@ export function useForceCancelQuote(parameters: UseForceCancelQuoteParameters = 
         throw normalizeSymmError(err);
       }
     },
-    onSuccess: (_result, variables) => {
+    refresh: (_result, variables) => {
       // The force-cancelled quote leaves the pending set — refetch the pending
       // reads (full quotes + ids), the open positions for this partyA, and the
       // quote's own `getQuote` hydration (the read carrying `quoteStatus`) after the

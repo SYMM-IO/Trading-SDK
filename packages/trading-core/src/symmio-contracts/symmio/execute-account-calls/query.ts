@@ -20,6 +20,7 @@ import { executeAccountCalls, type ExecuteAccountCallsParameters } from "./execu
 export function executeAccountCallsMutationOptions(config: Config) {
   return {
     mutationKey: ["executeAccountCalls"] as const,
+    retry: false as const,
     mutationFn: (variables: ExecuteAccountCallsParameters) => executeAccountCalls(config, variables),
   };
 }

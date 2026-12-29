@@ -9,14 +9,14 @@ import {
   type RemoveMarginParameters,
   type SingleUpnlSig,
 } from "@symmio/trading-core";
-import { useMutation, useQueryClient, type UseMutationResult } from "@tanstack/react-query";
+import { useQueryClient, type UseMutationResult } from "@tanstack/react-query";
 import { normalizeProtectedWriteError } from "../errors/normalize-protected-write-error";
 import { normalizeSymmError } from "../errors/normalize-symm-error";
 import type { SymmioRequestError } from "../errors/symmio-request-error";
 import { useSymmioChainId } from "../provider/use-symmio-chain-id";
 import { useSymmioConfig } from "../provider/use-symmio-config";
 import { resolveWriteResult, type AutomaticTimelockWriteParameters, type WriteResult } from "../transactions";
-import { shouldRefreshWriteReads } from "../transactions/should-refresh-write-reads";
+import { useWriteMutation } from "../transactions/use-write-mutation";
 import { predicateMatch } from "../utils";
 import { useAutomaticTimelock } from "./use-automatic-timelock";
 
@@ -73,8 +73,8 @@ export function useRemoveMargin(parameters: UseRemoveMarginParameters = {}): Use
 
   const base = removeMarginMutationOptions(config);
 
-  return useMutation<RemoveMarginResult, SymmioRequestError, RemoveMarginVariables>({
-    mutationKey: base.mutationKey,
+  return useWriteMutation<RemoveMarginResult, RemoveMarginVariables>({
+    ...base,
     mutationFn: async (variables) => {
       let authorization = variables.timelock;
       try {
@@ -111,8 +111,7 @@ export function useRemoveMargin(parameters: UseRemoveMarginParameters = {}): Use
         throw authorization ? normalizeProtectedWriteError(err, authorization) : normalizeSymmError(err);
       }
     },
-    onSettled: (_result, error, variables) => {
-      if (!shouldRefreshWriteReads(error)) return;
+    refresh: (_result, variables) => {
       const partial = { account: variables.virtualAccount };
       void queryClient.invalidateQueries({ predicate: predicateMatch(getAccountBalanceInfoQueryKey, partial) });
       void queryClient.invalidateQueries({ predicate: predicateMatch(getAccountBalanceOfQueryKey, partial) });

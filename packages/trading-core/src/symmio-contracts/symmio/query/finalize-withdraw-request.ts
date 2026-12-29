@@ -19,6 +19,7 @@ import { finalizeWithdrawRequest, type FinalizeWithdrawRequestParameters } from 
 export function finalizeWithdrawRequestMutationOptions(config: Config) {
   return {
     mutationKey: ["finalizeWithdrawRequest"] as const,
+    retry: false as const,
     mutationFn: (variables: FinalizeWithdrawRequestParameters) => finalizeWithdrawRequest(config, variables),
   };
 }

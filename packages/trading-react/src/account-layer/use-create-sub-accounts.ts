@@ -7,13 +7,13 @@ import {
   getUserSubAccountsQueryKey,
   type CreateSubAccountsParameters,
 } from "@symmio/trading-core";
-import { useMutation, useQueryClient, type UseMutationResult } from "@tanstack/react-query";
+import { useQueryClient, type UseMutationResult } from "@tanstack/react-query";
 import { normalizeSymmError } from "../errors/normalize-symm-error";
 import type { SymmioRequestError } from "../errors/symmio-request-error";
 import { useSymmioChainId } from "../provider/use-symmio-chain-id";
 import { useSymmioConfig } from "../provider/use-symmio-config";
 import { resolveWriteResult, type WriteParameters, type WriteResult } from "../transactions";
-import { shouldRefreshWriteReads } from "../transactions/should-refresh-write-reads";
+import { useWriteMutation } from "../transactions/use-write-mutation";
 import { predicateMatch } from "../utils";
 
 /**
@@ -65,8 +65,8 @@ export function useCreateSubAccounts(parameters: UseCreateSubAccountsParameters 
 
   const base = createSubAccountsMutationOptions(config);
 
-  return useMutation<CreateSubAccountsResult, SymmioRequestError, CreateSubAccountsParameters>({
-    mutationKey: base.mutationKey,
+  return useWriteMutation<CreateSubAccountsResult, CreateSubAccountsParameters>({
+    ...base,
     mutationFn: async (variables) => {
       try {
         const resolvedChainId = variables.chainId ?? chainId;
@@ -80,8 +80,7 @@ export function useCreateSubAccounts(parameters: UseCreateSubAccountsParameters 
         throw normalizeSymmError(err);
       }
     },
-    onSettled: (_result, error) => {
-      if (!shouldRefreshWriteReads(error)) return;
+    refresh: () => {
       // The host resolver may use an embedded owner or a session key unrelated to wagmi.
       // Invalidate every owner variant; active lists refetch without an extra owner RPC.
       void queryClient.invalidateQueries({ predicate: predicateMatch(getUserSubAccountsQueryKey) });

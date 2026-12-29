@@ -19,6 +19,7 @@ import { editAccountName, type EditAccountNameParameters } from "../actions/edit
 export function editAccountNameMutationOptions(config: Config) {
   return {
     mutationKey: ["editAccountName"] as const,
+    retry: false as const,
     mutationFn: (variables: EditAccountNameParameters) => editAccountName(config, variables),
   };
 }

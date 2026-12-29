@@ -15,6 +15,7 @@ import { invalidateTimelockExecutionReads } from "../gasless/invalidate-relay-re
 import { useSymmioChainId } from "../provider/use-symmio-chain-id";
 import { useSymmioConfig } from "../provider/use-symmio-config";
 import { resolveWriteResult, type AutomaticTimelockWriteParameters, type WriteResult } from "../transactions";
+import { shouldRefreshWriteReads } from "../transactions/should-refresh-write-reads";
 import { useAutomaticTimelock } from "./use-automatic-timelock";
 
 /** Execute named Core calls atomically, optionally with per-call timelock authorizations. */
@@ -31,12 +32,18 @@ export function useExecuteAccountCalls(
     retry: false,
     mutationFn: async (variables) => {
       let authorization = variables.timelock;
+      let refresh: (() => void) | undefined;
       try {
         const resolvedChainId = variables.chainId ?? chainId;
         const account = variables.account;
         const affected = variables.calls.map((call) =>
           encodeFunctionData({ abi: symmioAbi as Abi, functionName: call.functionName, args: call.args }),
         );
+        refresh = () => {
+          const scope = { configKey: config.getChainConfigKey(resolvedChainId) };
+          for (const raw of affected)
+            invalidateTimelockExecutionReads(client, scope, encodeTimelockedCoreCall(account, raw));
+        };
         authorization ??= await automaticTimelock.batch(variables, {
           account,
           chainId: resolvedChainId,
@@ -52,16 +59,14 @@ export function useExecuteAccountCalls(
           waitForReceipt: parameters.waitForReceipt,
           confirmations: parameters.confirmations,
         });
-        if (result.receipt) {
-          const scope = { configKey: config.getChainConfigKey(resolvedChainId) };
-          for (const raw of affected)
-            invalidateTimelockExecutionReads(client, scope, encodeTimelockedCoreCall(account, raw));
-        }
+        if (result.receipt) refresh();
         automaticTimelock.finish(variables, result);
         return result;
       } catch (error) {
         automaticTimelock.fail(variables, error);
-        throw authorization ? normalizeProtectedWriteError(error, authorization) : normalizeSymmError(error);
+        const failure = authorization ? normalizeProtectedWriteError(error, authorization) : normalizeSymmError(error);
+        if (shouldRefreshWriteReads(failure)) refresh?.();
+        throw failure;
       }
     },
   });

@@ -6,14 +6,14 @@ import {
   getUserSubAccountsQueryKey,
   type EditAccountNameParameters,
 } from "@symmio/trading-core";
-import { useMutation, useQueryClient, type UseMutationResult } from "@tanstack/react-query";
+import { useQueryClient, type UseMutationResult } from "@tanstack/react-query";
 import { useConnection } from "wagmi";
 import { normalizeSymmError } from "../errors/normalize-symm-error";
 import type { SymmioRequestError } from "../errors/symmio-request-error";
 import { useSymmioChainId } from "../provider/use-symmio-chain-id";
 import { useSymmioConfig } from "../provider/use-symmio-config";
 import { resolveWriteResult, type WriteParameters, type WriteResult } from "../transactions";
-import { shouldRefreshWriteReads } from "../transactions/should-refresh-write-reads";
+import { useWriteMutation } from "../transactions/use-write-mutation";
 import { predicateMatch } from "../utils";
 
 /**
@@ -52,8 +52,8 @@ export function useEditAccountName(parameters: UseEditAccountNameParameters = {}
 
   const base = editAccountNameMutationOptions(config);
 
-  return useMutation<EditAccountNameResult, SymmioRequestError, EditAccountNameParameters>({
-    mutationKey: base.mutationKey,
+  return useWriteMutation<EditAccountNameResult, EditAccountNameParameters>({
+    ...base,
     mutationFn: async (variables) => {
       try {
         const resolvedChainId = variables.chainId ?? chainId;
@@ -67,8 +67,7 @@ export function useEditAccountName(parameters: UseEditAccountNameParameters = {}
         throw normalizeSymmError(err);
       }
     },
-    onSettled: (_result, error, variables) => {
-      if (!shouldRefreshWriteReads(error)) return;
+    refresh: (_result, variables) => {
       // The name lives in BOTH the list read and the single-subaccount read, so
       // invalidate both: `getUserSubAccounts` (every list for the connected user)
       // and `getSubAccount` for the renamed account. Without the latter, a mounted

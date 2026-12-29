@@ -41,6 +41,10 @@ Writes that are not in this table (`approveCollateral`, `requestToRegisterAffili
   cannot bootstrap a wallet's first account, since it has to be signed under one that already exists.
 </Callout>
 
+## Mutation retries
+
+TanStack mutation options for relayable writes, explicit relays and resubmission set `retry: false`. This overrides application-wide mutation retries even for preflight errors and wallet execution, because one mutation can choose its execution mode per call. Repeating the mutation could generate a new idempotency key and submit the action twice. The limited transport retry of the same signed payload and [status polling](/core/gasless/get-gasless-request) remain available.
+
 ## The dispatch, in order
 
 1. Resolve the mode: per-call `gasless` overrides `execution.mode`; the default is `"wallet"` (zero overhead). A caller-owned `gasless.idempotencyKey` makes the call strictly gasless — no wallet path and no automatic fallback.

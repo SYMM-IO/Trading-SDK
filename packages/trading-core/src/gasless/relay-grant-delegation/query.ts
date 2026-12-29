@@ -19,6 +19,7 @@ import {
 export function relayGrantDelegationMutationOptions(config: Config) {
   return {
     mutationKey: ["relayGrantDelegation"] as const,
+    retry: false as const,
     mutationFn: (variables: RelayGrantDelegationParameters): Promise<RelayGrantDelegationReturnType> =>
       relayGrantDelegation(config, variables),
   };

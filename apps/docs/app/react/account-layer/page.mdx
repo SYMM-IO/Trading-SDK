@@ -194,7 +194,7 @@ TanStack `query` overrides pass through.
   Pass `gasless: true` in the mutation variables to sign an InstantLayer operation and let the relayer pay the gas.
 </Callout>
 
-For `useCreateSubAccounts`, `useEditAccountName`, `useDeleteSubAccount`, `useAllocate`, `useDeallocate`, `useAddMargin`, `useRemoveMargin`, `useDeposit` and `useDepositAndAllocate`, a verified success without a hash also invalidates the affected queries. If a mutation rejects with `GASLESS_SUCCEEDED_WITHOUT_TX`, keep its successful request ID and [check the status](/react/gasless#usegaslessrequest) for the hash. Do not send the action again.
+Account writes, including protected calls and policy changes, invalidate their affected queries on verified gasless success even when the response lacks a hash. If a mutation rejects with `GASLESS_SUCCEEDED_WITHOUT_TX`, keep its successful request ID and [check the status](/react/gasless#usegaslessrequest) for the hash. Do not send the action again.
 
 Every hook below returns react-query's `UseMutationResult` — call `mutate(inputs)` (or `mutateAsync`), watch `isPending` / `data` / `error`, and the hook invalidates the reads it affected on your behalf.
 

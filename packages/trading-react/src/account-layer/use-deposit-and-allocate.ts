@@ -8,14 +8,14 @@ import {
   getCollateralBalanceQueryKey,
   type DepositAndAllocateForAccountParameters,
 } from "@symmio/trading-core";
-import { useMutation, useQueryClient, type UseMutationResult } from "@tanstack/react-query";
+import { useQueryClient, type UseMutationResult } from "@tanstack/react-query";
 import { useConnection } from "wagmi";
 import { normalizeSymmError } from "../errors/normalize-symm-error";
 import type { SymmioRequestError } from "../errors/symmio-request-error";
 import { useSymmioChainId } from "../provider/use-symmio-chain-id";
 import { useSymmioConfig } from "../provider/use-symmio-config";
 import { resolveWriteResult, type WriteParameters, type WriteResult } from "../transactions";
-import { shouldRefreshWriteReads } from "../transactions/should-refresh-write-reads";
+import { useWriteMutation } from "../transactions/use-write-mutation";
 import { predicateMatch } from "../utils";
 
 /**
@@ -61,8 +61,8 @@ export function useDepositAndAllocate(
 
   const base = depositAndAllocateForAccountMutationOptions(config);
 
-  return useMutation<DepositAndAllocateResult, SymmioRequestError, DepositAndAllocateForAccountParameters>({
-    mutationKey: base.mutationKey,
+  return useWriteMutation<DepositAndAllocateResult, DepositAndAllocateForAccountParameters>({
+    ...base,
     mutationFn: async (variables) => {
       try {
         const resolvedChainId = variables.chainId ?? chainId;
@@ -76,8 +76,7 @@ export function useDepositAndAllocate(
         throw normalizeSymmError(err);
       }
     },
-    onSettled: (_result, error, variables) => {
-      if (!shouldRefreshWriteReads(error)) return;
+    refresh: (_result, variables) => {
       // Deposit side: the connected wallet's collateral allowance + balance drop.
       const walletPartial = address ? { owner: address } : undefined;
       void queryClient.invalidateQueries({ predicate: predicateMatch(getCollateralAllowanceQueryKey, walletPartial) });

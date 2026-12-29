@@ -19,6 +19,7 @@ import { grantDelegation, type GrantDelegationParameters } from "../actions/gran
 export function grantDelegationMutationOptions(config: Config) {
   return {
     mutationKey: ["grantDelegation"] as const,
+    retry: false as const,
     mutationFn: (variables: GrantDelegationParameters) => grantDelegation(config, variables),
   };
 }

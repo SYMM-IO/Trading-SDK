@@ -10,7 +10,7 @@ import {
   symmioAbi,
   type ExecuteProtectedFunctionParameters,
 } from "@symmio/trading-core";
-import { useMutation, useQueryClient, type UseMutationResult } from "@tanstack/react-query";
+import { useQueryClient, type UseMutationResult } from "@tanstack/react-query";
 import { encodeFunctionData, getAbiItem, type Abi, type AbiFunction } from "viem";
 import { normalizeProtectedWriteError } from "../errors/normalize-protected-write-error";
 import type { SymmioRequestError } from "../errors/symmio-request-error";
@@ -18,6 +18,7 @@ import { invalidateTimelockExecutionReads } from "../gasless/invalidate-relay-re
 import { useSymmioChainId } from "../provider/use-symmio-chain-id";
 import { useSymmioConfig } from "../provider/use-symmio-config";
 import { resolveWriteResult, type WriteParameters, type WriteResult } from "../transactions";
+import { useWriteMutation } from "../transactions/use-write-mutation";
 
 /** Return the SDK encoder for validating named function input before an action. */
 export function useProtectedFunctionEncoder(): typeof encodeProtectedFunction {
@@ -61,7 +62,7 @@ export function useProtectedFunction(
   const chainId = useSymmioChainId();
   const client = useQueryClient();
   const base = executeProtectedFunctionMutationOptions(config);
-  return useMutation({
+  return useWriteMutation({
     mutationKey: base.mutationKey,
     retry: false,
     mutationFn: async (variables) => {
@@ -77,8 +78,8 @@ export function useProtectedFunction(
         throw normalizeProtectedWriteError(error, variables.timelock);
       }
     },
-    onSuccess: (result, variables) => {
-      if (!result.receipt) return;
+    refresh: (result, variables) => {
+      if (result && !result.receipt) return;
       const abi = variables.target === "core" ? symmioAbi : accountLayerAbi;
       const raw = encodeFunctionData({ abi: abi as Abi, functionName: variables.functionName, args: variables.args });
       const inner = variables.target === "core" ? encodeTimelockedCoreCall(variables.account, raw) : raw;

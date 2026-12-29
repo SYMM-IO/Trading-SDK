@@ -7,7 +7,7 @@ import {
   getUserSubAccountsQueryKey,
   type DeleteSubAccountParameters,
 } from "@symmio/trading-core";
-import { useMutation, useQueryClient, type UseMutationResult } from "@tanstack/react-query";
+import { useQueryClient, type UseMutationResult } from "@tanstack/react-query";
 import { useConnection } from "wagmi";
 import { normalizeProtectedWriteError } from "../errors/normalize-protected-write-error";
 import { normalizeSymmError } from "../errors/normalize-symm-error";
@@ -15,7 +15,7 @@ import type { SymmioRequestError } from "../errors/symmio-request-error";
 import { useSymmioChainId } from "../provider/use-symmio-chain-id";
 import { useSymmioConfig } from "../provider/use-symmio-config";
 import { resolveWriteResult, type AutomaticTimelockWriteParameters, type WriteResult } from "../transactions";
-import { shouldRefreshWriteReads } from "../transactions/should-refresh-write-reads";
+import { useWriteMutation } from "../transactions/use-write-mutation";
 import { predicateMatch } from "../utils";
 import { useAutomaticTimelock } from "./use-automatic-timelock";
 
@@ -59,8 +59,8 @@ export function useDeleteSubAccount(parameters: UseDeleteSubAccountParameters = 
 
   const base = deleteSubAccountMutationOptions(config);
 
-  return useMutation<DeleteSubAccountResult, SymmioRequestError, DeleteSubAccountParameters>({
-    mutationKey: base.mutationKey,
+  return useWriteMutation<DeleteSubAccountResult, DeleteSubAccountParameters>({
+    ...base,
     mutationFn: async (variables) => {
       let authorization = variables.timelock;
       try {
@@ -89,8 +89,7 @@ export function useDeleteSubAccount(parameters: UseDeleteSubAccountParameters = 
         throw authorization ? normalizeProtectedWriteError(err, authorization) : normalizeSymmError(err);
       }
     },
-    onSettled: (_result, error) => {
-      if (!shouldRefreshWriteReads(error)) return;
+    refresh: () => {
       const partial = address ? { user: address } : undefined;
       void queryClient.invalidateQueries({ predicate: predicateMatch(getUserSubAccountsQueryKey, partial) });
       void queryClient.invalidateQueries({ predicate: predicateMatch(getUserSubAccountsAddressesQueryKey, partial) });
