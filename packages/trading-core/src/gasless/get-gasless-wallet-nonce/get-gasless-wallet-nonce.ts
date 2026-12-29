@@ -1,9 +1,7 @@
 import type { Address } from "viem";
 import type { Config } from "../../core/config";
 import type { ChainIdParameter, Compute } from "../../shared/types/properties";
-import { gaslessLayerAbi } from "../../symmio-contracts/abi/v0.8.6/gasless-layer";
-import { resolveGaslessService } from "../resolve-gasless";
-import { assertGaslessWalletId } from "../wallet-id";
+import { readGaslessWalletNonce } from "../nonce-readers";
 
 /**
  * Parameters for {@link getGaslessWalletNonce}.
@@ -59,15 +57,5 @@ export async function getGaslessWalletNonce(
   config: Config,
   parameters: GetGaslessWalletNonceParameters,
 ): Promise<GetGaslessWalletNonceReturnType> {
-  const { chainId, owner, account } = parameters;
-  const walletId = assertGaslessWalletId(parameters.walletId ?? 0n);
-  const gasless = resolveGaslessService(config, { chainId });
-  const client = config.getClient({ chainId });
-
-  return client.readContract({
-    address: gasless.gaslessLayerAddress,
-    abi: gaslessLayerAbi,
-    functionName: "walletOperationNonces",
-    args: [owner, walletId, account],
-  });
+  return readGaslessWalletNonce(config, parameters);
 }

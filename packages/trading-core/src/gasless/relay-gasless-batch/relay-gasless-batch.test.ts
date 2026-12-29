@@ -413,6 +413,43 @@ describe("relayGaslessBatch", () => {
   describe("caller-owned idempotency key", () => {
     const CALLS = [{ functionName: "allocate", args: [5n] }] as const;
 
+    it("reads both streams at the post-expiry block if the retry itself landed on a lagging RPC", async () => {
+      vi.useFakeTimers();
+      try {
+        const { config, readContract, getBlock } = gaslessWriteTestConfig();
+        programReads(readContract);
+        const send = (idempotencyKey: string) =>
+          relayGaslessBatch(config, {
+            account: SUB_ACCOUNT,
+            calls: [...CALLS, { walletCalls: [TRANSFER] }],
+            idempotencyKey,
+          });
+        const lost = { isAxiosError: true, message: "socket hang up", config: { url: "/gateway/relay-instant" } };
+        post.mockRejectedValueOnce(lost).mockRejectedValueOnce(lost);
+        const first = send("batch-1").catch((err: unknown) => err);
+        await vi.advanceTimersByTimeAsync(2_500);
+        expect(await first).toMatchObject({ code: "GASLESS_SUBMIT_UNCONFIRMED" });
+
+        // A different transaction used both original nonces. The same-key retry really spent 7 and 5.
+        programReads(readContract, { nonces: 6n, walletOperationNonces: 4n });
+        post.mockResolvedValueOnce({ headers: HEADERS, data: { ...ACCEPTED, status: "succeeded" } });
+        await expect(send("batch-1")).resolves.toMatchObject({ status: "succeeded" });
+        vi.advanceTimersByTime(3_600_000);
+        getBlock.mockResolvedValue({ number: 125n, timestamp: BigInt(Math.floor(Date.now() / 1000)) });
+        programReads(readContract, {
+          nonces: ({ blockNumber }: { blockNumber?: bigint }) => (blockNumber === 125n ? 7n : 6n),
+          walletOperationNonces: ({ blockNumber }: { blockNumber?: bigint }) => (blockNumber === 125n ? 5n : 4n),
+        });
+        post.mockResolvedValueOnce({ headers: HEADERS, data: { ...ACCEPTED, request_id: "req-next" } });
+        await expect(send("batch-2")).resolves.toMatchObject({ requestId: "req-next" });
+        expect(post.mock.calls[3]?.[1]).toMatchObject({
+          signedOps: [{ replayAttackHeader: { nonce: 8 } }, { replayAttackHeader: { nonce: 6 } }],
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("shares the first acceptance between concurrent batches with the same key", async () => {
       const { config, readContract, signTypedData } = gaslessWriteTestConfig();
       programReads(readContract);

@@ -3,7 +3,6 @@ import type { Config } from "../../core/config";
 import { SymmError } from "../../shared/errors/symm-error";
 import { getInstantLayerEip712Domain, signSignedOperation } from "../../solvers/instant-open/shared/eip712";
 import { buildSignedOperation } from "../../solvers/instant-open/shared/operations";
-import { getInstantLayerNonce } from "../../symmio-contracts/instant-layer/actions/get-instant-layer-nonce";
 import { assertGaslessGatewayCoherence } from "../assert-gateway-coherence";
 import { GASLESS_SIGNATURE_LIFETIME_SECONDS } from "../constants";
 import { findUndelegatedGaslessSelectors, getCachedGaslessAccountOwner } from "../delegation-preflight";
@@ -22,6 +21,7 @@ import {
   submitOnGaslessNonceStream,
   withGaslessNonceLock,
 } from "../nonce-lock";
+import { readInstantLayerNonce } from "../nonce-readers";
 import { relayInstantOperations } from "../relay-instant-operations/relay-instant-operations";
 import { gaslessAcceptanceError, gaslessTerminalError } from "../terminal-error";
 import { GaslessRequestStatus, type GaslessSubmitReceipt } from "../types";
@@ -129,7 +129,7 @@ export async function submitGaslessWrite(
     const currentNonce = await readGaslessStreamNonce(
       config,
       streamKey,
-      () => getInstantLayerNonce(config, { chainId, account: resolvedSignerAccount }),
+      (block) => readInstantLayerNonce(config, { chainId, account: resolvedSignerAccount }, block),
       callerOwnedKey ? idempotencyKey : undefined,
     );
 

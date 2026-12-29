@@ -16,6 +16,7 @@ import {
   submitOnGaslessNonceStreams,
   withGaslessNonceLocks,
 } from "../../gasless/nonce-lock";
+import { readInstantLayerNonce } from "../../gasless/nonce-readers";
 import { signGaslessBatchOperations } from "../../gasless/relay-gasless-batch/sign-gasless-batch";
 import { resolveGaslessService } from "../../gasless/resolve-gasless";
 import { toGaslessSubmitReceipt } from "../../gasless/to-gasless-submit-receipt";
@@ -27,7 +28,6 @@ import { getInstantLayerEip712Domain, signSignedOperation } from "../../solvers/
 import { buildSignedOperation } from "../../solvers/instant-open/shared/operations";
 import { symmioAbi } from "../../symmio-contracts/abi/v0.8.6/symmio";
 import type { SignedTimelockApproval } from "../../symmio-contracts/account-layer/types";
-import { getInstantLayerNonce } from "../../symmio-contracts/instant-layer/actions/get-instant-layer-nonce";
 import {
   createHttpTimelockApprovalProvider,
   requestTimelockApproval,
@@ -238,13 +238,13 @@ export async function transferBetweenSubAccounts(
       readGaslessStreamNonce(
         config,
         sourceKey,
-        () => getInstantLayerNonce(config, { chainId, account: source }),
+        (block) => readInstantLayerNonce(config, { chainId, account: source }, block),
         sameKey,
       ),
       readGaslessStreamNonce(
         config,
         targetKey,
-        () => getInstantLayerNonce(config, { chainId, account: target }),
+        (block) => readInstantLayerNonce(config, { chainId, account: target }, block),
         sameKey,
       ),
     ]);

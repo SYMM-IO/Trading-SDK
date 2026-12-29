@@ -13,7 +13,6 @@ import { getIsDelegationActive } from "../../symmio-contracts/instant-layer/acti
 import { GASLESS_WALLET_OPERATION_TYPES, getGaslessGatewayEip712Domain } from "../eip712";
 import { toGaslessSafeNumber } from "../format-gasless-operation";
 import { getGaslessWalletAddress } from "../get-gasless-wallet-address/get-gasless-wallet-address";
-import { getGaslessWalletNonce } from "../get-gasless-wallet-nonce/get-gasless-wallet-nonce";
 import { postGaslessSubmit, resolveGaslessHttp } from "../http";
 import { resolveGaslessIdempotencyKey } from "../idempotency-key";
 import {
@@ -24,6 +23,7 @@ import {
   submitOnGaslessNonceStream,
   withGaslessNonceLock,
 } from "../nonce-lock";
+import { readGaslessWalletNonce } from "../nonce-readers";
 import { resolveGaslessWalletIdentities } from "../resolve-wallet-identities";
 import { toGaslessSubmitReceipt } from "../to-gasless-submit-receipt";
 import type { GaslessSubmitReceipt } from "../types";
@@ -294,7 +294,7 @@ export async function gaslessWalletExecute(
       readGaslessStreamNonce(
         config,
         streamKey,
-        () => getGaslessWalletNonce(config, { chainId, owner, walletId, account }),
+        (block) => readGaslessWalletNonce(config, { chainId, owner, walletId, account }, block),
         callerOwnedKey ? idempotencyKey : undefined,
       ),
     ]);

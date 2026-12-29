@@ -127,6 +127,48 @@ describe("resubmitGaslessRequest", () => {
     await expect(readGaslessStreamNonce(config, "wallet", async () => 2n, "fresh")).resolves.toBe(2n);
   });
 
+  it.each([
+    { status: "succeeded", duringRetry: false },
+    { status: "failed", duringRetry: false },
+    { status: "succeeded", duringRetry: true },
+  ])(
+    "keeps an earlier exact replay reporting $status across a second ambiguous attempt (duringRetry=$duringRetry)",
+    async ({ status, duringRetry }) => {
+      vi.useFakeTimers();
+      const { config, streams } = await lostBatch();
+      const other = { ...RELAY_SUBMIT, body: { ...RELAY_BODY, signatures: [`0x${"bc".repeat(65)}`] } };
+      const lost = { code: "GASLESS_SUBMIT_UNCONFIRMED", responseData: other };
+      post.mockResolvedValue({ headers: HEADERS, data: { request_id: "req-1", status } });
+      get.mockResolvedValue({ headers: HEADERS, data: { id: "req-1", status, tx_hash: null } });
+      await expect(
+        submitOnGaslessNonceStreams(
+          config,
+          streams.map(({ key, signedNonce }) => ({ key, signedNonce: signedNonce + 1n })),
+          {
+            chainId: GASLESS_TEST_CHAIN,
+            service: "operations",
+            idempotencyKey: "key-1",
+            callerOwnedKey: true,
+            deadline: BigInt(Math.floor(Date.now() / 1000) + 600),
+          },
+          async () => {
+            if (duringRetry) await resubmitGaslessRequest(config, RELAY_SUBMIT);
+            throw lost;
+          },
+          blocksGaslessNonceStream,
+        ),
+      ).rejects.toBe(lost);
+      if (!duringRetry) await resubmitGaslessRequest(config, RELAY_SUBMIT);
+      if (status === "succeeded") vi.advanceTimersByTime(700_000);
+      for (const { key, signedNonce } of streams) {
+        expect(getGaslessPendingAcceptance(config, [key], "key-1")).toMatchObject({ requestId: "req-1", status });
+        const next = readGaslessStreamNonce(config, key, async () => signedNonce - 1n, "fresh");
+        if (status === "succeeded") await expect(next).rejects.toMatchObject({ code: "GASLESS_NONCE_STREAM_BUSY" });
+        else await expect(next).resolves.toBe(signedNonce - 1n);
+      }
+    },
+  );
+
   it("frees a recovered queued request when a later replay reports failed for the same ID", async () => {
     const { config } = await lostBatch();
     post

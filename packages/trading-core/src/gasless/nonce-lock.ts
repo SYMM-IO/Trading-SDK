@@ -1,7 +1,9 @@
 import { keccak256, stringToHex, type Hash } from "viem";
 import type { Config } from "../core/config";
 import { SymmError } from "../shared/errors/symm-error";
+import { GASLESS_SIGNATURE_LIFETIME_SECONDS } from "./constants";
 import { isGaslessAcceptedInstanceMismatchError } from "./http";
+import type { NonceReadBlock } from "./nonce-readers";
 import { pendingFor, recordGaslessTerminal } from "./pending-nonces";
 import { rememberGaslessAcceptance } from "./request-outcomes";
 import { isGaslessAcceptanceInvalidError } from "./to-gasless-submit-receipt";
@@ -184,24 +186,26 @@ function sleep(ms: number): Promise<void> {
  * @param chainId - The chain the transaction mined on.
  * @param hash - The successful transaction.
  * @param budgetEndsAt - When to stop looking (ms since epoch).
- * @returns `true` once the receipt is visible, `false` when the budget ends first.
+ * @returns The successful receipt's block and client, or no proof if unavailable.
  */
 async function waitForReceiptOnRpc(
   config: Config,
   chainId: number,
   hash: Hash,
   budgetEndsAt: number,
-): Promise<boolean> {
+): Promise<NonceReadBlock | undefined> {
   const client = config.getClient({ chainId });
   for (;;) {
     try {
-      await client.getTransactionReceipt({ hash });
-      return true;
+      const { status, transactionHash, blockNumber } = await client.getTransactionReceipt({ hash });
+      if (status !== "success" || transactionHash?.toLowerCase() !== hash.toLowerCase()) return;
+      if (typeof blockNumber !== "bigint" || blockNumber < 0n) return;
+      return { client, blockNumber };
     } catch {
       /** Not visible on this RPC yet; poll again while the budget lasts. */
     }
     const remainingMs = budgetEndsAt - Date.now();
-    if (remainingMs <= 0) return false;
+    if (remainingMs <= 0) return;
     await sleep(Math.min(GASLESS_NONCE_STREAM_POLL_MS, remainingMs));
   }
 }
@@ -253,9 +257,10 @@ export function gaslessReplayDigest(submit: GaslessUnconfirmedSubmit): Hash | un
 export function linkGaslessNonceReplay(config: Config, digest: Hash | undefined, receipt: GaslessSubmitReceipt): void {
   if (!digest) return;
   for (const pending of pendingFor(config).values()) {
-    if (pending.accepted || pending.replayDigest !== digest) continue;
+    if (pending.accepted || !pending.replayDigests?.has(digest)) continue;
     pending.requestId = receipt.requestId;
     pending.accepted = { ...receipt };
+    pending.replayDigests = undefined;
   }
 }
 
@@ -328,19 +333,40 @@ export async function submitOnGaslessNonceStreams<result extends GaslessSubmitRe
   blocksStream: (err: unknown) => boolean,
 ): Promise<result> {
   const expiresAtMs = Number(pending.deadline) * 1_000;
+  // A prior attempt may predate this config. Submission starts after the SDK call, so
+  // counting the maximum signature lifetime plus a minute from here is conservative.
+  const recoveryEndsAtMs = Math.max(expiresAtMs, Date.now() + (GASLESS_SIGNATURE_LIFETIME_SECONDS + 60) * 1_000);
   const record = (accepted: result | null, replayDigest?: Hash) => {
     for (const stream of streams) {
+      // Same-key retries may be signed against different RPC heads. Keep the highest nonce and
+      // the last possible expiry, including when a later read went backwards.
+      const previous = pendingFor(config).get(stream.key);
+      const retry =
+        pending.callerOwnedKey &&
+        previous &&
+        !previous.raisesFloor &&
+        previous.idempotencyKey === pending.idempotencyKey &&
+        previous.chainId === pending.chainId &&
+        previous.service === pending.service;
+      // An exact replay can recover the ID while a rebuilt retry is in flight.
+      const recovered = retry ? previous.accepted : null;
+      const receipt = recovered ?? accepted;
+      let replayDigests = retry ? previous.replayDigests : undefined;
+      if (!receipt && replayDigest) (replayDigests ??= new Set()).add(replayDigest);
       pendingFor(config).set(stream.key, {
-        signedNonce: stream.signedNonce,
-        requestId: accepted?.requestId ?? null,
+        signedNonce: retry && previous.signedNonce > stream.signedNonce ? previous.signedNonce : stream.signedNonce,
+        requestId: receipt?.requestId ?? null,
         service: pending.service,
         chainId: pending.chainId,
-        expiresAtMs,
+        expiresAtMs: retry ? Math.max(previous.expiresAtMs, expiresAtMs) : expiresAtMs,
+        recoveryEndsAtMs: retry ? Math.max(previous.recoveryEndsAtMs, recoveryEndsAtMs) : recoveryEndsAtMs,
         idempotencyKey: pending.idempotencyKey,
         raisesFloor: !pending.callerOwnedKey,
         // Never allow a caller mutating the returned status to release a pending signature.
-        accepted: accepted ? { ...accepted } : null,
-        replayDigest,
+        accepted: receipt ? { ...receipt } : null,
+        successHash: retry ? previous.successHash : undefined,
+        observedNonce: retry ? previous.observedNonce : undefined,
+        replayDigests: receipt ? undefined : replayDigests,
       });
     }
   };
@@ -424,12 +450,11 @@ export function getGaslessPendingAcceptance(
  * see the block. `succeeded` is the relayer's node's view and a public RPC can
  * trail it, so the signed nonce becomes a floor under every later read on the
  * stream; the relayer simulates the next submit against its own node, which
- * already has the block. A submit under a caller-owned key never raises that
- * floor: the service may have answered it with an earlier request under the
- * key, whose nonce is not the one recorded here. Its success instead makes the
- * read wait until this RPC returns the successful transaction's receipt, so the
- * nonce it reads includes that block; when the budget runs out first, the read
- * throws rather than return a nonce it knows may be spent.
+ * already has the block. With a caller-owned key the service can return an
+ * earlier request for a different nonce. Only an observed consumed nonce may
+ * raise that floor. A read at the successful receipt's block, or at a block
+ * after all possible signatures expired when receipt state is unavailable, can settle
+ * which nonce was consumed. Otherwise the stream stays blocked.
  *
  * An attempt under the **same** caller-owned key as the pending submit does not
  * wait for it. Both carry one key, and the service accepts a key at most once,
@@ -450,7 +475,7 @@ export function getGaslessPendingAcceptance(
 export async function readGaslessStreamNonce(
   config: Config,
   key: string,
-  readConsumedNonce: () => Promise<bigint>,
+  readConsumedNonce: (block?: NonceReadBlock) => Promise<bigint>,
   idempotencyKey?: string,
 ): Promise<bigint> {
   /** Every read is raised to the nonce a `succeeded` relay on this stream is known to have consumed. */
@@ -468,10 +493,11 @@ export async function readGaslessStreamNonce(
   if (idempotencyKey !== undefined && pending.idempotencyKey === idempotencyKey) return consumed;
 
   // A sibling read can outlive a rejected Promise.all and finish after another relay owns the stream.
-  const clearObserved = () => {
+  const clearObserved = (observed?: bigint) => {
     if (pendingFor(config).get(key) !== pending) return;
-    if (pending.raisesFloor && pending.accepted?.status === GaslessRequestStatus.SUCCEEDED) {
-      raiseConsumedFloor(config, key, pending.signedNonce);
+    if (pending.accepted?.status === GaslessRequestStatus.SUCCEEDED) {
+      const spent = pending.raisesFloor ? pending.signedNonce : observed;
+      if (spent !== undefined) raiseConsumedFloor(config, key, spent);
     }
     clearGaslessPendingNonce(config, key);
   };
@@ -479,7 +505,7 @@ export async function readGaslessStreamNonce(
   const budgetEndsAt = Math.min(succeeded ? Infinity : pending.expiresAtMs, Date.now() + GASLESS_NONCE_STREAM_WAIT_MS);
   // Expiry only settles a possible future execution. An observed success already spent a nonce.
   if (pending.signedNonce <= consumed || budgetEndsAt <= Date.now()) {
-    clearObserved();
+    clearObserved(consumed);
     return consumed;
   }
 
@@ -507,13 +533,28 @@ export async function readGaslessStreamNonce(
       }
     }
     if (pending.accepted && isGaslessRequestTerminal(pending.accepted.status)) {
-      if (
-        pending.accepted.status === GaslessRequestStatus.SUCCEEDED &&
-        !pending.raisesFloor &&
-        (!pending.successHash ||
-          !(await waitForReceiptOnRpc(config, pending.chainId, pending.successHash, budgetEndsAt)))
-      ) {
-        // A caller-owned key can match a different attempt. Its most recently signed nonce is no proof.
+      if (pending.accepted.status === GaslessRequestStatus.SUCCEEDED && !pending.raisesFloor) {
+        // Keep the strongest observation while blocked. A different node can
+        // report a lower nonce on the next attempt to reconcile this success.
+        if (pending.observedNonce === undefined || consumed > pending.observedNonce) pending.observedNonce = consumed;
+        const { successHash } = pending;
+        // A node may prune a successful transaction or its historical state.
+        // Once the full recovery window passes, try the receipt once, then
+        // require the same independent block proof as for a hashless success.
+        const receiptBudget = Math.min(budgetEndsAt, pending.recoveryEndsAtMs);
+        const receiptNonce = successHash
+          ? await readPinnedNonce(
+              await waitForReceiptOnRpc(config, pending.chainId, successHash, receiptBudget),
+              readConsumedNonce,
+            )
+          : undefined;
+        const observed = receiptNonce ?? (await readNonceAfterExpiry(config, pending, readConsumedNonce));
+        // A receipt can predate our latest nonce read. A post-expiry head must not go backwards.
+        if (observed !== undefined && (receiptNonce !== undefined || observed >= pending.observedNonce)) {
+          const spent = observed > pending.observedNonce ? observed : pending.observedNonce;
+          clearObserved(spent);
+          return spent;
+        }
         throw new SymmError(
           "api",
           "GASLESS_NONCE_STREAM_BUSY",
@@ -528,7 +569,7 @@ export async function readGaslessStreamNonce(
     await sleep(GASLESS_NONCE_STREAM_POLL_MS);
     const latest = await readFloored();
     if (latest >= pending.signedNonce) {
-      clearObserved();
+      clearObserved(latest);
       return latest;
     }
   }
@@ -538,4 +579,38 @@ export async function readGaslessStreamNonce(
     "GASLESS_NONCE_STREAM_BUSY",
     `Gasless: nonce ${pending.signedNonce} was signed on this stream${pending.requestId ? ` for request ${pending.requestId}` : " for a submit that returned no trackable request id"} and has not landed yet. Signing now would collide with it — wait for that request to finish, or for its deadline to pass, before retrying.`,
   );
+}
+
+/** A successful operation always consumes a positive nonce. Missing pinned state proves nothing. */
+async function readPinnedNonce(
+  block: NonceReadBlock | undefined,
+  readConsumedNonce: (block: NonceReadBlock) => Promise<bigint>,
+): Promise<bigint | undefined> {
+  if (!block) return;
+  try {
+    const nonce = await readConsumedNonce(block);
+    return typeof nonce === "bigint" && nonce > 0n ? nonce : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Require a nonce from the same mined block that proves every signature has expired. */
+async function readNonceAfterExpiry(
+  config: Config,
+  pending: { chainId: number; recoveryEndsAtMs: number },
+  readConsumedNonce: (block: NonceReadBlock) => Promise<bigint>,
+): Promise<bigint | undefined> {
+  try {
+    const client = config.getClient({ chainId: pending.chainId });
+    const { timestamp, number } = await client.getBlock({ blockTag: "latest" });
+    // Even multiple shorter retries may all postdate a reload. They cannot establish
+    // the original signature's deadline, so require the full SDK recovery window.
+    if (typeof timestamp !== "bigint" || timestamp * 1000n <= BigInt(pending.recoveryEndsAtMs)) return;
+    if (typeof number !== "bigint" || number < 0n) return;
+    return await readPinnedNonce({ client, blockNumber: number }, readConsumedNonce);
+  } catch {
+    // Unavailable block or pinned state: keep the original guard for the next attempt.
+    return undefined;
+  }
 }

@@ -8,7 +8,6 @@ import type {
   GaslessIdempotencyKeyParameter,
 } from "../../shared/types/properties";
 import { generateSalt } from "../../solvers/instant-open/shared/operations";
-import { getInstantLayerNonce } from "../../symmio-contracts/instant-layer/actions/get-instant-layer-nonce";
 import { assertGaslessGatewayCoherence } from "../assert-gateway-coherence";
 import type { GaslessBatchCall } from "../batch/calls";
 import {
@@ -22,7 +21,6 @@ import { GASLESS_SIGNATURE_LIFETIME_SECONDS } from "../constants";
 import { getCachedGaslessAccountOwner } from "../delegation-preflight";
 import { formatGaslessOperation } from "../format-gasless-operation";
 import { getGaslessFeeQuote } from "../get-gasless-fee-quote/get-gasless-fee-quote";
-import { getGaslessWalletNonce } from "../get-gasless-wallet-nonce/get-gasless-wallet-nonce";
 import { postGaslessSubmit, resolveGaslessHttp } from "../http";
 import { resolveGaslessIdempotencyKey } from "../idempotency-key";
 import {
@@ -34,6 +32,7 @@ import {
   submitOnGaslessNonceStreams,
   withGaslessNonceLocks,
 } from "../nonce-lock";
+import { readGaslessWalletNonce, readInstantLayerNonce } from "../nonce-readers";
 import { resolveGaslessService } from "../resolve-gasless";
 import { resolveGaslessWalletIdentities } from "../resolve-wallet-identities";
 import { toGaslessSubmitReceipt } from "../to-gasless-submit-receipt";
@@ -263,7 +262,12 @@ export async function relayGaslessBatch(
     const [instantNonce, walletTargets, walletNonces] = await Promise.all([
       instantKey === null
         ? 0n
-        : readGaslessStreamNonce(config, instantKey, () => getInstantLayerNonce(config, { chainId, account }), sameKey),
+        : readGaslessStreamNonce(
+            config,
+            instantKey,
+            (block) => readInstantLayerNonce(config, { chainId, account }, block),
+            sameKey,
+          ),
       readGaslessBatchWalletTargets(config, { chainId, owner, walletIds }),
       readWalletNonces(config, { chainId, owner, account, walletKeys, idempotencyKey: sameKey }),
     ]);
@@ -391,7 +395,7 @@ async function readWalletNonces(
           await readGaslessStreamNonce(
             config,
             key,
-            () => getGaslessWalletNonce(config, { chainId, owner, walletId, account }),
+            (block) => readGaslessWalletNonce(config, { chainId, owner, walletId, account }, block),
             idempotencyKey,
           ),
         ] as const,

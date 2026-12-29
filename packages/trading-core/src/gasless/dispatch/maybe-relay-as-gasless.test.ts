@@ -893,6 +893,48 @@ describe("transparent gasless dispatch", () => {
       );
     });
 
+    it("recovers a lost $100 margin addition without reserving the retry's unused nonce forever", async () => {
+      vi.useFakeTimers();
+      const { config, readContract, getBlock, signTypedData, writeContract } = gaslessWriteTestConfig();
+      programReads(readContract);
+      const send = (idempotencyKey: string) =>
+        addMargin(config, { virtualAccount: VIRTUAL_ACCOUNT, amount: 100n * 10n ** 18n, gasless: { idempotencyKey } });
+      post.mockRejectedValue(NETWORK_FAILURE);
+      const lost = send("margin-1").catch((err: unknown) => err);
+      await vi.advanceTimersByTimeAsync(2_500);
+      expect(await lost).toMatchObject({ code: "GASLESS_SUBMIT_UNCONFIRMED" });
+
+      // The first request landed at nonce 6. The retry signs 7 but its key returns the original request.
+      consumedNonce = 6n;
+      post.mockResolvedValue({ headers: HEADERS, data: { request_id: "req-1", status: "succeeded" } });
+      get.mockResolvedValue({ headers: HEADERS, data: { id: "req-1", status: "succeeded", tx_hash: null } });
+      await expect(send("margin-1")).rejects.toMatchObject({ code: "GASLESS_SUCCEEDED_WITHOUT_TX" });
+      const bodies = post.mock.calls.map(([, body]) => body as RelayBody);
+      expect(bodies.map((body) => body.signedOps[0]?.replayAttackHeader.nonce)).toEqual([6, 6, 7]);
+      expect(getBlock).not.toHaveBeenCalled();
+
+      const deadline = BigInt(Math.floor(Date.now() / 1000) + GASLESS_SIGNATURE_LIFETIME_SECONDS);
+      vi.advanceTimersByTime(3_600_000);
+      // Local expiry alone and a node at the last executable block both leave nonce 7 uncertain.
+      getBlock.mockResolvedValueOnce({ number: 123n, timestamp: deadline });
+      await expect(send("margin-2")).rejects.toMatchObject({ code: "GASLESS_NONCE_STREAM_BUSY" });
+      expect(signTypedData).toHaveBeenCalledTimes(2);
+      expect(post).toHaveBeenCalledTimes(3);
+
+      getBlock.mockResolvedValueOnce({ number: 124n, timestamp: deadline + 61n });
+      post.mockResolvedValue({ headers: HEADERS, data: { request_id: "req-2", status: "queued" } });
+      get.mockResolvedValue({ headers: HEADERS, data: { id: "req-2", status: "submitted", tx_hash: RELAY_TX_HASH } });
+      await expect(send("margin-2")).resolves.toBe(RELAY_TX_HASH);
+      expect(readContract).toHaveBeenCalledWith(
+        expect.objectContaining({ functionName: "nonces", args: [SUB_ACCOUNT], blockNumber: 124n }),
+      );
+      expect(post.mock.calls[3]?.[1]).toMatchObject({
+        idempotencyKey: "margin-2",
+        signedOps: [{ replayAttackHeader: { nonce: 7 } }],
+      });
+      expect(writeContract).not.toHaveBeenCalled();
+    });
+
     it("follows a request this config saw accepted under the same key, without signing again", async () => {
       const { config, readContract, signTypedData } = gaslessWriteTestConfig({
         execution: { queuedPollMs: 5, submittedPollMs: 5, broadcastTimeoutMs: 50 },

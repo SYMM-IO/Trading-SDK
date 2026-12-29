@@ -15,7 +15,7 @@ import {
  * @internal
  */
 interface GaslessPendingNonce {
-  /** The highest nonce the submitted batch signed on this stream. */
+  /** Highest final nonce signed across attempts under this key on this stream. */
   signedNonce: bigint;
   /** The accepted request's id, or `null` when the submit's outcome is unknown. */
   requestId: string | null;
@@ -25,10 +25,12 @@ interface GaslessPendingNonce {
   chainId: number;
   /** When the signature expires (ms since epoch) — after that it can never land. */
   expiresAtMs: number;
+  /** Conservative end of any earlier SDK attempt when local history is incomplete. */
+  recoveryEndsAtMs: number;
   /** The idempotency key the submit was sent under. */
   idempotencyKey: string;
   /**
-   * Whether a `succeeded` outcome may raise the stream's consumed-nonce floor.
+   * Whether a `succeeded` outcome alone proves the locally signed nonce was spent.
    * `false` for a caller-owned key: the service may answer a repeat with the
    * earlier request under that key, whose nonce is not the one just signed.
    * The next read then waits for this RPC to see the transaction instead.
@@ -38,8 +40,10 @@ interface GaslessPendingNonce {
   accepted: GaslessSubmitReceipt | null;
   /** Retain the successful transaction during RPC lag, even after expiry. */
   successHash?: Hash;
-  /** Digest of the ambiguous submission for exact replay matching. */
-  replayDigest?: Hash;
+  /** Strongest consumed nonce observed while reconciling this success. */
+  observedNonce?: bigint;
+  /** Every still-replayable ambiguous attempt on this stream under the same key. */
+  replayDigests?: Set<Hash>;
 }
 
 /** The pending signature per stream, per config. @internal */

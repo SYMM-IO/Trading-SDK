@@ -202,7 +202,11 @@ Within one page, the SDK serializes gasless writes per billing account so two of
 - **Same key, accepted earlier in this page** — the retry follows that request and signs nothing. A transparent write returns its broadcast hash; an explicit relay returns the earlier acceptance receipt.
 - **Different keys** — a confirmed failure frees the stream for a fresh action. A known success still consumes a nonce after the signature expires. For caller-owned keys the SDK needs an advanced on-chain nonce or the successful transaction's receipt on this RPC. A missing hash or lagging RPC can produce `GASLESS_NONCE_STREAM_BUSY`. Check the original ID again before retrying the new action.
 
-After a reload the in-memory state is gone. Resume a known request by ID. Only retry a missing acceptance with the original key inside the retry window.
+For example, an attempt spends nonce 6 and its response is lost. A retry signs nonce 7 but receives the original successful request without a hash. The SDK can proceed as soon as the RPC shows nonce 7 consumed or it can read the consumed nonce at the successful receipt's block.
+
+If the hash, receipt or historical state remains unavailable, the SDK can recover from a later mined block. Its timestamp must be strictly past all known deadlines and more than `GASLESS_SIGNATURE_LIFETIME_SECONDS + 60` seconds after the latest submission. This covers older attempts that may predate a page reload, even when all local retries used short deadlines. The SDK reads the nonce at that same block number. A verified 6 permits signing 7, while a verified 7 permits signing 8. Missing state, a zero nonce or a backwards read keeps signing blocked.
+
+This extra check only applies to a known success with an uncertain nonce. A verified terminal failure frees the stream immediately. After a reload, resume a known request by ID. Only retry a missing acceptance with the original key inside the retry window.
 
 ## React
 
