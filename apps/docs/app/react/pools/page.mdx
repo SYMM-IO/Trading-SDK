@@ -1125,7 +1125,7 @@ Pair it with [`useUserProfit`](#useuserprofit): its `claimableReward` is the cei
 
 It also does so when no answer came back (a timeout, a lost connection or a `5xx`), because the claim may have been accepted. Say so instead of showing a failure, and offer to check again with the same request: the service answers with the original claim. See [When no answer comes back](/core/pools/claim#when-no-answer-comes-back).
 
-When the fee changed (`409` / `64`, `isClaimFeeChangedError(claim.error)`), the claim is refused. The hook then refetches [`useListingConfig`](#uselistingconfig) too, and `claim.isPending` stays `true` until the new fee was read. Ask the user to confirm it, and send it with a new `idempotencyKey`.
+When the fee changed (`409` / `64`, `isClaimFeeChangedError(claim.error)`), the claim is refused. The hook then refetches [`useListingConfig`](#uselistingconfig) too, and `claim.isPending` stays `true` while the new fee is read. Ask the user to confirm it, and send it with a new `idempotencyKey`.
 
 Like [`useWithdrawLp`](#usewithdrawlp) it takes the Bearer `accessToken` from [`useAuthenticateListing`](#useauthenticatelisting), and it is a mutation, so it stays inert until you call `mutate` / `mutateAsync`.
 
@@ -1227,7 +1227,7 @@ function onConfirm() {
 
 Success means the request was **accepted** and resolves to a `PoolClaimAllOperation`, usually `processing`. Follow it with [`useClaimAllOperation`](#useclaimalloperation).
 
-On success the hook invalidates `getClaimSummary`, `getUserProfit` and `getClaimHistory`. It does the same when no answer came back (a timeout or a `5xx`), because the claim may have been accepted, and when the fee changed (`isClaimFeeChangedError(claimAll.error)`). It then refetches [`useListingConfig`](#uselistingconfig) too, and `claimAll.isPending` stays `true` until the new fee was read, so it is on screen before the user can confirm again. Read [Retrying safely](/core/pools/claim-all#retrying-safely) before you add a retry.
+On success the hook invalidates `getClaimSummary`, `getUserProfit` and `getClaimHistory`. It does the same when no answer came back (a timeout or a `5xx`), because the claim may have been accepted, and when the fee changed (`isClaimFeeChangedError(claimAll.error)`). It then refetches [`useListingConfig`](#uselistingconfig) too, and `claimAll.isPending` stays `true` while the new fee is read, so it is on screen before the user can confirm again. Read [Retrying safely](/core/pools/claim-all#retrying-safely) before you add a retry.
 
 ### Variables
 
@@ -1250,7 +1250,7 @@ Follow a Claim All to its outcome, pool by pool.
 ```tsx
 // The one just started, or the latest one after a page reload.
 const operationId = claimAll.data?.operationId ?? summary?.latestOperationId ?? "";
-const { data: operation } = useClaimAllOperation({ accessToken, operationId });
+const { data: operation } = useClaimAllOperation({ accessToken, userAddress: wallet, operationId });
 ```
 
 `claimAll.data` stays when another wallet signs in. [Start the hooks over](#when-another-wallet-signs-in) then.

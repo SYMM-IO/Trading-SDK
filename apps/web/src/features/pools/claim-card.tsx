@@ -9,6 +9,7 @@ import {
   useListingConfig,
   usePoolClaim,
   useUserProfit,
+  useWalletAccount,
   type ClaimProfitVariables,
 } from "@symmio/trading-react";
 import { Button } from "@symmio/ui/components/button";
@@ -21,7 +22,7 @@ import { useSolverKindActive } from "../solvers/solver-target";
 import { formatListingRewardAmount } from "./format-listing-value";
 import { useListingAuth } from "./listing-auth-context";
 import { usePoolScope } from "./pool-scope";
-import { isClaimUnanswered, useClaimAttempt } from "./use-claim-attempt";
+import { isClaimDecided, isClaimUnanswered } from "./use-claim-attempt";
 
 /** A payout is made in whole units of USDC, which has six decimals: the service rounds a claim down to them. */
 const USDC_UNIT = 10n ** 12n;
@@ -49,6 +50,7 @@ const USDC_UNIT = 10n ** 12n;
 export function ClaimCard() {
   const enigmaActive = useSolverKindActive("enigma");
   const { accessToken, signIn, isSigningIn } = useListingAuth();
+  const { address: wallet } = useWalletAccount();
   const { contractAddress: selectedContractAddress, market } = usePoolScope();
 
   const [accountAddress, setAccountAddress] = useState("");
@@ -60,7 +62,6 @@ export function ClaimCard() {
 
   const config = useListingConfig();
   const claim = useClaimProfit();
-  const attempt = useClaimAttempt();
 
   const signedIn = accessToken !== null;
   const depositChain = market?.chainId;
@@ -74,9 +75,13 @@ export function ClaimCard() {
     claim.variables.accessToken === accessToken &&
     claim.variables.tokenContractAddress === selectedContractAddress &&
     claim.variables.depositChain === depositChain;
-  /** The last request without an answer. It may have been accepted, and only the service can tell. */
-  const [unanswered, setUnanswered] = useState<ClaimProfitVariables | null>(null);
-  const isUnanswered = sentHere && claim.variables === unanswered;
+  /**
+   * The request without an answer, for each wallet and pool. It may have been accepted, and only the
+   * service can tell. It outlives the session: the sign-in may expire before the user checks again.
+   */
+  const [unansweredClaims, setUnansweredClaims] = useState<Record<string, ClaimProfitVariables | undefined>>({});
+  const claimScope = [wallet, selectedContractAddress, depositChain].join(":");
+  const unanswered = unansweredClaims[claimScope];
   const receipt = sentHere ? claim.data : undefined;
   const claimError = sentHere ? claim.error : null;
 
@@ -112,18 +117,7 @@ export function ClaimCard() {
       accountAddress,
       amount: claimableReward,
       // A service that reports no fee predates both fields.
-      ...(claimFee === null
-        ? {}
-        : {
-            expectedFee: claimFee,
-            idempotencyKey: attempt.keyFor(
-              selectedContractAddress,
-              depositChain,
-              accountAddress,
-              claimableReward,
-              claimFee,
-            ),
-          }),
+      ...(claimFee === null ? {} : { expectedFee: claimFee, idempotencyKey: crypto.randomUUID() }),
     });
   }
 
@@ -132,8 +126,9 @@ export function ClaimCard() {
   function send(request: ClaimProfitVariables) {
     claim.mutate(request, {
       onSettled: (_receipt, error) => {
-        if (attempt.settle(error)) setUnanswered(null);
-        else if (error && isClaimUnanswered(error)) setUnanswered(request);
+        const isLost = error !== null && isClaimUnanswered(error);
+        if (!isLost && !isClaimDecided(error)) return;
+        setUnansweredClaims((claims) => ({ ...claims, [claimScope]: isLost ? request : undefined }));
       },
     });
   }
@@ -199,17 +194,17 @@ export function ClaimCard() {
 
       {!enigmaActive ? (
         <ResultNote testId="claim-gate">Switch to Enigma (Arbitrum) to claim pool rewards.</ResultNote>
-      ) : isUnanswered ? (
+      ) : unanswered ? (
         <ResultWarning testId="claim-unanswered">
-          The service did not confirm this claim{claimError ? ` (${claimError.message})` : ""}, so it may have been
-          accepted.{" "}
-          {unanswered?.idempotencyKey ? (
+          The service did not confirm this claim, so it may have been accepted.
+          {claimError ? ` Last error: ${claimError.message}.` : ""}{" "}
+          {unanswered.idempotencyKey ? (
             <Button
               type="button"
               size="xs"
               variant="outline"
-              disabled={claim.isPending}
-              onClick={() => send(unanswered)}
+              disabled={claim.isPending || accessToken === null}
+              onClick={() => accessToken !== null && send({ ...unanswered, accessToken })}
             >
               Check again
             </Button>
@@ -273,11 +268,11 @@ export function ClaimCard() {
 function tooSmallReason(reward: bigint, minimum: bigint | null, fee: bigint | null): string | null {
   const payable = reward - (reward % USDC_UNIT);
   if (payable === 0n) return "There is nothing to claim now.";
-  if (minimum !== null && payable < minimum) {
-    return `The minimum claim is ${formatListingRewardAmount(minimum)} USDC.`;
-  }
   if (fee !== null && payable <= fee) {
     return `The claim fee is ${formatListingRewardAmount(fee)} USDC, so nothing would be left.`;
+  }
+  if (minimum !== null && payable < minimum) {
+    return `The minimum claim is ${formatListingRewardAmount(minimum)} USDC.`;
   }
   return null;
 }

@@ -39,15 +39,17 @@ export type UseClaimAllOperationReturnType = UseQueryResult<GetClaimAllOperation
  *
  * When another wallet signs in, call `claimAll.reset()`, or give the component a `key` per wallet:
  * a mutation keeps its last answer, so the example would go on with the previous wallet's claim.
+ * Pass `userAddress` to both reads as well, or the summary of the previous wallet names its claim.
  *
  * @example
  * ```tsx
+ * // `wallet` is the one that signed in for this token.
  * const claimAll = useClaimAllProfits();
- * const { data: summary } = useClaimSummary({ accessToken });
+ * const { data: summary } = useClaimSummary({ accessToken, userAddress: wallet });
  * // The one just started, or the latest one after a page reload. An older one can still be
  * // running: the summary's `items` name it in `operationId`, with its `claimStatus`.
  * const operationId = claimAll.data?.operationId ?? summary?.latestOperationId ?? "";
- * const { data: operation } = useClaimAllOperation({ accessToken, operationId });
+ * const { data: operation } = useClaimAllOperation({ accessToken, userAddress: wallet, operationId });
  * ```
  */
 export function useClaimAllOperation(parameters: UseClaimAllOperationParameters): UseClaimAllOperationReturnType {

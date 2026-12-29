@@ -19,8 +19,8 @@ import { claimProfit, type ClaimProfitParameters, type ClaimProfitReturnType } f
  *   depositChain: market.chainId,
  *   accountAddress: "0xSubAccount…",
  *   amount: profit.claimableReward,
- *   // The fee the user confirmed, with a key created when they did and sent again on a retry.
- *   // Leave both out where the service reports no fee.
+ *   // The fee the user confirmed, with one UUID per confirmation. A retry sends all of this again,
+ *   // unchanged. Leave both out where the service reports no fee.
  *   ...(claimFeeUsdc == null ? {} : { expectedFee: claimFeeUsdc, idempotencyKey }),
  * });
  * ```

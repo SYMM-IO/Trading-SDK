@@ -7,12 +7,13 @@ const ACCOUNT = "0x00000000000000000000000000000000000000aa";
 const UNIT = 10n ** 18n;
 
 const mocks = vi.hoisted(() => ({
-  auth: { accessToken: "token-a", signIn: vi.fn(), isSigningIn: false },
+  auth: { accessToken: "token-a" as string | null, signIn: vi.fn(), isSigningIn: false },
   scope: { contractAddress: "0xPool", market: { chainId: 8453 } },
   claim: vi.fn(),
   config: vi.fn(),
   poolClaim: vi.fn(),
   reward: { claimable: 0n },
+  wallet: { address: "0xWalletA" },
 }));
 
 vi.mock("@symmio/trading-react", () => ({
@@ -20,6 +21,7 @@ vi.mock("@symmio/trading-react", () => ({
   useListingConfig: mocks.config,
   useClaimProfit: mocks.claim,
   usePoolClaim: mocks.poolClaim,
+  useWalletAccount: () => mocks.wallet,
   isClaimFeeChangedError: (error: { code?: number } | null) => error?.code === 64,
   isClaimInProgressError: (error: { code?: number } | null) => error?.code === 52,
 }));
@@ -81,6 +83,7 @@ beforeEach(() => {
   mocks.auth = { ...mocks.auth, accessToken: "token-a" };
   mocks.scope = { contractAddress: "0xPool", market: { chainId: 8453 } };
   mocks.reward.claimable = 5n * UNIT;
+  mocks.wallet = { address: "0xWalletA" };
   mutate = vi.fn();
   mutation();
   config(null);
@@ -140,6 +143,13 @@ describe("ClaimCard reward the service would refuse", () => {
       reason: "minimum claim is 20",
     },
     { name: "no more than the fee", reward: UNIT + USDC_UNIT - 1n, fee: UNIT, minimum: 0n, reason: "claim fee is 1" },
+    {
+      name: "no more than the fee and the minimum",
+      reward: UNIT,
+      fee: 2n * UNIT,
+      minimum: 2n * UNIT + USDC_UNIT,
+      reason: "claim fee is 2",
+    },
   ])("does not offer $name, and says why", ({ reward, fee, minimum, reason }) => {
     mocks.reward.claimable = reward;
     config(fee, {}, minimum);
@@ -171,20 +181,16 @@ it("keeps claiming possible with the known fee when a refresh of the config fail
 });
 
 describe("ClaimCard retry", () => {
-  const key = (call: number) => mutate.mock.calls[call]![0].idempotencyKey;
-
-  it("sends the same key again after a lost answer, and a new one after an answer", () => {
+  it("sends a new key with every confirmation", () => {
     config(0n);
     render(<ClaimCard />);
     pickAccount();
-    mutate.mockImplementation((_variables, options) => options.onSettled(undefined, { status: 0 }));
-    fireEvent.click(submit());
     mutate.mockImplementation((_variables, options) => options.onSettled(RECEIPT, null));
     fireEvent.click(submit());
     fireEvent.click(submit());
 
-    expect(key(1)).toBe(key(0));
-    expect(key(2)).not.toBe(key(0));
+    const [first, second] = mutate.mock.calls.map(([variables]) => variables.idempotencyKey);
+    expect(second).not.toBe(first);
   });
 
   it("does not send the refused fee again, and confirms the new one", () => {
@@ -258,6 +264,73 @@ describe("ClaimCard lost answer", () => {
     checkAgain();
     view.rerender(<ClaimCard />);
     expect(screen.getByTestId("claim-unanswered").textContent).toContain("Too many requests");
+  });
+
+  it("does not block another claim, and is kept until the service decided one", () => {
+    config(0n);
+    const view = render(<ClaimCard />);
+    pickAccount();
+    answer({ message: "Network Error" });
+    fireEvent.click(submit());
+
+    answer({ status: 429, message: "Too many requests" });
+    fireEvent.click(submit());
+    view.rerender(<ClaimCard />);
+    checkAgain();
+    expect(mutate.mock.calls[1]![0].idempotencyKey).not.toBe(mutate.mock.calls[0]![0].idempotencyKey);
+    expect(mutate.mock.calls[2]![0]).toEqual(mutate.mock.calls[0]![0]);
+
+    // The lost one was accepted and is still running.
+    answer({ status: 409, code: 52, message: "Claim in progress" });
+    fireEvent.click(submit());
+    expect(shown("claim-unanswered")).toBe(false);
+    expect(shown("claim-already-running")).toBe(true);
+  });
+
+  it("can still be checked after the session expired and the same wallet signed in again", () => {
+    config(0n);
+    const view = render(<ClaimCard />);
+    pickAccount();
+    answer({ message: "Network Error" });
+    fireEvent.click(submit());
+    answer({ status: 401, message: "Expired" });
+    checkAgain();
+
+    mocks.auth = { ...mocks.auth, accessToken: null };
+    view.rerender(<ClaimCard />);
+    expect((screen.getByRole("button", { name: "Check again" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(submit().disabled).toBe(false);
+
+    mocks.auth = { ...mocks.auth, accessToken: "token-a2" };
+    view.rerender(<ClaimCard />);
+    answer(null);
+    checkAgain();
+    expect(mutate.mock.calls[2]![0]).toEqual({ ...mutate.mock.calls[0]![0], accessToken: "token-a2" });
+    expect(shown("claim-submitted")).toBe(true);
+  });
+
+  it("is kept for its own wallet and pool while another one claims", () => {
+    config(0n);
+    const view = render(<ClaimCard />);
+    pickAccount();
+    answer({ message: "Network Error" });
+    fireEvent.click(submit());
+
+    mocks.scope = { contractAddress: "0xOther", market: { chainId: 8453 } };
+    view.rerender(<ClaimCard />);
+    expect(shown("claim-unanswered")).toBe(false);
+    answer(null);
+    fireEvent.click(submit());
+
+    mocks.scope = { contractAddress: "0xPool", market: { chainId: 8453 } };
+    mocks.wallet = { address: "0xWalletB" };
+    view.rerender(<ClaimCard />);
+    expect(shown("claim-unanswered")).toBe(false);
+
+    mocks.wallet = { address: "0xWalletA" };
+    view.rerender(<ClaimCard />);
+    checkAgain();
+    expect(mutate.mock.calls[2]![0]).toEqual(mutate.mock.calls[0]![0]);
   });
 
   it("shows the refusal once the service gave one", () => {

@@ -142,7 +142,7 @@ const receipt = await mutateAsync({
   accountAddress: "0xSubAccount…",
   amount,
   expectedFee, // the fee the user confirmed
-  idempotencyKey, // one UUID per confirmation, sent again on a retry
+  idempotencyKey, // one UUID per confirmation; a retry sends all of this again, unchanged
 });
 ```
 

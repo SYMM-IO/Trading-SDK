@@ -10,6 +10,12 @@ export function isClaimUnanswered(error: Pick<SymmioRequestError, "status">): bo
   return status === 0 || status === 408 || status >= 500;
 }
 
+/** Whether the service accepted (`null`) or refused the claim, so that it need not be sent again. */
+export function isClaimDecided(error: Pick<SymmioRequestError, "status"> | null): boolean {
+  const status = error?.status ?? 0;
+  return error === null || (status >= 400 && status < 500 && !UNDECIDED_STATUSES.has(status));
+}
+
 /**
  * The idempotency key of the claim the user is confirming.
  *
@@ -33,15 +39,9 @@ export function useClaimAttempt() {
     /**
      * `null` for an accepted claim. The key is kept unless the service decided: an earlier
      * request with it may have been accepted, even when this one hit a rate limit.
-     *
-     * @returns Whether the service decided.
      */
-    settle(error: SymmioRequestError | null): boolean {
-      const status = error?.status ?? 0;
-      const refused = status >= 400 && status < 500 && !UNDECIDED_STATUSES.has(status);
-      const isDecided = error === null || refused;
-      if (isDecided) attempt.current = null;
-      return isDecided;
+    settle(error: SymmioRequestError | null): void {
+      if (isClaimDecided(error)) attempt.current = null;
     },
   };
 }

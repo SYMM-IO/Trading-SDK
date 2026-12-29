@@ -115,15 +115,12 @@ export function useClaimProfit(parameters: UseClaimProfitParameters = {}): UseCl
     // running (409 / 52) leaves the same state behind.
     onSuccess: () => void invalidateClaimReads(queryClient),
     onError: async (error) => {
-      if (isClaimFeeChangedError(error)) {
-        // Awaited, so the claim stays pending until the new fee is there to confirm.
-        await Promise.all([
-          queryClient.invalidateQueries({ queryKey: ["getListingConfig"] }),
-          invalidateClaimReads(queryClient),
-        ]);
-      } else if (isClaimInProgressError(error) || isClaimOutcomeUnknown(error)) {
+      const isFeeChanged = isClaimFeeChangedError(error);
+      if (isFeeChanged || isClaimInProgressError(error) || isClaimOutcomeUnknown(error)) {
         void invalidateClaimReads(queryClient);
       }
+      // Awaited, so the claim stays pending while the fee to confirm is read.
+      if (isFeeChanged) await queryClient.invalidateQueries({ queryKey: ["getListingConfig"] });
     },
   }) as UseClaimProfitReturnType;
 }

@@ -109,8 +109,8 @@ export type ClaimProfitReturnType = PoolClaimResult;
  *   depositChain: market.chainId,
  *   accountAddress: "0xSubAccount…",
  *   amount: profit.claimableReward, // never more than this
- *   // The fee the user confirmed, with a key created when they did and sent again on a retry.
- *   // Leave both out where the service reports no fee.
+ *   // The fee the user confirmed, with one UUID per confirmation. A retry sends all of this again,
+ *   // unchanged. Leave both out where the service reports no fee.
  *   ...(claimFeeUsdc == null ? {} : { expectedFee: claimFeeUsdc, idempotencyKey }),
  * });
  * const claim = await getPoolClaim(config, {
