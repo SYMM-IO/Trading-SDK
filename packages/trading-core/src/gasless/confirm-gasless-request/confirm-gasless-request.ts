@@ -3,6 +3,7 @@ import type { Config } from "../../core/config";
 import type { SymmError } from "../../shared/errors/symm-error";
 
 import type { ChainIdParameter, Compute } from "../../shared/types/properties";
+import { gaslessAbortedError } from "../abortable-sleep";
 import { fireGaslessEvent } from "../events";
 import type { GaslessStatusTransport } from "../observe-gasless-request";
 import { resolveGaslessService } from "../resolve-gasless";
@@ -182,6 +183,7 @@ export async function confirmGaslessRequest(
 
   if (until === "terminal") return { request: record, txHash };
 
+  if (signal?.aborted) throw gaslessAbortedError("the receipt wait");
   const client = config.getClient({ chainId });
   try {
     const receipt = await client.waitForTransactionReceipt({

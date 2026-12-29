@@ -26,6 +26,8 @@ One `GET {base}/{request_id}` against the chain's gasless service. Operation rel
 
 HTTP and WebSocket reads check the request ID and service. A mismatch reports `GASLESS_STATUS_FETCH_FAILED` and leaves the original request unresolved. A `succeeded` response is final even when `txHash` is still null. Read the same ID again for the hash without repeating the write.
 
+A usable transaction hash has a `0x` prefix and 64 hexadecimal digits. HTTP and stream records expose an empty, truncated or malformed value as `txHash: null`. A later read can still supply the final hash.
+
 In one SDK config, the last 64 successful requests are tracked by chain, service and request ID. A late HTTP or WebSocket update cannot downgrade a known success or replace its final hash. When only a successful POST is available and the read disagrees, the SDK reports `GASLESS_SUCCEEDED_WITHOUT_TX` instead of fabricating a full record. Persist the request ID and outcome separately for reloads.
 
 **The query factory polls on its own.** A relay request is a workflow, not a value: fetching it once answers `queued` and freezes there, which reads as a stalled UI even though the relayer finished seconds later. So the factory ships the service-recommended cadence — a jittered 1–2 s while `queued`, 3–5 s after `submitted`, and **stop** once terminal, because a terminal record is immutable and polling one forever bills the service for an answer that cannot change.
@@ -36,6 +38,10 @@ const request = useQuery(getGaslessRequestQueryOptions(config, { requestId }));
 ```
 
 It also absorbs the two failures that are not answers — the accept-vs-record `404` right after a `202` (up to three), and transient transport failures (`429`, `503`, a dropped connection) which are retried with the gateway's `Retry-After` when it sent one and a jittered 1 s → 30 s backoff otherwise. A definitive answer (`401`, `403`, `422`, a service error code) is surfaced immediately, and a terminal record is treated as permanently fresh so a remount does not refetch it. Every default applies only where you supplied nothing, so `query.refetchInterval`, `query.retry` and `query.staleTime` still win.
+
+The default cache guard orders raw status updates within one deployment and request. Selectors and placeholder values only affect the observer. The React hook skips balance refreshes for placeholder data, even when it contains a previous success.
+
+An imperative `fetchQuery()` returns a snapshot. A concurrent confirmation can reach the cache between the read and its commit. Use the latest value under the same query key when rendering progress, and preserve a known success if a late promise still reports `submitted`.
 
 The factory's `queryFn` also forwards TanStack's own `AbortSignal`, so a query that unmounts or is cancelled stops its poll in flight instead of finishing into a discarded result. Pass `signal` yourself outside React.
 

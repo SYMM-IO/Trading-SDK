@@ -28,7 +28,7 @@ vi.mock("@symmio/trading-core", async (importOriginal) => {
 const GASLESS_LAYER = "0x000000000000000000000000000000000000ea51" as const;
 const REQUEST_ID = "3f1d2c4e-5a6b-4c7d-8e9f-0a1b2c3d4e5f";
 
-function buildConfig() {
+function buildConfig(protocolInstance = "arbitrum-42161-test") {
   return createConfig({
     getClient: () => ({}) as unknown as PublicClient,
     symmioConfig: {
@@ -36,7 +36,7 @@ function buildConfig() {
         addresses: { affiliatesAddress: "0x000000000000000000000000000000000000aFF1" },
         gasless: {
           url: "https://gaslessq-staging.symmio.foundation",
-          protocolInstance: "arbitrum-42161-test",
+          protocolInstance,
           gaslessLayerAddress: GASLESS_LAYER,
           statusStream: { enabled: true },
         },
@@ -106,9 +106,33 @@ describe("useGaslessRequest with the status stream", () => {
     const success = { ...record(GaslessRequestStatus.SUCCEEDED), updatedAt: "2026-09-18T00:00:02Z" };
     stream.emit(success);
     await waitFor(() => expect(result.current.data?.status).toBe("succeeded"));
-    stream.emit({ ...success, txHash: "0xabc", updatedAt: "2026-09-18T00:00:01Z" });
-    await waitFor(() => expect(result.current.data?.txHash).toBe("0xabc"));
+    const txHash = `0x${"ab".repeat(32)}` as const;
+    stream.emit({ ...success, txHash, updatedAt: "2026-09-18T00:00:01Z" });
+    await waitFor(() => expect(result.current.data?.txHash).toBe(txHash));
     expect(invalidateAccountBalances).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits for the new deployment's own success before refreshing balances", async () => {
+    supportsGaslessStatusStream.mockReturnValue(true);
+    const stream = captureStream();
+    const first = buildConfig("first");
+    const second = buildConfig("second");
+    const { result, rerender } = renderHookWithProviders(
+      (config: typeof first) =>
+        useGaslessRequest({ config, requestId: REQUEST_ID, query: { placeholderData: (previous) => previous } }),
+      { initialProps: first, queryClient: createTestQueryClient() },
+    );
+    await waitFor(() => expect(watchGaslessRequest).toHaveBeenCalledTimes(1));
+    stream.emit(record(GaslessRequestStatus.SUCCEEDED));
+    await waitFor(() => expect(invalidateAccountBalances).toHaveBeenCalledTimes(1));
+    rerender(second);
+    await waitFor(() => expect(watchGaslessRequest).toHaveBeenCalledTimes(2));
+    expect(result.current.isPlaceholderData).toBe(true);
+    expect(invalidateAccountBalances).toHaveBeenCalledTimes(1);
+    stream.emit(record(GaslessRequestStatus.QUEUED));
+    await waitFor(() => expect(result.current.data?.status).toBe("queued"));
+    stream.emit(record(GaslessRequestStatus.SUCCEEDED));
+    await waitFor(() => expect(invalidateAccountBalances).toHaveBeenCalledTimes(2));
   });
 
   it("refreshes both services when their request IDs coincide", async () => {

@@ -72,7 +72,8 @@ React consumers rarely call this directly: every relay hook in `@symmio/trading-
     that the action failed.
   </Property>
   <Property name="onUpdate" type="(request: GaslessRequest) => void" optional>
-    Observer invoked with every fetched record, including the final one.
+    Receives status updates, including a final success recovered from a concurrent read. An already aborted wait stops
+    before delivering a cached result or starting a receipt lookup.
   </Property>
   <Property name="onTransportIssue" type="(error: SymmError) => void" optional>
     Observer invoked for every transient read failure the status wait absorbed — see

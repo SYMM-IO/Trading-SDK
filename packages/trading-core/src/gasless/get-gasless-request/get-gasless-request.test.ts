@@ -2,8 +2,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SymmApiError } from "../../shared/errors/symm-error";
 import { confirmGaslessRequest } from "../confirm-gasless-request/confirm-gasless-request";
 import { readGaslessStreamNonce, submitOnGaslessNonceStream } from "../nonce-lock";
-import { GASLESS_TEST_CHAIN, TEST_GASLESS, gaslessTestConfig } from "../test/config";
+import { GASLESS_TEST_CHAIN, TEST_GASLESS, TEST_GASLESS_TX_HASH, gaslessTestConfig } from "../test/config";
 import { GaslessRequestStatus } from "../types";
+import { waitForGaslessRequest } from "../wait-for-gasless-request/wait-for-gasless-request";
 
 const get = vi.hoisted(() => vi.fn());
 
@@ -61,15 +62,16 @@ describe("getGaslessRequest", () => {
     const config = await acceptedRequest(GaslessRequestStatus.SUCCEEDED);
     const onUpdate = vi.fn();
     const parameters = { chainId: GASLESS_TEST_CHAIN, requestId: "req-1", onUpdate, timeoutMs: 1 };
-    get
-      .mockResolvedValueOnce({ headers: HEADERS, data: { id: "req-1", status: "failed" } })
-      .mockResolvedValueOnce({ headers: HEADERS, data: { id: "req-1", status: "succeeded", tx_hash: "0xabc" } });
+    get.mockResolvedValueOnce({ headers: HEADERS, data: { id: "req-1", status: "failed" } }).mockResolvedValueOnce({
+      headers: HEADERS,
+      data: { id: "req-1", status: "succeeded", tx_hash: TEST_GASLESS_TX_HASH },
+    });
     await expect(confirmGaslessRequest(config, parameters)).rejects.toMatchObject({
       code: "GASLESS_SUCCEEDED_WITHOUT_TX",
       responseData: { request_id: "req-1", status: "succeeded" },
     });
     expect(onUpdate).not.toHaveBeenCalled();
-    await expect(confirmGaslessRequest(config, parameters)).resolves.toMatchObject({ txHash: "0xabc" });
+    await expect(confirmGaslessRequest(config, parameters)).resolves.toMatchObject({ txHash: TEST_GASLESS_TX_HASH });
     expect(onUpdate).toHaveBeenCalledTimes(1);
     expect(get).toHaveBeenCalledTimes(2);
   });
@@ -78,20 +80,81 @@ describe("getGaslessRequest", () => {
     const { config } = gaslessTestConfig();
     const parameters = { chainId: GASLESS_TEST_CHAIN, requestId: "req-1" };
     get
-      .mockResolvedValueOnce({ headers: HEADERS, data: { id: "req-1", status: "succeeded", tx_hash: "0xabc" } })
+      .mockResolvedValueOnce({
+        headers: HEADERS,
+        data: { id: "req-1", status: "succeeded", tx_hash: TEST_GASLESS_TX_HASH },
+      })
       .mockResolvedValueOnce({ headers: HEADERS, data: { id: "req-1", status: "failed" } });
     await getGaslessRequest(config, parameters);
     const onUpdate = vi.fn();
     await expect(confirmGaslessRequest(config, { ...parameters, onUpdate })).resolves.toMatchObject({
-      txHash: "0xabc",
+      txHash: TEST_GASLESS_TX_HASH,
     });
-    expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({ status: "succeeded", txHash: "0xabc" }));
+    expect(onUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ status: "succeeded", txHash: TEST_GASLESS_TX_HASH }),
+    );
     expect(get).toHaveBeenCalledTimes(1);
   });
 
+  it.each([null, TEST_GASLESS_TX_HASH])(
+    "reports a concurrently observed success once when the original GET fails (hash %s)",
+    async (txHash) => {
+      const { config } = gaslessTestConfig();
+      const parameters = { chainId: GASLESS_TEST_CHAIN, requestId: "req-1" };
+      const onUpdate = vi.fn();
+      get
+        .mockImplementationOnce(async () => {
+          await getGaslessRequest(config, parameters);
+          return { headers: HEADERS, data: { id: "other", status: "queued" } };
+        })
+        .mockResolvedValueOnce({ headers: HEADERS, data: { id: "req-1", status: "succeeded", tx_hash: txHash } });
+
+      const confirmation = confirmGaslessRequest(config, { ...parameters, onUpdate });
+      if (txHash) await expect(confirmation).resolves.toMatchObject({ txHash });
+      else await expect(confirmation).rejects.toMatchObject({ code: "GASLESS_SUCCEEDED_WITHOUT_TX" });
+      expect(onUpdate).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ requestId: "req-1", status: "succeeded", txHash }),
+      );
+    },
+  );
+
+  it("waits for a usable broadcast hash while a request is submitted", async () => {
+    const { config } = gaslessTestConfig();
+    const data = { id: "req-1", status: "submitted" };
+    get
+      .mockResolvedValueOnce({ headers: HEADERS, data: { ...data, tx_hash: "0x" } })
+      .mockResolvedValueOnce({ headers: HEADERS, data: { ...data, tx_hash: TEST_GASLESS_TX_HASH } });
+    await expect(
+      waitForGaslessRequest(config, {
+        chainId: GASLESS_TEST_CHAIN,
+        requestId: "req-1",
+        until: "broadcast",
+        submittedPollMs: 0,
+      }),
+    ).resolves.toMatchObject({ status: "submitted", txHash: TEST_GASLESS_TX_HASH });
+    expect(get).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["", "0x", "0xabc", `0x${"a".repeat(63)}`, `0x${"z".repeat(64)}`, 123])(
+    "keeps success recoverable when the hash is malformed (%s)",
+    async (txHash) => {
+      const { config } = gaslessTestConfig();
+      const parameters = { chainId: GASLESS_TEST_CHAIN, requestId: "req-1" };
+      const data = { id: "req-1", status: "succeeded" };
+      get
+        .mockResolvedValueOnce({ headers: HEADERS, data: { ...data, tx_hash: txHash } })
+        .mockResolvedValueOnce({ headers: HEADERS, data: { ...data, tx_hash: TEST_GASLESS_TX_HASH } });
+      await expect(confirmGaslessRequest(config, parameters)).rejects.toMatchObject({
+        code: "GASLESS_SUCCEEDED_WITHOUT_TX",
+        responseData: { request_id: "req-1", status: "succeeded", tx_hash: null },
+      });
+      await expect(confirmGaslessRequest(config, parameters)).resolves.toMatchObject({ txHash: TEST_GASLESS_TX_HASH });
+    },
+  );
+
   it.each([
     { id: "other", status: "failed" },
-    { status: "succeeded", tx_hash: "0xabc" },
+    { status: "succeeded", tx_hash: TEST_GASLESS_TX_HASH },
     { request_id: "req-1", deposit_address: "0xvault", status: "succeeded" },
   ])("rejects a status outside the requested service and ID: %j", async (data) => {
     const { config } = gaslessTestConfig();
@@ -111,7 +174,7 @@ describe("getGaslessRequest", () => {
         operation_type: "initiateWithdraw",
         payload: {},
         status: "submitted",
-        tx_hash: "0xabc",
+        tx_hash: TEST_GASLESS_TX_HASH,
         error_code: null,
         error_message: null,
         idempotency_key: "key-1",
@@ -133,7 +196,7 @@ describe("getGaslessRequest", () => {
       service: "operations",
       requestId: "req-1",
       status: GaslessRequestStatus.SUBMITTED,
-      txHash: "0xabc",
+      txHash: TEST_GASLESS_TX_HASH,
       errorCode: null,
       errorMessage: null,
       operationType: "initiateWithdraw",
@@ -226,6 +289,7 @@ describe("getGaslessRequest", () => {
       headers: HEADERS,
       data: {
         request_id: "dep-2",
+        tx_hash: "0x",
         wallet_id: "3",
         wallet_address: "0xwallet",
         deposit_address: "0xvault",
@@ -245,6 +309,7 @@ describe("getGaslessRequest", () => {
     });
 
     expect(request.service === "deposits" && request.walletId).toBe(3n);
+    expect(request.txHash).toBeNull();
     expect(request.walletIds).toEqual([3n]);
     expect(request.service === "deposits" && request.accountName).toBe("Main");
     expect(request.service === "deposits" && request.amountRaw).toBe(50_000n);

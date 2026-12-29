@@ -2,6 +2,7 @@ import {
   createConfig,
   GaslessRequestStatus,
   getGaslessRequestQueryKey,
+  SymmApiError,
   SymmError,
   SymmioSupportedChainId,
   type ConfirmGaslessRequestParameters,
@@ -222,6 +223,98 @@ describe("useGaslessRelayConfirmation", () => {
     expect(confirmGaslessRequest).not.toHaveBeenCalled();
     expect(invalidate).not.toHaveBeenCalled();
   });
+
+  it.each([GaslessRequestStatus.SUBMITTED, GaslessRequestStatus.SUCCEEDED])(
+    "reconciles an existing %s record on a failed replay without discarding success",
+    async (status) => {
+      const config = buildConfig();
+      const queryClient = new QueryClient();
+      const key = getGaslessRequestQueryKey({
+        chainId: CHAIN,
+        requestId: "req-1",
+        service: "operations",
+        configKey: config.getChainConfigKey(CHAIN),
+      });
+      const cached = requestRecord({ status, txHash: TX_HASH });
+      queryClient.setQueryData(key, cached);
+      relayInstantOperations.mockResolvedValue({ ...ACCEPTANCE, status: GaslessRequestStatus.FAILED });
+      const { result } = renderHookWithProviders(() => useRelayInstantOperations({ config }), { queryClient });
+
+      await act(async () => {
+        await expect(result.current.mutateAsync(VARIABLES)).rejects.toMatchObject({ code: "GASLESS_RELAY_FAILED" });
+      });
+      expect(queryClient.getQueryData(key)).toEqual(
+        status === GaslessRequestStatus.SUCCEEDED
+          ? cached
+          : { ...cached, status: GaslessRequestStatus.FAILED, txHash: null },
+      );
+      expect(confirmGaslessRequest).not.toHaveBeenCalled();
+    },
+  );
+
+  it("refreshes reads when confirmation returns a successful record without a progress callback", async () => {
+    const config = buildConfig();
+    const queryClient = new QueryClient();
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    const { result } = renderHookWithProviders(() => useRelayInstantOperations({ config }), { queryClient });
+    await act(async () => {
+      await result.current.mutateAsync(VARIABLES);
+    });
+    expect(result.current.relay).toMatchObject({ phase: "confirmed", status: "succeeded", txHash: TX_HASH });
+    expect(invalidate).toHaveBeenCalled();
+  });
+
+  it.each([
+    ["req-1", "succeeded", undefined, true, false],
+    ["req-1", "succeeded", "operations", true, true],
+    ["other", "succeeded", undefined, false, true],
+    ["req-1", "queued", undefined, false, true],
+    ["req-1", "succeeded", "deposits", false, true],
+  ] as const)(
+    "checks hashless success for %s (%s, service %s) without a terminal progress callback",
+    async (requestId, status, service, matches, submitted) => {
+      const config = buildConfig();
+      const queryClient = new QueryClient();
+      const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+      const key = getGaslessRequestQueryKey({
+        chainId: CHAIN,
+        requestId: "req-1",
+        service: "operations",
+        configKey: config.getChainConfigKey(CHAIN),
+      });
+      queryClient.setQueryData(key, requestRecord({ status: GaslessRequestStatus.SUBMITTED, txHash: TX_HASH }));
+      confirmGaslessRequest.mockImplementation(
+        async (_config: unknown, parameters: ConfirmGaslessRequestParameters) => {
+          if (submitted)
+            parameters.onUpdate?.(requestRecord({ status: GaslessRequestStatus.SUBMITTED, txHash: TX_HASH }));
+          throw new SymmApiError({
+            code: "GASLESS_SUCCEEDED_WITHOUT_TX",
+            status: 202,
+            statusText: "Accepted",
+            responseData: { request_id: requestId, service, status, tx_hash: null },
+            message: "Hash unavailable",
+            method: "POST",
+            url: "https://gasless.test",
+          });
+        },
+      );
+      const { result } = renderHookWithProviders(() => useRelayInstantOperations({ config }), { queryClient });
+      await act(async () => {
+        await expect(result.current.mutateAsync(VARIABLES)).rejects.toMatchObject({
+          code: matches ? "GASLESS_SUCCEEDED_WITHOUT_TX" : "GASLESS_STATUS_FETCH_FAILED",
+        });
+      });
+      if (matches) {
+        expect(result.current.relay).toMatchObject({ phase: "confirmed", status: "succeeded", requestId: "req-1" });
+        expect(queryClient.getQueryData(key)).toMatchObject({ status: "succeeded", txHash: null });
+        expect(invalidate).toHaveBeenCalled();
+      } else {
+        expect(result.current.relay).toMatchObject({ phase: "unconfirmed", requestId: "req-1", status: "submitted" });
+        expect(queryClient.getQueryData(key)).toMatchObject({ status: "submitted", txHash: TX_HASH });
+        expect(invalidate).not.toHaveBeenCalled();
+      }
+    },
+  );
 
   it.each(["POST", "status"])(
     "keeps a %s success visible and refreshes reads if the hash is unavailable",

@@ -125,7 +125,11 @@ export function useGaslessRequest(parameters: UseGaslessRequestParameters): UseG
    */
   const invalidatedForRef = useRef<string | null>(null);
   const requestKey = hashKey(options.queryKey);
-  const status = result.data?.status;
+  // Placeholders can belong to a previous deployment, and select can transform the
+  // result. Only the matching cache entry can establish that the write succeeded.
+  const status = result.isPlaceholderData
+    ? undefined
+    : queryClient.getQueryData<GetGaslessRequestReturnType>(options.queryKey)?.status;
   useEffect(() => {
     if (!invalidateOnSuccess || status !== GaslessRequestStatus.SUCCEEDED) return;
     if (invalidatedForRef.current === requestKey) return;
