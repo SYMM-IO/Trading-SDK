@@ -1,7 +1,9 @@
+import type { QueryFunctionContext } from "@tanstack/query-core";
 import type { Config } from "../../core/config";
 import type { Compute, ConfigKeyParameter, ExactPartial } from "../../shared/types/properties";
 import type { QueryParameter, SymmioQueryOptions } from "../../shared/types/query";
 import { filterQueryOptions } from "../../shared/utils/query";
+import { isNewerGaslessRequest } from "../is-newer-gasless-request";
 import { gaslessQueryPollDelay } from "../query-poll-delay";
 import { gaslessTransientReadDelay, isTransientGaslessReadError } from "../transient-read";
 import { gaslessPollDelay, isGaslessRequestTerminal } from "../types";
@@ -51,6 +53,20 @@ export type GetGaslessRequestQueryOptions = Omit<
 > & {
   queryFn: (context?: { signal?: AbortSignal }) => Promise<GetGaslessRequestData>;
 };
+
+/**
+ * A query can pick up another observer's options while a read is in flight.
+ * Track raw poll results across observers, consuming each marker at cache commit.
+ * TanStack also runs structuralSharing on placeholders and selected data across
+ * query keys, where comparing request lifecycles would leak the previous deployment.
+ */
+const pendingPollResults = new WeakSet<GetGaslessRequestData>();
+
+function shareGaslessRequest(previous: unknown, next: unknown): unknown {
+  const record = next as GetGaslessRequestData;
+  if (!pendingPollResults.delete(record)) return next;
+  return isNewerGaslessRequest(previous as GetGaslessRequestData | undefined, record) ? record : previous;
+}
 
 /**
  * Number of consecutive `404`s tolerated right after a submit: the accepted
@@ -132,9 +148,24 @@ export function getGaslessRequestQueryOptions(
       configKey: config.getChainConfigKey(options.chainId),
     }),
     enabled: query?.enabled ?? true,
-    queryFn: (context) => {
+    structuralSharing: query?.structuralSharing ?? shareGaslessRequest,
+    queryFn: async (context?: Partial<QueryFunctionContext<GetGaslessRequestQueryKey>>) => {
       const { chainId, requestId, service } = options;
-      return getGaslessRequest(config, { chainId, requestId, service, signal: context?.signal ?? options.signal });
+      const record = await getGaslessRequest(config, {
+        chainId,
+        requestId,
+        service,
+        signal: context?.signal ?? options.signal,
+      });
+      if (!context?.client || !context.queryKey || query?.structuralSharing !== undefined) return record;
+
+      // fetchQuery returns the queryFn result. Check the same key here and again at
+      // commit in case a stream or a confirmation lands between those two steps.
+      const current = context.client.getQueryData<GetGaslessRequestData>(context.queryKey);
+      // Never mark an object already visible to selectors while the poll settles.
+      const result = current && !isNewerGaslessRequest(current, record) ? { ...current } : record;
+      pendingPollResults.add(result);
+      return result;
     },
     /**
      * The jitter is seeded from the query's own fetch timestamps rather than

@@ -19,6 +19,7 @@ import { addMargin, type AddMarginParameters } from "../actions/add-margin";
 export function addMarginMutationOptions(config: Config) {
   return {
     mutationKey: ["addMargin"] as const,
+    retry: false as const,
     mutationFn: (variables: AddMarginParameters) => addMargin(config, variables),
   };
 }

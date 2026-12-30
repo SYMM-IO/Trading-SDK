@@ -1,14 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SymmApiError } from "../../shared/errors/symm-error";
 import type { SignedOperation } from "../../solvers/instant-open/shared/types";
+import { confirmGaslessRequest } from "../confirm-gasless-request/confirm-gasless-request";
 import { GASLESS_TEST_CHAIN, TEST_GASLESS, gaslessTestConfig } from "../test/config";
 import { GaslessRequestStatus } from "../types";
 import { getGaslessUnconfirmedSubmit } from "../unconfirmed-submit";
 
+const get = vi.hoisted(() => vi.fn());
 const post = vi.hoisted(() => vi.fn());
 
 vi.mock("axios", () => ({
-  default: { post },
+  default: { post, get },
   isAxiosError: (err: unknown) => Boolean((err as { isAxiosError?: boolean })?.isAxiosError),
 }));
 
@@ -32,10 +34,49 @@ const ACCEPTED = {
 describe("relayInstantOperations", () => {
   beforeEach(() => {
     post.mockReset();
+    get.mockReset();
   });
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it("preserves a completed replay through an unavailable status read without holding a nonce lock", async () => {
+    const { config } = gaslessTestConfig();
+    post.mockResolvedValue({ headers: HEADERS, data: { request_id: "req-1", status: "succeeded" } });
+    const { requestId } = await relayInstantOperations(config, {
+      chainId: GASLESS_TEST_CHAIN,
+      userAddress: OPERATION.signer,
+      operationType: "addMargin",
+      operations: [{ operation: OPERATION, signature: `0x${"ab".repeat(65)}` }],
+      idempotencyKey: "idem-1",
+    });
+    get.mockRejectedValueOnce(new Error("offline"));
+    await expect(
+      confirmGaslessRequest(config, { chainId: GASLESS_TEST_CHAIN, requestId, timeoutMs: 1 }),
+    ).rejects.toMatchObject({
+      code: "GASLESS_SUCCEEDED_WITHOUT_TX",
+      responseData: { request_id: "req-1", status: "succeeded" },
+    });
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a completed request ahead of a late POST for the same key", async () => {
+    const { config } = gaslessTestConfig();
+    post
+      .mockResolvedValueOnce({ headers: HEADERS, data: { request_id: "req-1", status: "succeeded" } })
+      .mockResolvedValueOnce(ACCEPTED);
+    const submit = () =>
+      relayInstantOperations(config, {
+        chainId: GASLESS_TEST_CHAIN,
+        userAddress: OPERATION.signer,
+        operationType: "addMargin",
+        operations: [{ operation: OPERATION, signature: `0x${"ab".repeat(65)}` }],
+        idempotencyKey: "idem-1",
+      });
+    await submit();
+    await expect(submit()).resolves.toMatchObject({ requestId: "req-1", status: "succeeded" });
   });
 
   it("posts the wire body with numeric uint256 fields and parses the receipt", async () => {

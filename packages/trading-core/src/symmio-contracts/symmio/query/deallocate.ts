@@ -20,6 +20,7 @@ import { deallocate, type DeallocateParameters } from "../actions/deallocate";
 export function deallocateMutationOptions(config: Config) {
   return {
     mutationKey: ["deallocate"] as const,
+    retry: false as const,
     mutationFn: (variables: DeallocateParameters) => deallocate(config, variables),
   };
 }

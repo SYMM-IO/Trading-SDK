@@ -5,7 +5,7 @@ import {
   getOperationalFeeAllowanceQueryKey,
   type ApproveOperationalFeeAllowanceParameters,
 } from "@symmio/trading-core";
-import { useMutation, useQueryClient, type UseMutationResult } from "@tanstack/react-query";
+import { useQueryClient, type UseMutationResult } from "@tanstack/react-query";
 import { useAutomaticTimelock } from "../account-layer/use-automatic-timelock";
 import { normalizeProtectedWriteError } from "../errors/normalize-protected-write-error";
 import { normalizeSymmError } from "../errors/normalize-symm-error";
@@ -13,6 +13,7 @@ import type { SymmioRequestError } from "../errors/symmio-request-error";
 import { useSymmioChainId } from "../provider/use-symmio-chain-id";
 import { useSymmioConfig } from "../provider/use-symmio-config";
 import { resolveWriteResult } from "../transactions/resolve-write-result";
+import { useWriteMutation } from "../transactions/use-write-mutation";
 import type { AutomaticTimelockWriteParameters, WriteResult } from "../transactions/write-types";
 import { predicateMatch } from "../utils/predicate-match";
 
@@ -65,42 +66,40 @@ export function useApproveOperationalFeeAllowance(
 
   const base = approveOperationalFeeAllowanceMutationOptions(config);
 
-  return useMutation<ApproveOperationalFeeAllowanceResult, SymmioRequestError, ApproveOperationalFeeAllowanceVariables>(
-    {
-      mutationKey: base.mutationKey,
-      mutationFn: async (variables) => {
-        let authorization = variables.timelock;
-        try {
-          const resolvedChainId = variables.chainId ?? chainId;
-          authorization = await automaticTimelock(variables, {
-            account: variables.account,
-            chainId: resolvedChainId,
-            functionName: "approveOperationalFee",
-            explicit: authorization,
-          });
-          const hash = await base.mutationFn({
-            ...variables,
-            chainId: resolvedChainId,
-            ...(authorization ? { timelock: authorization } : {}),
-          });
-          const result = resolveWriteResult(config, hash, {
-            chainId: resolvedChainId,
-            waitForReceipt: parameters.waitForReceipt,
-            confirmations: parameters.confirmations,
-          });
-          const settled = await result;
-          automaticTimelock.finish(variables, settled);
-          return settled;
-        } catch (err) {
-          automaticTimelock.fail(variables, err);
-          throw authorization ? normalizeProtectedWriteError(err, authorization) : normalizeSymmError(err);
-        }
-      },
-      onSuccess: (_result, variables) => {
-        void queryClient.invalidateQueries({
-          predicate: predicateMatch(getOperationalFeeAllowanceQueryKey, { payer: variables.account }),
+  return useWriteMutation<ApproveOperationalFeeAllowanceResult, ApproveOperationalFeeAllowanceVariables>({
+    ...base,
+    mutationFn: async (variables) => {
+      let authorization = variables.timelock;
+      try {
+        const resolvedChainId = variables.chainId ?? chainId;
+        authorization = await automaticTimelock(variables, {
+          account: variables.account,
+          chainId: resolvedChainId,
+          functionName: "approveOperationalFee",
+          explicit: authorization,
         });
-      },
+        const hash = await base.mutationFn({
+          ...variables,
+          chainId: resolvedChainId,
+          ...(authorization ? { timelock: authorization } : {}),
+        });
+        const result = resolveWriteResult(config, hash, {
+          chainId: resolvedChainId,
+          waitForReceipt: parameters.waitForReceipt,
+          confirmations: parameters.confirmations,
+        });
+        const settled = await result;
+        automaticTimelock.finish(variables, settled);
+        return settled;
+      } catch (err) {
+        automaticTimelock.fail(variables, err);
+        throw authorization ? normalizeProtectedWriteError(err, authorization) : normalizeSymmError(err);
+      }
     },
-  );
+    refresh: (_result, variables) => {
+      void queryClient.invalidateQueries({
+        predicate: predicateMatch(getOperationalFeeAllowanceQueryKey, { payer: variables.account }),
+      });
+    },
+  });
 }

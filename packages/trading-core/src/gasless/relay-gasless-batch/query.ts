@@ -19,6 +19,7 @@ import {
 export function relayGaslessBatchMutationOptions(config: Config) {
   return {
     mutationKey: ["relayGaslessBatch"] as const,
+    retry: false as const,
     mutationFn: (variables: RelayGaslessBatchParameters): Promise<RelayGaslessBatchReturnType> =>
       relayGaslessBatch(config, variables),
   };

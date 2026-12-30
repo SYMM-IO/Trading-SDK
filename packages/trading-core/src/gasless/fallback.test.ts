@@ -179,7 +179,7 @@ describe("isGaslessRequestRejectedOrRevertedError", () => {
     ).toBe(true);
   });
 
-  it("never treats a failed request as final — its transaction may still mine", () => {
+  it("keeps failed separate from rejection and revert", () => {
     expect(isGaslessRequestRejectedOrRevertedError(apiError(200, { status: "failed" }, "GASLESS_RELAY_FAILED"))).toBe(
       false,
     );

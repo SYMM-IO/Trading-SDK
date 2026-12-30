@@ -1,3 +1,5 @@
+import type { GaslessRelayParameters } from "@symmio/trading-react";
+
 /**
  * App-side persistence for gasless request ids.
  *
@@ -113,11 +115,19 @@ export function findPendingGaslessRequest(
 }
 
 /** Record the status a workflow reached, so a later load stops treating it as open. */
-export function updateStoredGaslessRequestStatus(chainId: number, requestId: string, lastStatus: string): void {
+export function updateStoredGaslessRequestStatus(
+  chainId: number,
+  protocolInstance: string,
+  service: StoredGaslessRequest["service"],
+  requestId: string,
+  lastStatus: string,
+): void {
   try {
     const current = parseGaslessRequests(readGaslessRequestsRaw(chainId));
-    const index = current.findIndex((row) => row.requestId === requestId);
-    if (index === -1 || current[index]?.lastStatus === lastStatus) return;
+    const index = current.findIndex(
+      (row) => row.protocolInstance === protocolInstance && row.service === service && row.requestId === requestId,
+    );
+    if (index === -1 || current[index]?.lastStatus === lastStatus || current[index]?.lastStatus === "succeeded") return;
     const next = current.map((row, position) => (position === index ? { ...row, lastStatus } : row));
     window.localStorage.setItem(storageKey(chainId), JSON.stringify(next));
     for (const listener of listeners) listener();
@@ -126,14 +136,52 @@ export function updateStoredGaslessRequestStatus(chainId: number, requestId: str
   }
 }
 
-/** Append one request (newest first, deduped by id, capped). */
+/** Append one request (newest first, deduped by deployment, service and id, capped). */
 export function storeGaslessRequest(chainId: number, entry: StoredGaslessRequest): void {
   try {
     const current = parseGaslessRequests(readGaslessRequestsRaw(chainId));
-    const next = [entry, ...current.filter((row) => row.requestId !== entry.requestId)].slice(0, MAX_ENTRIES);
+    const matches = (row: StoredGaslessRequest) =>
+      row.protocolInstance === entry.protocolInstance &&
+      row.service === entry.service &&
+      row.requestId === entry.requestId;
+    const previous = current.find(matches);
+    const latest = previous?.lastStatus === "succeeded" ? previous : entry;
+    const next = [latest, ...current.filter((row) => !matches(row))].slice(0, MAX_ENTRIES);
     window.localStorage.setItem(storageKey(chainId), JSON.stringify(next));
     for (const listener of listeners) listener();
   } catch {
     /** Storage may be unavailable (SSR, private mode) — persistence is best-effort. */
   }
+}
+
+/** Save the ID at acceptance and keep the verdict even if the status card was never opened. */
+export function gaslessRequestPersistence(
+  chainId: number,
+  protocolInstance: string | undefined,
+  operationType: string,
+): Pick<GaslessRelayParameters, "onAccepted" | "onProgress"> {
+  return {
+    onAccepted: (accepted) => {
+      storeGaslessRequest(accepted.chainId, {
+        requestId: accepted.requestId,
+        lastStatus: accepted.status,
+        service: accepted.service,
+        protocolInstance: accepted.protocolInstance ?? "",
+        operationType: accepted.operationType ?? operationType,
+        owner: accepted.owner,
+        walletIds: accepted.walletIds.map((id) => id.toString()),
+        idempotencyKey: accepted.idempotencyKey,
+        at: Date.now(),
+      });
+    },
+    onProgress: (request) => {
+      updateStoredGaslessRequestStatus(
+        chainId,
+        protocolInstance ?? "",
+        request.service,
+        request.requestId,
+        request.status,
+      );
+    },
+  };
 }

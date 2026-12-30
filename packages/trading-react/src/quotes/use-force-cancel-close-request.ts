@@ -5,12 +5,13 @@ import {
   getPartyAOpenPositionsQueryKey,
   type ForceCancelCloseRequestParameters,
 } from "@symmio/trading-core";
-import { useMutation, useQueryClient, type UseMutationResult } from "@tanstack/react-query";
+import { useQueryClient, type UseMutationResult } from "@tanstack/react-query";
 import { normalizeSymmError } from "../errors/normalize-symm-error";
 import type { SymmioRequestError } from "../errors/symmio-request-error";
 import { useSymmioChainId } from "../provider/use-symmio-chain-id";
 import { useSymmioConfig } from "../provider/use-symmio-config";
 import { resolveWriteResult, type WriteParameters, type WriteResult } from "../transactions";
+import { useWriteMutation } from "../transactions/use-write-mutation";
 import { predicateMatch } from "../utils";
 
 /** Parameters for {@link useForceCancelCloseRequest}. */
@@ -50,8 +51,8 @@ export function useForceCancelCloseRequest(
 
   const base = forceCancelCloseRequestMutationOptions(config);
 
-  return useMutation<ForceCancelCloseRequestResult, SymmioRequestError, ForceCancelCloseRequestParameters>({
-    mutationKey: base.mutationKey,
+  return useWriteMutation<ForceCancelCloseRequestResult, ForceCancelCloseRequestParameters>({
+    ...base,
     mutationFn: async (variables) => {
       try {
         const resolvedChainId = variables.chainId ?? chainId;
@@ -65,7 +66,7 @@ export function useForceCancelCloseRequest(
         throw normalizeSymmError(err);
       }
     },
-    onSuccess: (_result, variables) => {
+    refresh: (_result, variables) => {
       // The force-cancel returns the position to OPENED — refetch the owning
       // partyA's open positions so the status updates.
       const partial = { partyA: variables.account };

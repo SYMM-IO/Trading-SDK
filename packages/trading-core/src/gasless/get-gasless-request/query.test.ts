@@ -1,10 +1,13 @@
 import type { Query } from "@tanstack/query-core";
 import { describe, expect, it, vi } from "vitest";
 import { SymmApiError } from "../../shared/errors/symm-error";
-import { GASLESS_TEST_CHAIN, gaslessTestConfig } from "../test/config";
+import { GASLESS_TEST_CHAIN, gaslessTestConfig, TEST_GASLESS_TX_HASH } from "../test/config";
 import { operationRequestFixture } from "../test/records";
 import { GaslessRequestStatus, type GaslessRequest } from "../types";
+import { getGaslessRequest } from "./get-gasless-request";
 import { getGaslessRequestQueryOptions } from "./query";
+
+vi.mock("./get-gasless-request", () => ({ getGaslessRequest: vi.fn() }));
 
 function record(status: GaslessRequestStatus): GaslessRequest {
   return operationRequestFixture({ status });
@@ -196,9 +199,107 @@ describe("getGaslessRequestQueryOptions — polling defaults", () => {
     expect(delay).toBeLessThanOrEqual(1_000);
   });
 
-  it("lets a consumer override every default", () => {
-    const options = build({ refetchInterval: 42, staleTime: 7, retry: false, retryDelay: 9 });
+  it("protects the cached success when manual hash lookups return stale records", async () => {
+    const { QueryClient } = await import("@tanstack/query-core");
+    const client = new QueryClient();
+    const options = build({ staleTime: 0 });
+    const load = (data: GaslessRequest) => {
+      vi.mocked(getGaslessRequest).mockResolvedValueOnce(data);
+      return client.fetchQuery(options);
+    };
+    const success = record(GaslessRequestStatus.SUCCEEDED);
+    await load(success);
+    await expect(load(record(GaslessRequestStatus.FAILED))).resolves.toEqual(success);
+    expect(client.getQueryData(options.queryKey)).toEqual(success);
+    const complete = { ...success, txHash: TEST_GASLESS_TX_HASH };
+    await load(complete);
+    await load(success);
+    expect(client.getQueryData(options.queryKey)).toEqual(complete);
+    client.clear();
+  });
 
+  it("guards a late poll at commit even if another observer replaces the options", async () => {
+    const { QueryClient, QueryObserver } = await import("@tanstack/query-core");
+    const client = new QueryClient();
+    const options = build();
+    const complete = operationRequestFixture({ status: GaslessRequestStatus.SUCCEEDED, txHash: TEST_GASLESS_TX_HASH });
+    vi.mocked(getGaslessRequest).mockResolvedValueOnce(record(GaslessRequestStatus.QUEUED));
+    const submitted = record(GaslessRequestStatus.SUBMITTED);
+    client.setQueryData(options.queryKey, submitted);
+    const { config } = gaslessTestConfig({ protocolInstance: "other" });
+    const other = getGaslessRequestQueryOptions(config, {
+      chainId: GASLESS_TEST_CHAIN,
+      requestId: "req-1",
+      query: { enabled: false },
+    });
+    client.setQueryData(other.queryKey, complete);
+    const observer = new QueryObserver(client, other);
+    let selected: GaslessRequest | undefined;
+    await client.fetchQuery({
+      ...options,
+      queryFn: async (context) => {
+        const response = await options.queryFn(context);
+        observer.setOptions(build({ enabled: false, select: (data) => data }));
+        selected = observer.getCurrentResult().data;
+        client.setQueryData(options.queryKey, complete);
+        return response;
+      },
+    });
+    expect(selected).toEqual(submitted);
+    expect(client.getQueryData(options.queryKey)).toEqual(complete);
+    observer.destroy();
+    client.clear();
+  });
+
+  it.each(["nested", "copy", "external", "default", "placeholder"])(
+    "scopes %s observer data to its deployment when the request IDs coincide",
+    async (source) => {
+      const { QueryClient, QueryObserver } = await import("@tanstack/query-core");
+      const client = new QueryClient();
+      const select = (data: GaslessRequest) => (source === "copy" ? { ...data } : data);
+      if (source === "default") client.setQueryDefaults(["getGaslessRequest"], { select });
+      const success = operationRequestFixture({ status: GaslessRequestStatus.SUCCEEDED, txHash: TEST_GASLESS_TX_HASH });
+      const queued = record(GaslessRequestStatus.QUEUED);
+      const options = (protocolInstance: string) => {
+        const { config } = gaslessTestConfig({ protocolInstance });
+        const base = getGaslessRequestQueryOptions(config, {
+          chainId: GASLESS_TEST_CHAIN,
+          requestId: "req-1",
+          query: {
+            enabled: false,
+            ...(source === "nested" || source === "copy" ? { select } : {}),
+            ...(source === "placeholder" ? { placeholderData: queued } : {}),
+          },
+        });
+        return source === "external" ? { ...base, select } : base;
+      };
+      const first = options("first");
+      const second = options("second");
+      if (source === "nested") expect(first.select).toBe(select);
+      client.setQueryData(first.queryKey, success);
+      if (source !== "placeholder") client.setQueryData(second.queryKey, queued);
+      const observer = new QueryObserver(client, first);
+      expect(observer.getCurrentResult().data).toEqual(success);
+      observer.setOptions(second);
+      expect(observer.getCurrentResult().data).toEqual(queued);
+      expect(observer.getCurrentResult().isPlaceholderData).toBe(source === "placeholder");
+      observer.destroy();
+      client.clear();
+    },
+  );
+
+  it("preserves caller-provided selection and structural sharing", () => {
+    const select = (data: GaslessRequest) => data;
+    const structuralSharing = (_previous: unknown, next: unknown) => next;
+    const options = build({ select, structuralSharing });
+    expect(options.select).toBe(select);
+    expect(options.structuralSharing).toBe(structuralSharing);
+  });
+
+  it("lets a consumer override every default", () => {
+    const options = build({ refetchInterval: 42, staleTime: 7, retry: false, retryDelay: 9, structuralSharing: false });
+
+    expect(options.structuralSharing).toBe(false);
     expect(options.refetchInterval).toBe(42);
     expect(options.staleTime).toBe(7);
     expect(options.retry).toBe(false);

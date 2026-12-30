@@ -7,12 +7,13 @@ import {
   requestToCancelQuoteMutationOptions,
   type RequestToCancelQuoteParameters,
 } from "@symmio/trading-core";
-import { useMutation, useQueryClient, type UseMutationResult } from "@tanstack/react-query";
+import { useQueryClient, type UseMutationResult } from "@tanstack/react-query";
 import { normalizeSymmError } from "../errors/normalize-symm-error";
 import type { SymmioRequestError } from "../errors/symmio-request-error";
 import { useSymmioChainId } from "../provider/use-symmio-chain-id";
 import { useSymmioConfig } from "../provider/use-symmio-config";
 import { resolveWriteResult, type WriteParameters, type WriteResult } from "../transactions";
+import { useWriteMutation } from "../transactions/use-write-mutation";
 import { invalidateAccountBalances, predicateMatch } from "../utils";
 
 /** Parameters for {@link useRequestToCancelQuote}. */
@@ -57,8 +58,8 @@ export function useRequestToCancelQuote(
 
   const base = requestToCancelQuoteMutationOptions(config);
 
-  return useMutation<RequestToCancelQuoteResult, SymmioRequestError, RequestToCancelQuoteParameters>({
-    mutationKey: base.mutationKey,
+  return useWriteMutation<RequestToCancelQuoteResult, RequestToCancelQuoteParameters>({
+    ...base,
     mutationFn: async (variables) => {
       try {
         const resolvedChainId = variables.chainId ?? chainId;
@@ -72,7 +73,7 @@ export function useRequestToCancelQuote(
         throw normalizeSymmError(err);
       }
     },
-    onSuccess: (_result, variables) => {
+    refresh: (_result, variables) => {
       /**
        * Refetch both pending reads (full quotes + ids) for this partyA, plus the
        * per-id `getQuote` hydration — that is the read carrying `quoteStatus`, so

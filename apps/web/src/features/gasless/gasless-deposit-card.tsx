@@ -19,7 +19,7 @@ import { zeroAddress } from "viem";
 import { GaslessCard } from "./gasless-card";
 import { GaslessFailureNote } from "./gasless-failure-note";
 import { GaslessFeeLine } from "./gasless-fee-line";
-import { storeGaslessRequest } from "./gasless-request-storage";
+import { gaslessRequestPersistence } from "./gasless-request-storage";
 import { useGaslessWalletAssignments, useGaslessWalletAssignmentScope } from "./gasless-wallet-assignments";
 import { useGaslessTokenBalance } from "./use-gasless-token-balance";
 import { parseGaslessWalletIdText, WalletIdCollisionNote, WalletIdField } from "./wallet-id-field";
@@ -83,20 +83,9 @@ export function GaslessDepositCard() {
    * the request id is guaranteed to exist, and a reload during the wait would
    * otherwise lose the only handle on a workflow that keeps running.
    */
-  const settle = useSettleGaslessDepositNewAccount({
-    onAccepted: (accepted) => {
-      storeGaslessRequest(chainId, {
-        requestId: accepted.requestId,
-        service: "deposits",
-        protocolInstance: accepted.protocolInstance ?? "",
-        operationType: accepted.operationType ?? "settleDepositToNewAccount",
-        owner: accepted.owner,
-        walletIds: accepted.walletIds.map((id) => id.toString()),
-        idempotencyKey: accepted.idempotencyKey,
-        at: Date.now(),
-      });
-    },
-  });
+  const settle = useSettleGaslessDepositNewAccount(
+    gaslessRequestPersistence(chainId, chainConfig.gasless?.protocolInstance, "settleDepositToNewAccount"),
+  );
 
   /**
    * The acceptance estimate deducts the deposit fee only (vendor doc: the

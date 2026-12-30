@@ -9,7 +9,6 @@ import type {
 import { getInstantLayerEip712Domain, signSignedOperation } from "../../solvers/instant-open/shared/eip712";
 import { buildSignedOperation } from "../../solvers/instant-open/shared/operations";
 import { instantLayerAbi } from "../../symmio-contracts/abi/v0.8.6/instant-layer";
-import { getInstantLayerNonce } from "../../symmio-contracts/instant-layer/actions/get-instant-layer-nonce";
 import { GASLESS_SIGNATURE_LIFETIME_SECONDS } from "../constants";
 import { resolveGaslessIdempotencyKey } from "../idempotency-key";
 import {
@@ -20,6 +19,7 @@ import {
   submitOnGaslessNonceStream,
   withGaslessNonceLock,
 } from "../nonce-lock";
+import { readInstantLayerNonce } from "../nonce-readers";
 import { relayInstantOperations } from "../relay-instant-operations/relay-instant-operations";
 import type { GaslessSubmitReceipt } from "../types";
 
@@ -136,10 +136,16 @@ export async function relayGrantDelegation(
   });
 
   return withGaslessNonceLock(config, streamKey, async () => {
+    // A concurrent attempt may have been accepted while this one queued.
+    if (callerOwnedKey) {
+      const earlier = getGaslessPendingAcceptance(config, [streamKey], idempotencyKey);
+      if (earlier) return earlier;
+    }
+
     const currentNonce = await readGaslessStreamNonce(
       config,
       streamKey,
-      () => getInstantLayerNonce(config, { chainId, account }),
+      (block) => readInstantLayerNonce(config, { chainId, account }, block),
       callerOwnedKey ? idempotencyKey : undefined,
     );
 

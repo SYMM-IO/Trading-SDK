@@ -2,7 +2,7 @@ import { Callout } from "nextra/components";
 
 # Relayable writes
 
-The **transparent gasless execution mode**: existing write actions relay through the GaslessQ service with zero signature or behavior change. When active, the SDK signs the write's own calldata as an InstantLayer operation, relays it, waits for the relayer's broadcast, and returns the transaction hash — so receipt-waiting and every hook's invalidation pipeline run unchanged.
+The **transparent gasless execution mode**: existing write actions relay through the GaslessQ service without changing their signatures. When active, the SDK signs the write's own calldata as an InstantLayer operation, relays it, waits for the relayer's broadcast, and returns the transaction hash — so the usual receipt and invalidation steps can run.
 
 ```ts
 // Per call…
@@ -41,6 +41,10 @@ Writes that are not in this table (`approveCollateral`, `requestToRegisterAffili
   cannot bootstrap a wallet's first account, since it has to be signed under one that already exists.
 </Callout>
 
+## Mutation retries
+
+TanStack mutation options for relayable writes, explicit relays and resubmission set `retry: false`. This overrides application-wide mutation retries even for preflight errors and wallet execution, because one mutation can choose its execution mode per call. Repeating the mutation could generate a new idempotency key and submit the action twice. The limited transport retry of the same signed payload and [status polling](/core/gasless/get-gasless-request) remain available.
+
 ## The dispatch, in order
 
 1. Resolve the mode: per-call `gasless` overrides `execution.mode`; the default is `"wallet"` (zero overhead). A caller-owned `gasless.idempotencyKey` makes the call strictly gasless — no wallet path and no automatic fallback.
@@ -53,14 +57,14 @@ Writes that are not in this table (`approveCollateral`, `requestToRegisterAffili
 5. Sign. A user's signature rejection propagates — there is no wallet fallback for "the user said no".
 6. Submit, then wait for broadcast (bounded by `broadcastTimeoutMs`) and return the hash. Pre-acceptance failures follow the `fallback` policy (always `"error"` for a keyed call); post-202 there is no fallback — see [Errors & fallback](/core/gasless/errors-and-fallback).
 
-Lifecycle observers get every accepted request through `execution.onEvent` (`accepted` / `broadcast` / `terminal`) — persist it there so in-flight relays survive reloads. The `accepted` event is a `GaslessAcceptedRequest`, and carries everything needed to resume the workflow, not just the id:
+Persist the `accepted` event from `execution.onEvent` as soon as it arrives. Its `GaslessAcceptedRequest` includes the optional `status?: GaslessRequestStatus`. A replay can already be `succeeded`. The write looks up the final hash using the same request ID. If the read cannot supply a hash, handle [`GASLESS_SUCCEEDED_WITHOUT_TX`](/core/gasless/recovering-writes#read-the-outcome) as success and refresh the affected data. The [account hooks](/react/account-layer#writes) listed there refresh automatically. For other hash-returning writes, explicitly refresh the affected queries when this error is reported.
 
 ```ts
 execution: {
   mode: "gasless",
   onEvent: (event) => {
     if (event.type !== "accepted") return;
-    // { requestId, service, chainId, protocolInstance, idempotencyKey, operationType, owner, walletIds }
+    // { requestId, status, service, chainId, protocolInstance, idempotencyKey, operationType, owner, walletIds }
     persist(event);
   },
 }

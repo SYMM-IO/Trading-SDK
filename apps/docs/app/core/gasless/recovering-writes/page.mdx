@@ -14,7 +14,7 @@ Your app owns recovery. It keeps one small record per user action, and the SDK s
 ## Why a retry under the same key is safe
 
 - **The service deduplicates by key.** While it holds a key, the key is bound to at most one request. The first submit that reaches the service creates it; every later submit under the key — the same bytes, signed again, or with another body — gets that request back (`202`, the same `requestId`, its current status) and runs nothing. A retry is therefore also the lookup: it tells you what became of the earlier attempt.
-- **A key is used up once its request ends.** After `succeeded`, `failed`, `rejected` or `reverted`, the same key keeps returning that result. Trying again after a terminal status is a new action with a new key — and after `failed`, only once [reconciliation](#resolve-an-unresolved-action) shows the action did not run.
+- **A terminal request uses up its key.** The same key returns the original result. A new user action needs a fresh key. A matching `failed` result permits an immediate deliberate retry on deployments that guarantee no later execution. A successful action must never be resubmitted to recover its hash.
 - **A refused submit leaves the key free.** A `4xx` refusal (a fee code, `400 SIMULATION_REVERTED`, …) creates no request, so a corrected retry under the same key becomes the request.
 - **The chain covers the same nonce.** The InstantLayer accepts only `nonces[account] + 1` and rejects expired deadlines, so two signatures for one nonce never both run. It does **not** stop a retry signed with a later nonce after the first attempt already ran. That case is covered only while the service still holds the key — which is why retries happen inside a [bounded window](#retry-window).
 - **A keyed write never reaches the wallet on its own.** A key makes the call strictly gasless, whatever the chain's `execution` defaults say. Combining it with `enabled: false` or `fallback: "wallet"` throws `GASLESS_IDEMPOTENCY_KEY_INVALID` before any prompt. Whether to use the wallet path is your decision, under the rules below.
@@ -55,6 +55,7 @@ interface PendingCreation {
   lastAttemptStartedAt?: number;
   mayHaveSent: boolean;
   requestId?: string;
+  relaySucceeded?: boolean;
 }
 
 async function startCreation(owner: Address, payer: Address, write: PendingCreation["write"], from: Address) {
@@ -77,10 +78,11 @@ async function startCreation(owner: Address, payer: Address, write: PendingCreat
 
 ## Make an attempt
 
-The first call and every "Try again" go through the same function, with the same key. A core write returns at broadcast, so save the request id before confirming, and remove the record only after a successful receipt.
+Persist the request ID before confirming. A repeated POST with the same key can already report `succeeded` and omit `tx_hash`. The SDK reuses a known final hash or looks up that ID once for the hash. A later replay cannot downgrade a known success in the same config. If the read fails or still has no hash, record the success, refresh affected reads and keep the ID for a later lookup. When you already have the ID, go straight to confirmation.
 
 ```ts
 import {
+  SymmApiError,
   confirmGaslessRequest,
   createSubAccounts,
   getGaslessWriteRequest,
@@ -89,22 +91,43 @@ import {
 } from "@symmio/trading-core";
 
 async function attempt(action: PendingCreation, from: Address) {
-  assertSameContext(action); // connected owner, deployment key and retry window still match
-  const fresh = !action.mayHaveSent;
-  const current = { ...action, mayHaveSent: true, lastAttemptStartedAt: Date.now() };
-  await pendingActions.save(current);
+  assertSameContext(action); // verify the owner and deployment before using this record
+  const fresh = !action.requestId && !action.mayHaveSent;
+  const current = { ...action };
   try {
-    const hash = await createSubAccounts(config, {
-      ...action.write,
-      chainId: action.chainId,
-      from,
-      gasless: { account: action.payer, idempotencyKey: action.key },
-    });
-    const { requestId } = getGaslessWriteRequest(config, { hash })!;
-    await pendingActions.save({ ...current, requestId }); // the tracking handle comes first
-    await confirmGaslessRequest(config, { chainId: action.chainId, requestId, until: "receipt" });
-    await pendingActions.remove(action.key); // only after a successful receipt
+    if (!current.requestId) {
+      assertInsideRetryWindow(action);
+      current.mayHaveSent = true;
+      current.lastAttemptStartedAt = Date.now();
+      await pendingActions.save(current);
+      const hash = await createSubAccounts(config, {
+        ...action.write,
+        chainId: action.chainId,
+        from,
+        gasless: { account: action.payer, idempotencyKey: action.key },
+      });
+      current.requestId = getGaslessWriteRequest(config, { hash })!.requestId;
+      await pendingActions.save(current);
+    }
+    await confirmGaslessRequest(config, { chainId: action.chainId, requestId: current.requestId, until: "receipt" });
+    await pendingActions.remove(action.key);
   } catch (error) {
+    if (error instanceof SymmApiError) {
+      const record = error.responseData as { request_id?: string; status?: string } | undefined;
+      const id = record?.request_id;
+      if (id && (!current.requestId || current.requestId === id)) {
+        if (error.code === "GASLESS_SUCCEEDED_WITHOUT_TX" && record?.status === "succeeded") {
+          await pendingActions.save({ ...current, requestId: id, relaySucceeded: true });
+          return; // show success and refresh reads, keeping the ID for hash lookup
+        }
+        if (!current.relaySucceeded && error.code === "GASLESS_RELAY_FAILED" && record?.status === "failed") {
+          // This deployment guarantees no later execution after an identified failure.
+          await pendingActions.remove(action.key);
+          throw error; // a new action requires a fresh key and a new user decision
+        }
+      }
+    }
+    if (current.relaySucceeded) return; // a subsequent read cannot undo a known success
     if (isGaslessRequestRejectedOrRevertedError(error)) return pendingActions.remove(action.key);
     if (fresh && isConfirmedGaslessRefusalError(error)) {
       await pendingActions.remove(action.key);
@@ -116,7 +139,7 @@ async function attempt(action: PendingCreation, from: Address) {
 }
 ```
 
-`assertSameContext` and `stoppedBeforeSending` are yours: the first compares the connected owner, `getGaslessDeploymentKey` and the retry window with the record; the second recognizes a rejected prompt, `GASLESS_SIGNER_NOT_DELEGATED` and `GASLESS_IDEMPOTENCY_KEY_INVALID`. After `GASLESS_SIGNER_NOT_DELEGATED`, call `attempt` again with another signer — the same action, so the same key.
+Implement `assertSameContext`, `assertInsideRetryWindow` and `stoppedBeforeSending` in your app. Check the owner and `getGaslessDeploymentKey` before reading or signing. Apply the retry window only before signing. Prompt rejection, `GASLESS_SIGNER_NOT_DELEGATED` and `GASLESS_IDEMPOTENCY_KEY_INVALID` stop the attempt before sending. Keep the same key when changing the signer for that action.
 
 ## Read the outcome
 
@@ -128,20 +151,22 @@ async function attempt(action: PendingCreation, from: Address) {
 | returns                                                                                      | Save the `requestId`, confirm to the receipt, then remove the record.                                                                                                | Same.                                                                                                            |
 | throws `isGaslessRequestRejectedOrRevertedError`                                             | Final, with no on-chain effect. Remove the record.                                                                                                                   | Same: a key has only one request, so the answer — this call's or an earlier attempt's — is final for the action. |
 | throws `isConfirmedGaslessRefusalError`                                                      | Did not run. Remove the record — the wallet path (`gasless: false`) is your choice — or fix the cause and retry under the same key: a refused submit leaves it free. | Not proof that an earlier attempt was refused. Keep it; no wallet.                                               |
-| throws `GASLESS_RELAY_FAILED`                                                                | Unresolved, and the key is used up: a retry under it returns this same failed request. Keep the record and reconcile; do not retry.                                  | Same.                                                                                                            |
+| throws `GASLESS_RELAY_FAILED`                                                                | On a deployment guaranteeing no later execution, verify `status: "failed"` and the matching request ID. Close this action. Offer a new one with a fresh key.         | Same.                                                                                                            |
+| throws `GASLESS_SUCCEEDED_WITHOUT_TX`                                                        | The request succeeded. Save the ID, refresh the data and look up the hash separately.                                                                                | Same.                                                                                                            |
 | throws `isGaslessIdempotencyConflictError` (a safeguard; the current service never sends it) | Unresolved. Keep the record and reconcile; do not retry, not under a new key either.                                                                                 | Same.                                                                                                            |
 | stops before sending (prompt rejected, not delegated, validation)                            | Nothing ran. Retry with another signer under the same key, or remove the record.                                                                                     | Unresolved: an earlier attempt may still run. Keep the record.                                                   |
 | throws anything else (`GASLESS_SUBMIT_UNCONFIRMED`, timeouts, network)                       | Unresolved. Keep the record; a retry under the same key is safe.                                                                                                     | Same.                                                                                                            |
 
 <Callout type="warning">
-  A `failed` request (`GASLESS_RELAY_FAILED`) is not final. It means the service lost track of the request — its
-  transaction may still mine. Only `rejected` and `reverted` prove the action had no effect.
+  A bare error code, a mismatched request ID, a timeout and an unavailable status read leave the outcome unknown. Never
+  start a new action or switch to wallet execution on that evidence. Apply the immediate retry rule only when the
+  deployment guarantees a matching `failed` request cannot execute later.
 </Callout>
 
 ## Resolve an unresolved action
 
-1. **A `requestId` is known** — `confirmGaslessRequest(config, { chainId, requestId, until: "receipt" })`, with no signature. Success means done; `rejected` or `reverted` means no effect; `failed`, or no answer, goes to step 3.
-2. **No `requestId`, inside the retry window, and the key is not used up** — let the user "Try again": call `attempt` with the same key, after the context checks. If an earlier attempt reached the service, the retry gets that request back and the SDK follows it. The key is used up when the last answer was `GASLESS_RELAY_FAILED` (or the `409` safeguard): a retry would only return the same answer, so go to step 3.
+1. **A `requestId` is known** — call `confirmGaslessRequest` with that ID, service and chain. Keep a known success even when the hash lookup fails. A matching `rejected`, `reverted` or guaranteed terminal `failed` closes the action. If the outcome stays unknown, continue checking the same ID or go to step 3.
+2. **No ID and the original key is still usable** — inside the retry window, let the user retry with the same key and context. If an earlier attempt reached the service, the retry returns the original request. An idempotency conflict needs reconciliation.
 3. **Otherwise, reconcile.** Once the chain's latest block timestamp passes `lastAttemptStartedAt + GASLESS_SIGNATURE_LIFETIME_SECONDS` (plus a minute of margin), no attempt can still execute. Check the action's own on-chain result — for account creation, whether the new sub-account exists. Present means done; absent means it did not happen. Remove the record either way, and tell the user.
 
 ```ts
@@ -175,15 +200,19 @@ Within one page, the SDK serializes gasless writes per billing account so two of
 
 - **Same key, outcome unknown** — the retry does not wait for the earlier submit. It signs from the current on-chain nonce and resends under the key; the service keeps the first request under the key and answers the other submit with it.
 - **Same key, accepted earlier in this page** — the retry follows that request and signs nothing. A transparent write returns its broadcast hash; an explicit relay returns the earlier acceptance receipt.
-- **Different keys** — different actions keep today's order: the second waits for the first, then throws `GASLESS_NONCE_STREAM_BUSY` after two minutes.
+- **Different keys** — a confirmed failure frees the stream for a fresh action. A known success still consumes a nonce after the signature expires. For caller-owned keys the SDK needs an advanced on-chain nonce or the successful transaction's receipt on this RPC. A missing hash or lagging RPC can produce `GASLESS_NONCE_STREAM_BUSY`. Check the original ID again before retrying the new action.
 
-After a reload that in-memory state is gone, and a retry signs from the on-chain nonce — which also fills the gap a lost request left.
+For example, an attempt spends nonce 6 and its response is lost. A retry signs nonce 7 but receives the original successful request without a hash. The SDK can proceed as soon as the RPC shows nonce 7 consumed or it can read the consumed nonce at the successful receipt's block.
+
+If the hash, receipt or historical state remains unavailable, the SDK can recover from a later mined block. Its timestamp must be strictly past all known deadlines and more than `GASLESS_SIGNATURE_LIFETIME_SECONDS + 60` seconds after the latest submission. This covers older attempts that may predate a page reload, even when all local retries used short deadlines. The SDK reads the nonce at that same block number. A verified 6 permits signing 7, while a verified 7 permits signing 8. Missing state, a zero nonce or a backwards read keeps signing blocked.
+
+This extra check only applies to a known success with an uncertain nonce. A verified terminal failure frees the stream immediately. After a reload, resume a known request by ID. Only retry a missing acceptance with the original key inside the retry window.
 
 ## React
 
 React write hooks forward `gasless.idempotencyKey` unchanged. A hook resolves after the receipt by default; pass `waitForReceipt: false` to get `gasless.requestId` with the broadcast hash, save it, and confirm it yourself.
 
-To keep the request id even when the page closes during the broadcast wait, record it at acceptance. The chain config's `gasless.execution.onEvent` reports `{ type: "accepted", idempotencyKey, requestId }` — attach the request id to the record with that key:
+To keep the request id even when the page closes during the broadcast wait, record it at acceptance. The chain config's `gasless.execution.onEvent` reports `{ type: "accepted", idempotencyKey, requestId, status }` — attach the request id to the record with that key:
 
 ```ts
 execution: {

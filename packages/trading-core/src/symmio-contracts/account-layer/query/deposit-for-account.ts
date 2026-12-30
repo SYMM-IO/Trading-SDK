@@ -20,6 +20,7 @@ import { depositForAccount, type DepositForAccountParameters } from "../actions/
 export function depositForAccountMutationOptions(config: Config) {
   return {
     mutationKey: ["depositForAccount"] as const,
+    retry: false as const,
     mutationFn: (variables: DepositForAccountParameters) => depositForAccount(config, variables),
   };
 }

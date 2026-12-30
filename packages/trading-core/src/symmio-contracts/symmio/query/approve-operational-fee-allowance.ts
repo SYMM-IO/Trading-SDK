@@ -18,6 +18,7 @@ import {
 export function approveOperationalFeeAllowanceMutationOptions(config: Config) {
   return {
     mutationKey: ["approveOperationalFeeAllowance"] as const,
+    retry: false as const,
     mutationFn: (variables: ApproveOperationalFeeAllowanceParameters) =>
       approveOperationalFeeAllowance(config, variables),
   };

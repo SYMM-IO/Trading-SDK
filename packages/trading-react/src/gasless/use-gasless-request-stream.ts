@@ -3,7 +3,7 @@
 import {
   getGaslessRequestQueryKey,
   getGaslessRequestTransactionsQueryKey,
-  isGaslessRequestTerminal,
+  isNewerGaslessRequest,
   supportsGaslessStatusStream,
   watchGaslessRequest,
   type Config,
@@ -84,7 +84,7 @@ export function useGaslessRequestStream(parameters: {
              */
             void queryClient.cancelQueries({ queryKey: requestKey, exact: true });
             queryClient.setQueryData(requestKey, (previous: GaslessRequest | undefined) =>
-              previous && isNewer(previous, request) ? previous : request,
+              isNewerGaslessRequest(previous, request) ? request : previous,
             );
           }
           if (transactions.length > 0) {
@@ -110,17 +110,4 @@ export function useGaslessRequestStream(parameters: {
   }, [active, config, chainId, requestId, service, queryClient]);
 
   return state;
-}
-
-/**
- * Whether the record already in the cache is newer than an incoming one.
- *
- * A terminal status is sticky — nothing may regress it — and otherwise the
- * later `updatedAt` wins. Without this, a poll that started before a stream
- * snapshot could overwrite it with staler state.
- */
-function isNewer(previous: GaslessRequest, next: GaslessRequest): boolean {
-  if (isGaslessRequestTerminal(previous.status) && !isGaslessRequestTerminal(next.status)) return true;
-  if (previous.updatedAt && next.updatedAt) return previous.updatedAt > next.updatedAt;
-  return false;
 }

@@ -420,6 +420,7 @@ function WritePanel({ mutation }: { mutation: ReturnType<typeof useCreateSubAcco
       <ResultError
         testId="result-createSubAccounts-error"
         kind={mutation.error.kind}
+        code={mutation.error.code}
         message={mutation.error.message}
       />
     );

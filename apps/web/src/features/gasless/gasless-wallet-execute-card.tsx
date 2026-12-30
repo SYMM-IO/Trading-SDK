@@ -26,7 +26,7 @@ import { SubAccountPicker } from "../inspector/subaccount-picker";
 import { GaslessCard } from "./gasless-card";
 import { GaslessFailureNote } from "./gasless-failure-note";
 import { GaslessFeePreview } from "./gasless-fee-preview";
-import { storeGaslessRequest } from "./gasless-request-storage";
+import { gaslessRequestPersistence } from "./gasless-request-storage";
 import { useGaslessWalletAssignments, useGaslessWalletAssignmentScope } from "./gasless-wallet-assignments";
 import { useSessionKeyWriteMode } from "./gasless-write-mode-store";
 import { WalletExecuteDelegation } from "./wallet-execute-delegation";
@@ -55,7 +55,8 @@ const HEX_CALLDATA = /^0x([0-9a-fA-F]{2})*$/;
 export function GaslessWalletExecuteCard() {
   const { address, isConnected } = useWalletAccount();
   const chainId = useSymmioChainId();
-  const { collateralAddress, collateralDecimals } = useSymmioConfig().getChainConfig(chainId).addresses;
+  const chainConfig = useSymmioConfig().getChainConfig(chainId);
+  const { collateralAddress, collateralDecimals } = chainConfig.addresses;
 
   const sessionKey = useSessionKeyWriteMode(METHOD);
 
@@ -113,20 +114,9 @@ export function GaslessWalletExecuteCard() {
     query: { enabled: Boolean(wallet.data), refetchInterval: 5_000 },
   });
   /** Persist at acceptance so a reload mid-wait can still resume the workflow. */
-  const execute = useGaslessWalletExecute({
-    onAccepted: (accepted) => {
-      storeGaslessRequest(chainId, {
-        requestId: accepted.requestId,
-        service: "operations",
-        protocolInstance: accepted.protocolInstance ?? "",
-        operationType: accepted.operationType ?? "gaslessqWalletExecute",
-        owner: accepted.owner,
-        walletIds: accepted.walletIds.map((id) => id.toString()),
-        idempotencyKey: accepted.idempotencyKey,
-        at: Date.now(),
-      });
-    },
-  });
+  const execute = useGaslessWalletExecute(
+    gaslessRequestPersistence(chainId, chainConfig.gasless?.protocolInstance, "gaslessqWalletExecute"),
+  );
 
   /** `null` while the inputs cannot yet describe a batch. */
   const calls = buildCalls();

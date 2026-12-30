@@ -3,7 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SymmioSupportedChainId } from "../../core/chains";
 import type { GaslessExecutionConfig } from "../../core/chains/types";
 import { createConfig, type Config } from "../../core/config";
-import { SymmApiError, SymmError } from "../../shared/errors/symm-error";
+import { SymmApiError } from "../../shared/errors/symm-error";
+import { reconcileGaslessRequest } from "../request-outcomes";
 import { TEST_GASLESS } from "../test/config";
 import { operationRequestFixture } from "../test/records";
 import { GaslessRequestStatus, type GaslessRequest } from "../types";
@@ -101,9 +102,69 @@ describe("confirmGaslessRequest", () => {
     waitForGaslessRequest.mockResolvedValue(record(GaslessRequestStatus.SUCCEEDED, null));
     const { config } = buildConfig();
 
-    await expect(confirmGaslessRequest(config, { chainId: CHAIN, requestId: "req-1" })).rejects.toBeInstanceOf(
-      SymmError,
-    );
+    await expect(confirmGaslessRequest(config, { chainId: CHAIN, requestId: "req-1" })).rejects.toMatchObject({
+      code: "GASLESS_SUCCEEDED_WITHOUT_TX",
+      responseData: { request_id: "req-1", status: "succeeded", tx_hash: null },
+    });
+  });
+
+  it("honors a pre-aborted confirmation even with a cached final hash", async () => {
+    const { config, waitForTransactionReceipt } = buildConfig();
+    const onUpdate = vi.fn();
+    reconcileGaslessRequest(config, CHAIN, record(GaslessRequestStatus.SUCCEEDED), TEST_GASLESS.url);
+    await expect(
+      confirmGaslessRequest(config, {
+        chainId: CHAIN,
+        requestId: "req-1",
+        until: "receipt",
+        signal: AbortSignal.abort(),
+        onUpdate,
+      }),
+    ).rejects.toMatchObject({ code: "GASLESS_WAIT_ABORTED" });
+    expect(onUpdate).not.toHaveBeenCalled();
+    expect(waitForTransactionReceipt).not.toHaveBeenCalled();
+    await expect(confirmGaslessRequest(config, { chainId: CHAIN, requestId: "req-1" })).resolves.toMatchObject({
+      txHash: TX_HASH,
+    });
+    expect(waitForGaslessRequest).not.toHaveBeenCalled();
+  });
+
+  it("does not recover a cancelled wait from another observer's successful read", async () => {
+    const { config, waitForTransactionReceipt } = buildConfig();
+    const controller = new AbortController();
+    const onUpdate = vi.fn();
+    waitForGaslessRequest.mockImplementationOnce(async () => {
+      reconcileGaslessRequest(config, CHAIN, record(GaslessRequestStatus.SUCCEEDED), TEST_GASLESS.url);
+      controller.abort();
+      throw new Error("cancelled");
+    });
+    await expect(
+      confirmGaslessRequest(config, {
+        chainId: CHAIN,
+        requestId: "req-1",
+        until: "receipt",
+        signal: controller.signal,
+        onUpdate,
+      }),
+    ).rejects.toMatchObject({ code: "GASLESS_WAIT_ABORTED" });
+    expect(onUpdate).not.toHaveBeenCalled();
+    expect(waitForTransactionReceipt).not.toHaveBeenCalled();
+  });
+
+  it("skips the receipt RPC when the caller aborts in the terminal callback", async () => {
+    const { config, waitForTransactionReceipt } = buildConfig();
+    const controller = new AbortController();
+    reconcileGaslessRequest(config, CHAIN, record(GaslessRequestStatus.SUCCEEDED), TEST_GASLESS.url);
+    await expect(
+      confirmGaslessRequest(config, {
+        chainId: CHAIN,
+        requestId: "req-1",
+        until: "receipt",
+        signal: controller.signal,
+        onUpdate: () => controller.abort(),
+      }),
+    ).rejects.toMatchObject({ code: "GASLESS_WAIT_ABORTED" });
+    expect(waitForTransactionReceipt).not.toHaveBeenCalled();
   });
 
   it("forwards the abort signal and the observer to the driver", async () => {
@@ -122,8 +183,9 @@ describe("confirmGaslessRequest", () => {
 
     expect(waitForGaslessRequest).toHaveBeenCalledWith(
       config,
-      expect.objectContaining({ until: "terminal", signal: controller.signal, onUpdate }),
+      expect.objectContaining({ until: "terminal", signal: controller.signal, onUpdate: expect.any(Function) }),
     );
+    expect(onUpdate).toHaveBeenCalledExactlyOnceWith(record(GaslessRequestStatus.SUCCEEDED));
   });
 
   it("reports the terminal on the config's gasless observer", async () => {

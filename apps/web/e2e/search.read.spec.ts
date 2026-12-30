@@ -63,6 +63,44 @@ function onThisPageRows(page: Page): Promise<{ anchor: string; title: string }[]
 }
 
 test.describe("command-palette search", () => {
+  test("recovers a successful gasless request's hash from its shared status card", async ({ page, context }) => {
+    test.setTimeout(180_000);
+    await page.goto(`${ORIGIN}/muon`);
+    await openPalette(page);
+    await page.keyboard.type("useGaslessRequest");
+    const link = page.locator('[data-search-href="/gasless#gasless-request"]');
+    await link.click();
+    await expect(page.locator("#gasless-request")).toHaveAttribute("data-arrived", "", { timeout: 60_000 });
+
+    const shared = await context.newPage();
+    const id = "3f1d2c4e-5a6b-4c7d-8e9f-0a1b2c3d4e5f";
+    const hash = `0x${"ab".repeat(32)}`;
+    const methods: string[] = [];
+    await shared.routeWebSocket("**/operations/ws", (socket) => socket.close());
+    await shared.route(`**/operations/${id}`, (route) => {
+      const request = route.request();
+      const instance = new URL(request.url()).pathname.split("/").at(-3)!;
+      methods.push(request.method());
+      return route.fulfill({
+        headers: {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "x-gaslessq-protocol-instance",
+          "x-gaslessq-protocol-instance": instance,
+        },
+        json: { id, status: "succeeded", tx_hash: methods.length > 1 ? hash : null },
+      });
+    });
+    await shared.goto(page.url());
+    const card = shared.locator("#gasless-request");
+    await expect(card).toHaveAttribute("data-arrived", "", { timeout: 30_000 });
+    await card.getByTestId("input-gasless-request-id").fill(id);
+    await expect(card.getByText("succeeded", { exact: true })).toBeVisible({ timeout: 20_000 });
+    await card.getByRole("button", { name: "Check for hash" }).click();
+    await expect(card.getByText(hash)).toBeVisible();
+    await expect(card.getByRole("button", { name: "Check for hash" })).toHaveCount(0);
+    expect(methods).toEqual(["GET", "GET"]);
+  });
+
   test("lists every card of every page under its own title, and every listed card renders", async ({ page }) => {
     test.setTimeout(900_000);
 

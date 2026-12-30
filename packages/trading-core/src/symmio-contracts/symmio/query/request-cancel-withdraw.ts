@@ -19,6 +19,7 @@ import { requestCancelWithdraw, type RequestCancelWithdrawParameters } from "../
 export function requestCancelWithdrawMutationOptions(config: Config) {
   return {
     mutationKey: ["requestCancelWithdraw"] as const,
+    retry: false as const,
     mutationFn: (variables: RequestCancelWithdrawParameters) => requestCancelWithdraw(config, variables),
   };
 }

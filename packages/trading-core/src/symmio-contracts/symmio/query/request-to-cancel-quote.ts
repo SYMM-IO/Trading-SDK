@@ -19,6 +19,7 @@ import { requestToCancelQuote, type RequestToCancelQuoteParameters } from "../ac
 export function requestToCancelQuoteMutationOptions(config: Config) {
   return {
     mutationKey: ["requestToCancelQuote"] as const,
+    retry: false as const,
     mutationFn: (variables: RequestToCancelQuoteParameters) => requestToCancelQuote(config, variables),
   };
 }

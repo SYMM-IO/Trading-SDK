@@ -24,6 +24,7 @@ import {
 export function deallocateAndInitiateWithdrawMutationOptions(config: Config) {
   return {
     mutationKey: ["deallocateAndInitiateWithdraw"] as const,
+    retry: false as const,
     mutationFn: (variables: DeallocateAndInitiateWithdrawParameters) =>
       deallocateAndInitiateWithdraw(config, variables),
   };

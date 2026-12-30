@@ -1,12 +1,15 @@
 import type { Hash, TransactionReceipt } from "viem";
 import type { Config } from "../../core/config";
-import { SymmApiError, SymmError } from "../../shared/errors/symm-error";
+import type { SymmError } from "../../shared/errors/symm-error";
+
 import type { ChainIdParameter, Compute } from "../../shared/types/properties";
-import { fireGaslessEvent, toGaslessRecordBody } from "../events";
+import { gaslessAbortedError } from "../abortable-sleep";
+import { fireGaslessEvent } from "../events";
 import type { GaslessStatusTransport } from "../observe-gasless-request";
 import { resolveGaslessService } from "../resolve-gasless";
+import { gaslessTerminalError } from "../terminal-error";
 import { GaslessRequestStatus, type GaslessRequest, type GaslessService } from "../types";
-import { waitForGaslessRequest } from "../wait-for-gasless-request/wait-for-gasless-request";
+import { waitForGaslessWriteStatus } from "../wait-for-gasless-request/wait-for-gasless-write-status";
 
 /** Default budget for the receipt wait, once the relayer reports `succeeded`. */
 export const GASLESS_RECEIPT_TIMEOUT_MS = 60_000;
@@ -68,7 +71,7 @@ export type ConfirmGaslessRequestParameters = Compute<
     onUpdate?: (request: GaslessRequest) => void;
     /**
      * Observer invoked for every transient read failure the status wait
-     * absorbed — see {@link waitForGaslessRequest}.
+     * absorbed — see `waitForGaslessRequest`.
      * It means the status is temporarily unreadable, never that the request
      * failed.
      */
@@ -88,7 +91,7 @@ export type ConfirmGaslessRequestReturnType = GaslessConfirmedRequest;
 /**
  * Follow one accepted relay request through to on-chain reality.
  *
- * This is the opinionated layer above {@link waitForGaslessRequest}: where the
+ * This is the opinionated layer above `waitForGaslessRequest`: where the
  * driver resolves with whatever terminal it reaches, this resolves **only** on
  * `succeeded` and throws for `reverted` / `failed` / `rejected`, with the record
  * attached to the error's `responseData`. That split is deliberate — the driver
@@ -116,7 +119,7 @@ export type ConfirmGaslessRequestReturnType = GaslessConfirmedRequest;
  * @returns The terminal record, its transaction hash, and (for `"receipt"`) the receipt.
  * @throws {SymmApiError} `GASLESS_RELAY_REJECTED` / `GASLESS_RELAY_REVERTED` /
  *   `GASLESS_RELAY_FAILED` on a non-succeeded terminal, carrying the record.
- * @throws {SymmError} `GASLESS_SUCCEEDED_WITHOUT_TX` when a `succeeded` record has no hash.
+ * @throws {SymmApiError} `GASLESS_SUCCEEDED_WITHOUT_TX` with the successful record when its hash is unavailable. Read the same ID again.
  * @throws {SymmError} `GASLESS_WAIT_ABORTED` when `signal` aborts — this means
  *   nobody is watching any more, **not** that the action failed.
  *
@@ -148,7 +151,8 @@ export async function confirmGaslessRequest(
   const gasless = resolveGaslessService(config, { chainId });
   const events = gasless.execution?.onEvent;
 
-  const record = await waitForGaslessRequest(config, {
+  const resolvedChainId = config.getChainConfig(chainId).chainId;
+  const record = await waitForGaslessWriteStatus(config, gasless.url, {
     chainId,
     requestId,
     service,
@@ -169,32 +173,17 @@ export async function confirmGaslessRequest(
     requestId: record.requestId,
     status: record.status,
     txHash: record.txHash,
-    chainId: config.getChainConfig(chainId).chainId,
+    chainId: resolvedChainId,
   });
 
-  if (record.status !== GaslessRequestStatus.SUCCEEDED) {
-    throw new SymmApiError({
-      code: TERMINAL_ERROR_CODES[record.status],
-      message: `Gasless: request ${record.requestId} ended ${record.status}${record.errorMessage ? ` — ${record.errorMessage}` : ""}.`,
-      status: 200,
-      statusText: "OK",
-      responseData: toGaslessRecordBody(record),
-      url: gasless.url,
-      method: "GET",
-    });
-  }
-
-  if (record.txHash === null) {
-    throw new SymmError(
-      "api",
-      "GASLESS_SUCCEEDED_WITHOUT_TX",
-      `Gasless: request ${record.requestId} reports succeeded but carries no transaction hash.`,
-    );
+  if (record.status !== GaslessRequestStatus.SUCCEEDED || record.txHash === null) {
+    throw gaslessTerminalError(gasless.url, record);
   }
   const txHash = record.txHash;
 
   if (until === "terminal") return { request: record, txHash };
 
+  if (signal?.aborted) throw gaslessAbortedError("the receipt wait");
   const client = config.getClient({ chainId });
   try {
     const receipt = await client.waitForTransactionReceipt({
@@ -211,12 +200,3 @@ export async function confirmGaslessRequest(
     return { request: record, txHash };
   }
 }
-
-/** Which typed error a non-succeeded terminal raises. */
-const TERMINAL_ERROR_CODES: Record<Exclude<GaslessRequestStatus, GaslessRequestStatus.SUCCEEDED>, string> = {
-  [GaslessRequestStatus.REJECTED]: "GASLESS_RELAY_REJECTED",
-  [GaslessRequestStatus.REVERTED]: "GASLESS_RELAY_REVERTED",
-  [GaslessRequestStatus.FAILED]: "GASLESS_RELAY_FAILED",
-  [GaslessRequestStatus.QUEUED]: "GASLESS_RELAY_FAILED",
-  [GaslessRequestStatus.SUBMITTED]: "GASLESS_RELAY_FAILED",
-};

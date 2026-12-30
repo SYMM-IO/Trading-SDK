@@ -1,14 +1,19 @@
 import {
   GASLESS_SESSION_KEY_SELECTORS,
+  getPendingWithdrawRequestsBatchQueryKey,
+  getPendingWithdrawRequestsQueryKey,
   SubAccountIsolationType,
+  SymmApiError,
+  symmioAbi,
+  type Config,
   type GaslessWriteOptions,
   type SingleUpnlSig,
   type WithdrawReceiverPart,
 } from "@symmio/trading-core";
-import type { UseMutationResult } from "@tanstack/react-query";
+import { QueryClient, type UseMutationResult } from "@tanstack/react-query";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Address, Hex } from "viem";
+import { encodeFunctionData, type Address, type Hex } from "viem";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SymmioRequestError } from "../errors/symmio-request-error";
 import { createMockSymmioConfig, renderHookWithProviders, TEST_TX_HASH } from "../test/test-utils";
@@ -40,6 +45,7 @@ const { relayed, FACTORY_NAMES } = vi.hoisted(() => ({
     "editAccountNameMutationOptions",
     "earlyWithdrawMutationOptions",
     "executeAccountCallsMutationOptions",
+    "executeProtectedCallMutationOptions",
     "executeProtectedFunctionMutationOptions",
     "executeTimelockOpMutationOptions",
     "finalizeRevokeDelegationMutationOptions",
@@ -57,16 +63,17 @@ const { relayed, FACTORY_NAMES } = vi.hoisted(() => ({
     "requestToCancelQuoteMutationOptions",
     "requestToRegisterAffiliateMutationOptions",
     "scheduleTimelockOpMutationOptions",
+    "setupTimelockPolicyMutationOptions",
     "setupTimelocksMutationOptions",
     "withdrawAutoMutationOptions",
-    "withdrawWithExpressMutationOptions",
-  ],
+  ] as const,
 }));
 
 vi.mock("@symmio/trading-core", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@symmio/trading-core")>();
   const stubs = Object.fromEntries(
-    FACTORY_NAMES.map((name) => [name, () => ({ mutationKey: [name] as const, mutationFn: relayed })]),
+    // Keep the real retry policy and key so a wrapper dropping either is observable.
+    FACTORY_NAMES.map((name) => [name, (config: Config) => ({ ...actual[name](config), mutationFn: relayed })]),
   );
   return { ...actual, ...stubs };
 });
@@ -89,10 +96,11 @@ import {
   useCancelTimelockOp,
   useClearTimelocks,
   useExecuteTimelockOp,
+  useProtectedCall,
   useScheduleTimelockOp,
   useSetupTimelocks,
 } from "../account-layer/use-timelock";
-import { useEarlyWithdraw } from "../account-layer/use-timelock-policy";
+import { useEarlyWithdraw, useSetupTimelockPolicy } from "../account-layer/use-timelock-policy";
 import { useApproveCollateral } from "../collateral/use-approve-collateral";
 import { useApproveOperationalFee } from "../gasless/use-approve-operational-fee";
 import { useApproveOperationalFeeAllowance } from "../gasless/use-approve-operational-fee-allowance";
@@ -171,7 +179,52 @@ function probe<TVariables>(row: Probe<TVariables>): Probe<never> {
   return row as unknown as Probe<never>;
 }
 
+function probeConfig(row: Probe<never>) {
+  const { config, readContract } = createMockSymmioConfig();
+  if (row.name === "useWithdraw") readContract.mockResolvedValue({ isolationType: SubAccountIsolationType.MARKET });
+  return config;
+}
+
+const TIMELOCK = {
+  capability: {
+    unlocker: ACCOUNT,
+    validitySeconds: 60,
+    minTimelockDelaySeconds: 600,
+    requestDomain: {
+      name: "SymmioTimelockApprovalRequest",
+      version: "1",
+      chainId: 42161,
+      verifyingContract: ACCOUNT,
+    },
+  },
+  provider: {
+    requestApproval: async () => {
+      throw new Error("not called");
+    },
+  },
+  deadline: 2000000000n,
+} as const;
+
 const PROBES: Probe<never>[] = [
+  probe({
+    file: "account-layer/use-timelock.ts",
+    name: "useProtectedCall",
+    acceptsGasless: true,
+    useWrite: (config) => useProtectedCall({ config, waitForReceipt: false }),
+    variables: {
+      account: ACCOUNT,
+      target: "core",
+      callData: encodeFunctionData({ abi: symmioAbi, functionName: "allocate", args: [1n] }),
+      timelock: TIMELOCK,
+    },
+  }),
+  probe({
+    file: "account-layer/use-timelock-policy.ts",
+    name: "useSetupTimelockPolicy",
+    acceptsGasless: true,
+    useWrite: (config) => useSetupTimelockPolicy({ config }),
+    variables: { account: ACCOUNT },
+  }),
   probe({
     file: "account-layer/use-add-margin.ts",
     name: "useAddMargin",
@@ -270,25 +323,7 @@ const PROBES: Probe<never>[] = [
       target: "core",
       functionName: "allocate",
       args: [1n],
-      timelock: {
-        capability: {
-          unlocker: ACCOUNT,
-          validitySeconds: 60,
-          minTimelockDelaySeconds: 600,
-          requestDomain: {
-            name: "SymmioTimelockApprovalRequest",
-            version: "1",
-            chainId: 42161,
-            verifyingContract: ACCOUNT,
-          },
-        },
-        provider: {
-          requestApproval: async () => {
-            throw new Error("not called");
-          },
-        },
-        deadline: 2000000000n,
-      },
+      timelock: TIMELOCK,
     },
   }),
   probe({
@@ -499,6 +534,113 @@ const PROBES: Probe<never>[] = [
   }),
 ];
 
+describe("one write per user action even with application-wide mutation retries", () => {
+  for (const row of PROBES.filter((item) => item.acceptsGasless)) {
+    it(`${row.name} does not repeat a successful write to recover its missing hash`, async () => {
+      const config = probeConfig(row);
+      const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: 1, retryDelay: 0 } } });
+      relayed.mockReset().mockRejectedValue(
+        new SymmApiError({
+          code: "GASLESS_SUCCEEDED_WITHOUT_TX",
+          message: "The relay succeeded without a hash.",
+          status: 200,
+          statusText: "OK",
+          url: "https://relay.test",
+          method: "GET",
+          responseData: { status: "succeeded", request_id: "req-1", tx_hash: null },
+        }),
+      );
+      const { result } = renderHookWithProviders(() => row.useWrite(config), { queryClient });
+      // With no caller key, running the action twice would generate two independent keys.
+      await expect(
+        result.current.mutateAsync({ ...(row.variables as object), gasless: true } as never),
+      ).rejects.toMatchObject({ code: "GASLESS_SUCCEEDED_WITHOUT_TX" });
+      expect(relayed).toHaveBeenCalledTimes(1);
+    });
+  }
+});
+
+it("refreshes the submitting withdrawal account and deployment after a pending hook changes scope", async () => {
+  const first = createMockSymmioConfig();
+  const second = createMockSymmioConfig();
+  for (const mock of [first, second])
+    mock.readContract.mockResolvedValue({ isolationType: SubAccountIsolationType.MARKET });
+  vi.spyOn(first.config, "getChainConfigKey").mockReturnValue("first");
+  vi.spyOn(second.config, "getChainConfigKey").mockReturnValue("second");
+  const queryClient = new QueryClient();
+  const a = getPendingWithdrawRequestsQueryKey({ user: ACCOUNT });
+  const b = getPendingWithdrawRequestsQueryKey({ user: VIRTUAL_ACCOUNT });
+  const batchA = getPendingWithdrawRequestsBatchQueryKey({ configKey: "first" });
+  const batchB = getPendingWithdrawRequestsBatchQueryKey({ configKey: "second" });
+  for (const key of [a, b, batchA, batchB]) queryClient.setQueryData(key, []);
+  const { result, rerender } = renderHookWithProviders(
+    (showFirst: boolean) =>
+      useWithdraw({
+        config: showFirst ? first.config : second.config,
+        account: showFirst ? ACCOUNT : VIRTUAL_ACCOUNT,
+        waitForReceipt: false,
+      }),
+    { initialProps: true, queryClient },
+  );
+  let reject!: (error: unknown) => void;
+  relayed.mockReset().mockImplementationOnce(
+    () =>
+      new Promise((_, no) => {
+        reject = no;
+      }),
+  );
+  const pending = result.current.mutateAsync({ amount: 1n, receiver: ACCOUNT, gasless: true });
+  await vi.waitFor(() => expect(relayed).toHaveBeenCalledOnce());
+  rerender(false);
+  reject(
+    new SymmApiError({
+      code: "GASLESS_SUCCEEDED_WITHOUT_TX",
+      message: "Relay succeeded",
+      status: 200,
+      statusText: "OK",
+      url: "https://relay.test",
+      method: "GET",
+      responseData: { status: "succeeded", request_id: "req-1", tx_hash: null },
+    }),
+  );
+  await expect(pending).rejects.toMatchObject({ code: "GASLESS_SUCCEEDED_WITHOUT_TX" });
+  expect([a, b, batchA, batchB].map((key) => queryClient.getQueryState(key)?.isInvalidated)).toEqual([
+    true,
+    false,
+    true,
+    false,
+  ]);
+});
+
+describe("named writes refresh changed reads even when the final hash is missing", () => {
+  for (const row of PROBES.filter((item) => item.acceptsGasless)) {
+    it.each(["succeeded", "failed"])(`handles %s for ${row.name}`, async (status) => {
+      const config = probeConfig(row);
+      const queryClient = new QueryClient();
+      const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+      const code = status === "succeeded" ? "GASLESS_SUCCEEDED_WITHOUT_TX" : "GASLESS_RELAY_FAILED";
+      relayed.mockReset().mockRejectedValue(
+        new SymmApiError({
+          code,
+          message: status,
+          status: 200,
+          statusText: "OK",
+          url: "https://relay.test",
+          method: "GET",
+          responseData: { status, request_id: "req-1", tx_hash: null },
+        }),
+      );
+      const { result } = renderHookWithProviders(() => row.useWrite(config), { queryClient });
+      await expect(
+        result.current.mutateAsync({ ...(row.variables as object), gasless: SENTINEL_GASLESS } as never),
+      ).rejects.toMatchObject({ code, responseData: { status, request_id: "req-1" } });
+      if (status === "succeeded") expect(invalidate).toHaveBeenCalled();
+      else expect(invalidate).not.toHaveBeenCalled();
+      expect(relayed).toHaveBeenCalledTimes(1);
+    });
+  }
+});
+
 describe("write hooks forward their mutation variables to the core action", () => {
   beforeEach(() => {
     relayed.mockReset();
@@ -507,7 +649,7 @@ describe("write hooks forward their mutation variables to the core action", () =
 
   for (const row of PROBES) {
     it(`${row.name} forwards \`from\`${row.acceptsGasless ? " and `gasless`" : ""} untouched`, async () => {
-      const { config } = createMockSymmioConfig();
+      const config = probeConfig(row);
       const { result } = renderHookWithProviders(() => row.useWrite(config));
 
       await result.current

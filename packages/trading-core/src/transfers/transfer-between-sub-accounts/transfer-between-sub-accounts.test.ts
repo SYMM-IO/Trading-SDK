@@ -886,13 +886,15 @@ describe("transferBetweenSubAccounts", () => {
     expect(receipt.idempotencyKey).toBe("transfer-key-1");
   });
 
-  it("returns the earlier acceptance under the same caller-owned key without signing again", async () => {
+  it("shares the acceptance across concurrent and later retries with the same transfer key", async () => {
     const { config, readContract, signTypedData } = gaslessWriteTestConfig();
     program(readContract);
     const parameters = { source: SOURCE, target: TARGET, amount: 400n * E18, idempotencyKey: "transfer-key-2" };
 
-    const first = await transferBetweenSubAccounts(config, parameters);
-    const second = await transferBetweenSubAccounts(config, parameters);
+    const send = () => transferBetweenSubAccounts(config, parameters);
+    const [first, concurrent] = await Promise.all([send(), send()]);
+    const second = await send();
+    expect(concurrent.requestId).toBe(first.requestId);
 
     expect(second.requestId).toBe(first.requestId);
     expect(signTypedData).toHaveBeenCalledTimes(2);

@@ -88,6 +88,8 @@ Keys include the batch and projection inputs; changed amounts/accounts select a 
 
 A cached result is never a submission guard. Reconcile pending operations and perform a fresh check for the final calls before a new relay. The hooks do not alter existing write behavior. Public hook types are `UseGaslessBatchFundingParameters`, `UseGaslessBatchFundingReturnType`, `UseGaslessMarginFundingParameters` and `UseGaslessMarginFundingReturnType`.
 
+A verified `GASLESS_SUCCEEDED_WITHOUT_TX` refreshes the same affected queries as a confirmed write, including account balances, pending withdrawals, fee allowances, delegations, quotes and timelock state as applicable. A rejected or unresolved write does not trigger a success refresh.
+
 ## Request lifecycle
 
 ### `useGaslessRequest`
@@ -147,6 +149,10 @@ set. `status` is a cadence input, not cache identity — it never enters the que
   mode hands the same shape to the config's `execution.onEvent` observer as a `GaslessAcceptedRequest`.
 </Callout>
 
+## Mutation retries
+
+Relay hooks and write hooks that accept `gasless` disable TanStack mutation retries. A global `mutations.retry` setting also stays disabled for wallet calls and preflight errors on these hooks. This prevents a second submission with a new key when a confirmed write has no hash. Track the original ID and [recover the action](/core/gasless/recovering-writes). Status polling and retries of the exact signed payload keep their own policies.
+
 ## Relays
 
 **Relay mutations resolve when the operation has landed, not when the relayer accepts it.** A submit returns `202` in milliseconds while the transaction lands seconds later, so resolving on acceptance would resolve before the effect exists — and every read the action changed would still serve the old answer. By default each hook waits for the terminal `succeeded`, then for the receipt on your own client, then invalidates the reads its action changed.
@@ -193,9 +199,9 @@ Every relay hook takes the same options.
   </Property>
 </Properties>
 
-Each mutation resolves with `{ accepted, confirmed }` — the `202` receipt and the confirmation. They stay separate on
-purpose: `accepted.status` is the _acceptance_ status (normally `queued`) while `confirmed.request.status` is the
-terminal one, and merging them would put a field named `status` holding `"queued"` on a result that means success.
+An ordinary result has `{ accepted, confirmed }`. Persist the optional `GaslessAcceptedRequest.status` from `onAccepted` alongside the request ID. A repeated POST may already report `succeeded` without a hash. With `confirmation: "none"`, the hook publishes that status immediately and leaves confirmation and invalidation to the app.
+
+With automatic confirmation, the hook reads the same request ID for its final hash. If the hash remains unavailable, the mutation rejects with `GASLESS_SUCCEEDED_WITHOUT_TX` because its result requires a hash. The operation has succeeded. The hook keeps `relay.phase === "confirmed"` and `relay.status === "succeeded"` and invalidates affected queries. Show success and call `refetch()` on [`useGaslessRequest`](#usegaslessrequest) for the hash. Never repeat the write to obtain a hash.
 
 ### Progress
 
@@ -214,15 +220,12 @@ interface GaslessRelayProgress {
 }
 ```
 
-The happy path walks `submitting → queued → submitted → awaiting-receipt → confirmed`. `submitting` covers the window
-between the click and the service's `202` — signing and the POST — so it carries no `requestId` yet; a failure in that
-window lands on `error` with no request id, and it is the one error phase where re-running the intent through the wallet
-is safe, because nothing was accepted. Two fields exist for the paths that are not failures but look like one:
+The usual path is `submitting → queued → submitted → awaiting-receipt → confirmed`. A completed replay can jump straight to `confirmed`. A `failed` replay ends immediately with its original request ID. With automatic confirmation the mutation rejects with `GASLESS_RELAY_FAILED`. A lost POST response can leave the request ID unknown even though the relay accepted it. Follow the [recovery rules](/core/gasless/recovering-writes) before considering any new action.
 
 - **`degraded`** — the status is currently unreadable (a `429`, a `503`, a dropped connection). The workflow is
   unaffected; only your view of it is stale. Render "status unavailable" and keep the phase you have. It clears on the
   next successful read, and `issue` carries the last failure for diagnostics only — never as a retry decision.
-- **`phase: "unconfirmed"`** — the wait ran out of budget, so the outcome is **unknown**, not failed. The mutation still
+- **`phase: "unconfirmed"`** — the wait timed out or the status could not be verified. The outcome is **unknown**. The mutation still
   rejects, because it has no result to report, but the request is still running server-side: show `requestId` (and
   `idempotencyKey`, which is what makes a lost response recoverable) and keep watching it. Never re-run the intent
   through the wallet from this phase.

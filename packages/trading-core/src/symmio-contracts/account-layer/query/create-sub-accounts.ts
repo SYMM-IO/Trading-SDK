@@ -19,6 +19,7 @@ import { createSubAccounts, type CreateSubAccountsParameters } from "../actions/
 export function createSubAccountsMutationOptions(config: Config) {
   return {
     mutationKey: ["createSubAccounts"] as const,
+    retry: false as const,
     mutationFn: (variables: CreateSubAccountsParameters) => createSubAccounts(config, variables),
   };
 }

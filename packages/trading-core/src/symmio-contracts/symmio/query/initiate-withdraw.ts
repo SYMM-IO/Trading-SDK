@@ -20,6 +20,7 @@ import { initiateWithdraw, type InitiateWithdrawParameters } from "../actions/in
 export function initiateWithdrawMutationOptions(config: Config) {
   return {
     mutationKey: ["initiateWithdraw"] as const,
+    retry: false as const,
     mutationFn: (variables: InitiateWithdrawParameters) => initiateWithdraw(config, variables),
   };
 }

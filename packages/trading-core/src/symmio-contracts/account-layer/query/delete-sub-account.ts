@@ -19,6 +19,7 @@ import { deleteSubAccount, type DeleteSubAccountParameters } from "../actions/de
 export function deleteSubAccountMutationOptions(config: Config) {
   return {
     mutationKey: ["deleteSubAccount"] as const,
+    retry: false as const,
     mutationFn: (variables: DeleteSubAccountParameters) => deleteSubAccount(config, variables),
   };
 }

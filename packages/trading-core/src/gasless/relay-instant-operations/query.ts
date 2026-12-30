@@ -19,6 +19,7 @@ import {
 export function relayInstantOperationsMutationOptions(config: Config) {
   return {
     mutationKey: ["relayInstantOperations"] as const,
+    retry: false as const,
     mutationFn: (variables: RelayInstantOperationsParameters): Promise<RelayInstantOperationsReturnType> =>
       relayInstantOperations(config, variables),
   };
