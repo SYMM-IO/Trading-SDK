@@ -2,7 +2,6 @@
 
 import { ResultError, ResultNote, ResultSuccess, ResultWarning } from "@/components/result";
 import {
-  isPoolClaimSettled,
   PoolClaimAllStatus,
   type PoolClaimAllItem,
   type PoolClaimAllOperation,
@@ -10,9 +9,11 @@ import {
 } from "@symmio/trading-core";
 import {
   isClaimFeeChangedError,
+  isPoolClaimSettled,
   useClaimAllOperation,
   useClaimAllProfits,
   useClaimSummary,
+  usePoolClaim,
 } from "@symmio/trading-react";
 import { Button } from "@symmio/ui/components/button";
 import { DataTable, type DataTableColumn } from "@symmio/ui/components/data-table";
@@ -61,7 +62,7 @@ const COLUMNS: DataTableColumn<PoolClaimAllItem>[] = [
   },
   {
     id: "amount",
-    header: "Amount (USDC)",
+    header: "Before fee (USDC)",
     align: "end",
     cell: (row) => formatListingRewardAmount(row.amount),
     cellClassName: "text-foreground font-mono",
@@ -149,8 +150,37 @@ function ClaimAll({ accessToken, attempt }: ClaimAllProps) {
           accepted={claimAll.data?.operationId === operationId ? claimAll.data : undefined}
         />
       ))}
+      {runningPoolClaims(summary.data).map((claimRequestId) => (
+        <PoolClaimFollower key={claimRequestId} accessToken={accessToken} claimRequestId={claimRequestId} />
+      ))}
     </div>
   );
+}
+
+/** The running claims of one pool each. The ones that belong to a Claim All are followed with it. */
+function runningPoolClaims(summary: PoolClaimSummary): string[] {
+  return summary.items.flatMap(({ claimRequestId, claimStatus, operationId }) =>
+    claimRequestId !== null &&
+    operationId === null &&
+    claimStatus !== null &&
+    !isPoolClaimSettled({ status: claimStatus })
+      ? [claimRequestId]
+      : [],
+  );
+}
+
+interface PoolClaimFollowerProps {
+  accessToken: string;
+  claimRequestId: string;
+}
+
+/**
+ * Shows nothing: {@link usePoolClaim} refreshes the amounts on the page when the claim ends. The Claim
+ * card follows only the claim it shows, so not one of another pool, or one from before a reload.
+ */
+function PoolClaimFollower({ accessToken, claimRequestId }: PoolClaimFollowerProps) {
+  usePoolClaim({ accessToken, claimRequestId });
+  return null;
 }
 
 /**
@@ -379,6 +409,7 @@ interface ClaimAllOutcomeProps {
   operation: PoolClaimAllOperation;
 }
 
+/** It can be an old operation, so it says what happened then, and not what can be claimed now. */
 function ClaimAllOutcome({ operation }: ClaimAllOutcomeProps) {
   const { status, processing, succeeded, failed, skipped } = operation;
   const net = `${formatListingRewardAmount(operation.totalNetAmount)} USDC`;
@@ -388,21 +419,23 @@ function ClaimAllOutcome({ operation }: ClaimAllOutcomeProps) {
       return (
         <ResultSuccess testId="claim-all-completed">
           <span className="text-foreground/80 text-xs">
-            Claimed {net} from {succeeded} pools{skipped > 0 ? `, ${skipped} skipped` : ""}.
+            Claimed {net} from {poolCount(succeeded)}
+            {skipped > 0 ? `, ${skipped} skipped` : ""}.
           </span>
         </ResultSuccess>
       );
     case PoolClaimAllStatus.PARTIAL:
       return (
         <ResultWarning testId="claim-all-partial">
-          Claimed {net} from {succeeded} pools. {failed} failed, and their rewards are claimable again.
+          Claimed {net} from {poolCount(succeeded)}. The payout for {poolCount(failed)} failed, and those rewards were
+          released.
         </ResultWarning>
       );
     case PoolClaimAllStatus.FAILED:
       return (
         <ResultError
           testId="claim-all-failed"
-          message="Claim All failed. Nothing was paid, and your rewards are claimable again."
+          message="Claim All failed. Nothing was paid, and the rewards were released."
         />
       );
     case PoolClaimAllStatus.SKIPPED:
@@ -410,8 +443,13 @@ function ClaimAllOutcome({ operation }: ClaimAllOutcomeProps) {
     default:
       return (
         <ResultNote testId="claim-all-processing" loading>
-          Claim submitted. {processing} of {operation.count} pools are waiting for their payout.
+          Claim submitted. {processing} of {poolCount(operation.count)} {processing === 1 ? "is" : "are"} waiting for
+          the payout.
         </ResultNote>
       );
   }
+}
+
+function poolCount(count: number): string {
+  return `${count} ${count === 1 ? "pool" : "pools"}`;
 }

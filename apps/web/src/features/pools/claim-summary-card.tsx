@@ -1,10 +1,11 @@
 "use client";
 
-import { ResultError, ResultNote } from "@/components/result";
+import { ResultError, ResultNote, ResultWarning } from "@/components/result";
 import { Stat } from "@/components/stat";
 import type { PoolClaimSummaryItem } from "@symmio/trading-core";
 import { useClaimSummary } from "@symmio/trading-react";
 import { Badge } from "@symmio/ui/components/badge";
+import { Button } from "@symmio/ui/components/button";
 import { DataTable, type DataTableColumn } from "@symmio/ui/components/data-table";
 import { Pagination } from "@symmio/ui/components/pagination";
 import { cn } from "@symmio/ui/lib/utils";
@@ -105,7 +106,7 @@ interface Props {
 
 function ClaimSummary({ accessToken }: Props) {
   const pager = useServerPage(10);
-  const { data, error, isPlaceholderData } = useClaimSummary({
+  const { data, error, isFetching, isPlaceholderData, refetch } = useClaimSummary({
     accessToken,
     start: pager.start,
     size: pager.pageSize,
@@ -135,7 +136,7 @@ function ClaimSummary({ accessToken }: Props) {
       <ResultNote testId="claim-summary-unavailable">This deployment does not offer a claim summary yet.</ResultNote>
     );
   }
-  if (error) {
+  if (error && data === undefined) {
     return (
       <div className="flex flex-col gap-5">
         <ResultError kind={error.kind} message={error.message} testId="claim-summary-error" />
@@ -153,6 +154,14 @@ function ClaimSummary({ accessToken }: Props) {
 
   return (
     <div className="flex flex-col gap-5">
+      {error ? (
+        <ResultWarning testId="claim-summary-stale">
+          The summary could not be refreshed. This is the last one that was read.{" "}
+          <Button type="button" size="xs" variant="outline" disabled={isFetching} onClick={() => void refetch()}>
+            Try again
+          </Button>
+        </ResultWarning>
+      ) : null}
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
         <Stat
           size="sm"

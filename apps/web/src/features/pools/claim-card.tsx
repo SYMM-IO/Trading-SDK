@@ -5,12 +5,15 @@ import { PoolClaimStatus, type PoolClaimResult } from "@symmio/trading-core";
 import {
   isClaimFeeChangedError,
   isClaimInProgressError,
+  isPoolClaimSettled,
   useClaimProfit,
   useListingConfig,
   usePoolClaim,
+  useSymmioChainId,
   useUserProfit,
   useWalletAccount,
   type ClaimProfitVariables,
+  type SymmioRequestError,
 } from "@symmio/trading-react";
 import { Button } from "@symmio/ui/components/button";
 import { Spinner } from "@symmio/ui/components/spinner";
@@ -19,6 +22,7 @@ import { isAddress } from "viem";
 import { MethodCard } from "../inspector/method-card";
 import { SubAccountField } from "../inspector/subaccount-field";
 import { useSolverKindActive } from "../solvers/solver-target";
+import { shortAddress } from "./detail-tables/shared";
 import { formatListingRewardAmount } from "./format-listing-value";
 import { useListingAuth } from "./listing-auth-context";
 import { usePoolScope } from "./pool-scope";
@@ -26,6 +30,18 @@ import { isClaimDecided, isClaimUnanswered } from "./use-claim-attempt";
 
 /** A payout is made in whole units of USDC, which has six decimals: the service rounds a claim down to them. */
 const USDC_UNIT = 10n ** 12n;
+
+/** What this page did for one wallet and pool. */
+interface PoolClaimState {
+  /** The last request. It has neither a `receipt` nor an `error` while it is on its way. */
+  request?: ClaimProfitVariables;
+  /** The accepted claim. */
+  receipt?: PoolClaimResult;
+  /** Why there is no receipt. */
+  error?: SymmioRequestError | null;
+  /** The request that got no answer. It may have been accepted, and only the service can tell. */
+  unanswered?: ClaimProfitVariables;
+}
 
 /**
  * Claim — move the signed-in user's accrued LP rewards from one pool to a
@@ -41,6 +57,8 @@ const USDC_UNIT = 10n ** 12n;
  * An accepted claim is not a payout: the card says "submitted" and follows the claim with
  * {@link usePoolClaim} until the service reports it paid or failed. A lost answer is not a refusal
  * either: the card offers to send the same request again, which brings the original claim back.
+ * It keeps both for every wallet and pool, so they are still there after another pool was picked or
+ * the user signed in again.
  *
  * The bearer token comes from the shared {@link useListingAuth} session, so the
  * user signs in **once** and this card reuses it. Enigma-only: the listing
@@ -51,6 +69,7 @@ export function ClaimCard() {
   const enigmaActive = useSolverKindActive("enigma");
   const { accessToken, signIn, isSigningIn } = useListingAuth();
   const { address: wallet } = useWalletAccount();
+  const chainId = useSymmioChainId();
   const { contractAddress: selectedContractAddress, market } = usePoolScope();
 
   const [accountAddress, setAccountAddress] = useState("");
@@ -69,25 +88,19 @@ export function ClaimCard() {
   const claimableLabel = formatListingRewardAmount(claimableReward);
   const claimFee = config.data?.claimFeeUsdc ?? null;
 
-  /** The request belongs to the wallet and pool it was sent for, not to the ones picked since. */
-  const sentHere =
-    claim.variables !== undefined &&
-    claim.variables.accessToken === accessToken &&
-    claim.variables.tokenContractAddress === selectedContractAddress &&
-    claim.variables.depositChain === depositChain;
-  /**
-   * The request without an answer, for each wallet and pool. It may have been accepted, and only the
-   * service can tell. It outlives the session: the sign-in may expire before the user checks again.
-   */
-  const [unansweredClaims, setUnansweredClaims] = useState<Record<string, ClaimProfitVariables | undefined>>({});
-  const claimScope = [wallet, selectedContractAddress, depositChain].join(":");
-  const unanswered = unansweredClaims[claimScope];
-  const receipt = sentHere ? claim.data : undefined;
-  const claimError = sentHere ? claim.error : null;
+  const [claims, setClaims] = useState<Record<string, PoolClaimState | undefined>>({});
+  const claimScope = [chainId, wallet, selectedContractAddress, depositChain].join(":");
+  const { request, unanswered, ...last } = claims[claimScope] ?? {};
+  const receipt = signedIn ? last.receipt : undefined;
+  // The notice about the unanswered request shows the error of that request.
+  const isAboutUnanswered = isSameRequest(request, unanswered);
+  // The sign-in that expired on a claim was replaced by a new one.
+  const isSignInRenewed = signedIn && last.error?.status === 401;
+  const claimError = isAboutUnanswered || isSignInRenewed ? null : (last.error ?? null);
 
   const followed = usePoolClaim({ accessToken: accessToken ?? "", claimRequestId: receipt?.claimRequestId ?? "" });
   const status = receipt ? (followed.data?.status ?? receipt.status) : undefined;
-  const isRunning = status === PoolClaimStatus.PROCESSING || status === PoolClaimStatus.DELAYED;
+  const isRunning = status !== undefined && !isPoolClaimSettled({ status });
 
   const accountValid = isAddress(accountAddress);
   const tooSmall = tooSmallReason(claimableReward, config.data?.minimumClaimUsdc ?? null, claimFee);
@@ -123,13 +136,20 @@ export function ClaimCard() {
 
   // No invalidation here: useClaimProfit and usePoolClaim refresh the claim reads
   // when the claim is accepted and when it settles.
-  function send(request: ClaimProfitVariables) {
-    claim.mutate(request, {
-      onSettled: (_receipt, error) => {
-        const isLost = error !== null && isClaimUnanswered(error);
-        if (!isLost && !isClaimDecided(error)) return;
-        setUnansweredClaims((claims) => ({ ...claims, [claimScope]: isLost ? request : undefined }));
-      },
+  function send(next: ClaimProfitVariables) {
+    const update = (change: (state: PoolClaimState | undefined) => PoolClaimState) =>
+      setClaims((all) => ({ ...all, [claimScope]: change(all[claimScope]) }));
+
+    // The last outcome is not the outcome of this request.
+    update((state) => ({ request: next, unanswered: state?.unanswered }));
+    claim.mutate(next, {
+      onSettled: (accepted, error) =>
+        update((state) => ({
+          request: next,
+          receipt: accepted,
+          error,
+          unanswered: stillUnanswered(next, error, state?.unanswered),
+        })),
     });
   }
 
@@ -195,22 +215,18 @@ export function ClaimCard() {
       {!enigmaActive ? (
         <ResultNote testId="claim-gate">Switch to Enigma (Arbitrum) to claim pool rewards.</ResultNote>
       ) : unanswered ? (
-        <ResultWarning testId="claim-unanswered">
-          The service did not confirm this claim, so it may have been accepted.
-          {claimError ? ` Last error: ${claimError.message}.` : ""}{" "}
-          {unanswered.idempotencyKey ? (
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              disabled={claim.isPending || accessToken === null}
-              onClick={() => accessToken !== null && send({ ...unanswered, accessToken })}
-            >
-              Check again
-            </Button>
-          ) : (
-            "Look for it in the claim history before you claim again."
-          )}
+        <UnansweredClaim
+          request={unanswered}
+          lastError={isAboutUnanswered ? (last.error?.message ?? null) : null}
+          isDisabled={claim.isPending || accessToken === null}
+          onSendAgain={() => accessToken !== null && send({ ...unanswered, accessToken })}
+          onDismiss={() => setClaims((all) => ({ ...all, [claimScope]: undefined }))}
+        />
+      ) : null}
+
+      {!enigmaActive ? null : claimError?.status === 401 ? (
+        <ResultWarning testId="claim-expired">
+          Your sign-in expired, so the claim was refused. Sign in and claim again.
         </ResultWarning>
       ) : isClaimInProgressError(claimError) ? (
         <ResultNote testId="claim-already-running">
@@ -253,7 +269,7 @@ export function ClaimCard() {
         <ResultError kind={config.error.kind} message={config.error.message} testId="claim-config-error" />
       ) : signedIn && selectedContractAddress.length > 0 && profit.error ? (
         <ResultError kind={profit.error.kind} message={profit.error.message} testId="claim-profit-error" />
-      ) : (
+      ) : unanswered ? null : (
         <ResultNote testId="claim-idle">
           {signedIn
             ? "Pick a pool above, choose which sub-account receives the USDC, and claim your full claimable balance."
@@ -261,6 +277,65 @@ export function ClaimCard() {
         </ResultNote>
       )}
     </MethodCard>
+  );
+}
+
+/** The same request, or a repeat of it: that has the same key, but a newer token after another sign-in. */
+function isSameRequest(a: ClaimProfitVariables | undefined, b: ClaimProfitVariables | undefined): boolean {
+  if (a === undefined || b === undefined) return false;
+  return a === b || (a.idempotencyKey !== undefined && a.idempotencyKey === b.idempotencyKey);
+}
+
+/** The request that still has no answer, after `request` ended with `error`, or was accepted (`null`). */
+function stillUnanswered(
+  request: ClaimProfitVariables,
+  error: SymmioRequestError | null,
+  unanswered: ClaimProfitVariables | undefined,
+): ClaimProfitVariables | undefined {
+  if (error !== null && isClaimUnanswered(error)) return request;
+  // A pool has one claim at a time. So an accepted claim, or one already running, says what became of an earlier
+  // request. Any other refusal says it only about its own request.
+  const isAnswered =
+    error === null || isClaimInProgressError(error) || (isSameRequest(request, unanswered) && isClaimDecided(error));
+  return isAnswered ? undefined : unanswered;
+}
+
+interface UnansweredClaimProps {
+  request: ClaimProfitVariables;
+  /** Why the request, or its last repeat, got no answer. */
+  lastError: string | null;
+  isDisabled: boolean;
+  onSendAgain: () => void;
+  onDismiss: () => void;
+}
+
+/**
+ * Names the amount and the account of the request, because sending it again can start that claim,
+ * whatever the form shows by now.
+ */
+function UnansweredClaim({ request, lastError, isDisabled, onSendAgain, onDismiss }: UnansweredClaimProps) {
+  const claimed = `${formatListingRewardAmount(request.amount)} USDC to ${shortAddress(request.accountAddress)}`;
+
+  return (
+    <ResultWarning testId="claim-unanswered">
+      The service did not confirm your claim of {claimed}, so it may have been accepted.
+      {lastError ? ` Last error: ${lastError}.` : ""}{" "}
+      {request.idempotencyKey ? (
+        <>
+          Sending it again cannot pay it twice.{" "}
+          <Button type="button" size="xs" variant="outline" disabled={isDisabled} onClick={onSendAgain}>
+            Send it again
+          </Button>
+        </>
+      ) : (
+        <>
+          Look for it in the claim history before you claim again.{" "}
+          <Button type="button" size="xs" variant="outline" onClick={onDismiss}>
+            Dismiss
+          </Button>
+        </>
+      )}
+    </ResultWarning>
   );
 }
 

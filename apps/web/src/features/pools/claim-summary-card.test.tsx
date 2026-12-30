@@ -32,8 +32,9 @@ const SUMMARY = {
   count: 0,
   items: [] as object[],
 };
+const refetch = vi.fn();
 const answer = (data: object | undefined, error: object | null = null) =>
-  mocks.summary.mockReturnValue({ data, error, isPlaceholderData: false });
+  mocks.summary.mockReturnValue({ data, error, isFetching: false, isPlaceholderData: false, refetch });
 
 const shown = (testId: string) => screen.queryByTestId(testId) !== null;
 
@@ -82,6 +83,16 @@ it("leaves a way back when the next page cannot be read", () => {
   expect(shown("claim-summary-error")).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: /previous page/i }));
   expect(mocks.summary).toHaveBeenLastCalledWith(expect.objectContaining({ start: 0, size: 10 }));
+});
+
+it("keeps the last summary when it cannot be read again, says so, and tries again", () => {
+  answer(SUMMARY, { status: 500, kind: "api", message: "down" });
+  render(<ClaimSummaryCard />);
+  expect(shown("claim-summary-eligible")).toBe(true);
+  expect(shown("claim-summary-error")).toBe(false);
+  expect(screen.getByTestId("claim-summary-stale").textContent).toContain("could not be refreshed");
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(refetch).toHaveBeenCalledOnce();
 });
 
 it("never reads a loading or failed answer as zero", () => {

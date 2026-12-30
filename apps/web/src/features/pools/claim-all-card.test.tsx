@@ -11,12 +11,15 @@ const mocks = vi.hoisted(() => ({
   summary: vi.fn(),
   claimAll: vi.fn(),
   operation: vi.fn(),
+  poolClaim: vi.fn(),
 }));
 
 vi.mock("@symmio/trading-react", () => ({
   useClaimSummary: mocks.summary,
   useClaimAllProfits: mocks.claimAll,
   useClaimAllOperation: mocks.operation,
+  usePoolClaim: mocks.poolClaim,
+  isPoolClaimSettled: ({ status }: { status: string }) => status === "completed" || status === "failed",
   isClaimFeeChangedError: (error: { code?: number } | null) => error?.code === 64,
 }));
 vi.mock("../solvers/solver-target", () => ({ useSolverKindActive: () => true }));
@@ -311,6 +314,24 @@ describe("ClaimAllCard result", () => {
     expect(followed()).toEqual(["operation-3", "operation-1"]);
   });
 
+  it("follows the running claims of one pool too, so the amounts are read again when they end", () => {
+    const item = { walletId: "1", claimRequestId: "claim-1", claimStatus: "processing", operationId: null };
+    summary({
+      items: [
+        item,
+        { ...item, walletId: "2", claimRequestId: "claim-2", claimStatus: "delayed" },
+        { ...item, walletId: "3", claimRequestId: "claim-3", claimStatus: "completed" },
+        { ...item, walletId: "4", claimRequestId: "claim-4", operationId: "operation-1" },
+        { ...item, walletId: "5", claimRequestId: null, claimStatus: null },
+      ],
+    });
+    render(<ClaimAllCard />);
+    expect(mocks.poolClaim.mock.calls.map(([parameters]) => parameters)).toEqual([
+      { accessToken: "token-a", claimRequestId: "claim-1" },
+      { accessToken: "token-a", claimRequestId: "claim-2" },
+    ]);
+  });
+
   it("says submitted when the claim was accepted but its status cannot be read yet", () => {
     mutation({ data: ACCEPTED });
     const checkAgain = vi.fn();
@@ -407,6 +428,17 @@ describe("ClaimAllCard result", () => {
     render(<ClaimAllCard />);
     const outcomes = ["completed", "partial", "failed", "skipped", "processing"].map((name) => `claim-all-${name}`);
     expect(outcomes.filter(shown)).toEqual([testId]);
+  });
+
+  it.each([
+    ["completed", "Claimed 5 USDC from 1 pool."],
+    ["partial", "Claimed 5 USDC from 1 pool. The payout for 1 pool failed, and those rewards were released."],
+    ["processing", "Claim submitted. 1 of 1 pool is waiting for the payout."],
+  ])("counts a single pool as one when %s", (status, text) => {
+    summary({ latestOperationId: "operation-1" });
+    operation(status, { succeeded: 1, failed: 1, processing: 1, count: 1 });
+    render(<ClaimAllCard />);
+    expect(screen.getByTestId("claim-all-result").textContent).toContain(text);
   });
 
   it("gives the status and the reason of each pool", () => {

@@ -1,8 +1,9 @@
 "use client";
 
-import { ResultError, ResultNote } from "@/components/result";
-import type { PoolClaim } from "@symmio/trading-core";
-import { useClaimHistory } from "@symmio/trading-react";
+import { ResultError, ResultNote, ResultWarning } from "@/components/result";
+import { PoolClaimStatus, type PoolClaim } from "@symmio/trading-core";
+import { isPoolClaimSettled, useClaimHistory } from "@symmio/trading-react";
+import { Button } from "@symmio/ui/components/button";
 import { DataTable, type DataTableColumn } from "@symmio/ui/components/data-table";
 import { Pagination } from "@symmio/ui/components/pagination";
 import { cn } from "@symmio/ui/lib/utils";
@@ -19,7 +20,7 @@ import { useServerPage } from "./use-server-page";
 const COLUMNS: DataTableColumn<PoolClaim>[] = [
   {
     id: "amount",
-    header: "Amount (USDC)",
+    header: "Before fee (USDC)",
     align: "start",
     cell: (row) => formatListingRewardAmount(row.amount),
     cellClassName: "text-foreground font-mono",
@@ -102,6 +103,17 @@ export function ClaimHistoryCard() {
   );
 }
 
+/**
+ * How long until the page is read again, or `false` when every claim on it is final. Nothing else follows
+ * a claim from before a reload where the service has no claim summary. The pace is that of `usePoolClaim`:
+ * slow for a claim in review and after a failed read.
+ */
+function historyPollDelay(claims: PoolClaim[], hasFailed: boolean): number | false {
+  if (claims.every((claim) => isPoolClaimSettled(claim))) return false;
+  const isMoving = claims.some(({ status }) => status === PoolClaimStatus.PROCESSING);
+  return isMoving && !hasFailed ? 5_000 : 60_000;
+}
+
 interface Props {
   /** The listing session's bearer token. */
   accessToken: string;
@@ -123,11 +135,14 @@ function ClaimHistoryTable({ accessToken, tokenContractAddress }: Props) {
     tokenContractAddress,
     start: pager.start,
     size: pager.pageSize,
-    /** Keep the current page on screen, dimmed, while the next one loads. */
-    query: { placeholderData: (previous) => previous },
+    query: {
+      /** Keep the current page on screen, dimmed, while the next one loads. */
+      placeholderData: (previous) => previous,
+      refetchInterval: ({ state }) => historyPollDelay(state.data?.items ?? [], state.error !== null),
+    },
   });
 
-  if (history.error) {
+  if (history.error && history.data === undefined) {
     return <ResultError kind={history.error.kind} message={history.error.message} testId="claim-history-error" />;
   }
 
@@ -135,6 +150,20 @@ function ClaimHistoryTable({ accessToken, tokenContractAddress }: Props) {
 
   return (
     <div className="flex flex-col gap-3">
+      {history.error ? (
+        <ResultWarning testId="claim-history-stale">
+          The claim history could not be refreshed, so a status can be old.{" "}
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            disabled={history.isFetching}
+            onClick={() => void history.refetch()}
+          >
+            Try again
+          </Button>
+        </ResultWarning>
+      ) : null}
       <DataTable
         testId="claim-history-table"
         columns={COLUMNS}
