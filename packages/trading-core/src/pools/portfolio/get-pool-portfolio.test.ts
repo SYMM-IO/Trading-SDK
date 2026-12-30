@@ -38,7 +38,7 @@ function fundedResponse() {
     data: {
       user_balance_in_tokens: "0",
       user_balance_in_usdc: String(2n * wei),
-      claimable_reward: "3",
+      claimable_reward: "3000000000000000000",
       claimed_reward: String(4n * wei),
       user_lp_amount: String(wei),
       pending_withdraw_lp_amount: "0",

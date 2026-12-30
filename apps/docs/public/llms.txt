@@ -32,6 +32,7 @@ The SDK ships several packages. The two that matter are `@symmio/trading-react` 
 8. **WebSocket is authoritative, not the POST.** Instant open/close/TP-SL success responses mean "accepted", not "done". Drive UI state from `useManagedQuotes` lifecycles and `useQuoteTpSl` states (`"confirming"` = accepted, still processing), never from `mutation.isSuccess`.
 9. **Some types live only in core.** `@symmio/trading-react` re-exports common enums and constants (`PositionType`, `OrderType`, `QuoteStatus`, `SubAccountIsolationType`, the selector constants), but **not** `SymmioSupportedChainId`, `UnifiedQuote`, `QuoteLifecycle`, `SymmioChainConfig`, `SolverId`, `supportsTpSl`, `collateralToCore18` / `core18ToCollateral`. Import those from `@symmio/trading-core`.
 10. **Stack.** Peer deps: `react` / `react-dom` ^19, `wagmi` ^3.4.2, `viem` ^2.49. Use Next 16; on Next 15, add `wagmi` to `transpilePackages` or the build fails with `Actions.wallet.send is not exported from 'viem/tempo'`. Keep exactly one wagmi copy (otherwise `useConfig must be used within WagmiProvider`). Any package manager works.
+11. **A pool reward claim is accepted, not paid.** `claimProfit` and `claimAllProfits` resolve before the payout. Report success only when `usePoolClaim` / `useClaimAllOperation` say `completed` (or for the paid pools on `partial`). Create one `idempotencyKey` per user confirmation. After a timeout, send the same request with the same key again: https://doc.trading-sdk.symm.io/core/pools/claim-all
 
 ## Reference
 

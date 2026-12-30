@@ -63,8 +63,9 @@ Both fields are optional — with neither, the config's default chain and that c
     Older backends may omit it (or return null), which the SDK exposes as `undefined`.
   </Property>
   <Property name="rateLimits" type="ListingRateLimits">
-    The rolling-24h client mutation limits: `{ marketConfigUpdatesPerDay: number | null; profitClaimsPerDay: number | null }` — max
-    successful market-config updates and profit claims per user+market per day.
+    The rolling-24h client mutation limits: `{ marketConfigUpdatesPerDay: number | null; profitClaimsPerDay: number | null; claimAllPerDay: number | null }` — max
+    successful market-config updates and profit claims per user+market per day, and max Claim All operations per user per
+    day.
   </Property>
   <Property name="protocolRewardSharePercent" type="number">
     Whole-percent of market revenue routed to the protocol before buyback/LP (e.g. `10` means `10%`).
@@ -75,11 +76,17 @@ Both fields are optional — with neither, the config's default chain and that c
     it or the value is not a decimal string (a JSON number, for example); any other value, including `"0"`, is reported as sent. The SDK sets no default, so
     pick your own fallback and let the service stay the final check.
   </Property>
+  <Property name="claimFeeUsdc" type="bigint | null" optional>
+    Fee per successful payout, charged once for a [Claim All](/core/pools/claim-all), USD as a `bigint` at
+    `LISTING_VALUE_DECIMALS` (18). `0n` means claims are free; `null` means the service does not report a fee. Send it as
+    `expectedFee` once the user confirmed it. A service that reports neither this nor `claimAllPerDay` does not offer
+    Claim All.
+  </Property>
 </Returns>
 
 <Callout type="warning">
   The `*Usdc` figures are 18-decimal `bigint`s (USD), independent of the collateral token's own decimals — descale with
-  `formatUnits(value, LISTING_VALUE_DECIMALS)` before formatting as USD. `protocolRewardSharePercent` and the two
+  `formatUnits(value, LISTING_VALUE_DECIMALS)` before formatting as USD. `protocolRewardSharePercent` and the
   `rateLimits` counters are plain `number`s: render them directly, no descaling.
 </Callout>
 

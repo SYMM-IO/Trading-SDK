@@ -1,9 +1,10 @@
-import { ListingDepositChainId } from "@symmio/trading-core";
+import { ListingDepositChainId, PoolClaimStatus, SymmApiError } from "@symmio/trading-core";
+import { useQuery } from "@tanstack/react-query";
 import { act, waitFor } from "@testing-library/react";
 import { arbitrum, base } from "viem/chains";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SymmioRequestError } from "../errors/symmio-request-error";
-import { createMockSymmioConfig, renderHookWithProviders } from "../test/test-utils";
+import { createMockSymmioConfig, createTestQueryClient, renderHookWithProviders } from "../test/test-utils";
 
 const claimProfitMutationOptions = vi.hoisted(() => vi.fn());
 
@@ -15,8 +16,10 @@ vi.mock("@symmio/trading-core", async (importOriginal) => {
 import { useClaimProfit } from "./use-claim-profit";
 
 const RECEIPT = {
-  status: "ok",
+  status: PoolClaimStatus.PROCESSING,
   amountClaimed: 1000000000000000000n,
+  fee: null,
+  netAmount: null,
   claimRequestId: "claim-1",
   transactionHash: null,
 };
@@ -64,6 +67,86 @@ describe("useClaimProfit", () => {
     });
 
     expect(mutationFn).toHaveBeenCalledWith({ ...VARIABLES, chainId: base.id });
+  });
+
+  async function settle(mutationFn: ReturnType<typeof vi.fn>) {
+    const { config } = createMockSymmioConfig();
+    mockMutationFn(mutationFn);
+    const queryClient = createTestQueryClient();
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    const { result } = renderHookWithProviders(() => useClaimProfit({ config }), { queryClient });
+    await act(async () => {
+      await result.current.mutateAsync(VARIABLES).catch(() => undefined);
+    });
+    await waitFor(() => expect(result.current.isIdle).toBe(false));
+    return invalidate.mock.calls.map(([filters]) => filters?.queryKey);
+  }
+
+  function refusal(errorCode: number, status = 409) {
+    return new SymmApiError({
+      code: "CLAIM_PROFIT_FAILED",
+      message: "Refused",
+      status,
+      statusText: "",
+      responseData: { error_code: errorCode },
+      url: "/v2/claim",
+      method: "post",
+    });
+  }
+
+  const REFRESHED = [["getClaimSummary"], ["getUserProfit"], ["getClaimHistory"]];
+
+  it("refreshes the claim reads once the claim is accepted", async () => {
+    expect(await settle(vi.fn().mockResolvedValue(RECEIPT))).toEqual(REFRESHED);
+  });
+
+  it("refreshes them too when a claim is already in progress (409 / 52)", async () => {
+    expect(await settle(vi.fn().mockRejectedValue(refusal(52)))).toEqual(REFRESHED);
+  });
+
+  it.each([0, 408, 500, 503])("refreshes them after a %i: the claim may have been accepted", async (status) => {
+    expect(await settle(vi.fn().mockRejectedValue(refusal(0, status)))).toEqual(REFRESHED);
+  });
+
+  it("reads the fee again too when it changed (409 / 64), so the new one can be confirmed", async () => {
+    expect(await settle(vi.fn().mockRejectedValue(refusal(64)))).toEqual([...REFRESHED, ["getListingConfig"]]);
+  });
+
+  it("stays pending while the new fee is read, and waits for no other read", async () => {
+    const { config } = createMockSymmioConfig();
+    mockMutationFn(vi.fn().mockRejectedValue(refusal(64)));
+    let fee = "old";
+    const readHistory = vi
+      .fn()
+      .mockResolvedValueOnce([])
+      .mockReturnValue(new Promise(() => {}));
+    const shownOnceRefused: unknown[] = [];
+    const { result } = renderHookWithProviders(() => {
+      const claim = useClaimProfit({ config });
+      const { data: shown } = useQuery({
+        queryKey: ["getListingConfig"],
+        queryFn: () => new Promise((resolve) => setTimeout(() => resolve(fee), 20)),
+      });
+      useQuery({ queryKey: ["getClaimHistory"], queryFn: readHistory });
+      if (claim.isError) shownOnceRefused.push(shown);
+      return { claim, shown };
+    });
+    await waitFor(() => expect(result.current.shown).toBe("old"));
+
+    fee = "new";
+    act(() => result.current.claim.mutate(VARIABLES));
+    await waitFor(() => expect(result.current.claim.isError).toBe(true));
+    expect(shownOnceRefused[0]).toBe("new");
+    expect(readHistory).toHaveBeenCalledTimes(2);
+  });
+
+  it("refreshes them when the request itself is refused (400): the reward may have changed", async () => {
+    expect(await settle(vi.fn().mockRejectedValue(refusal(26, 400)))).toEqual(REFRESHED);
+  });
+
+  it("refreshes nothing on any other refusal", async () => {
+    expect(await settle(vi.fn().mockRejectedValue(refusal(51)))).toEqual([]);
+    expect(await settle(vi.fn().mockRejectedValue(refusal(25, 429)))).toEqual([]);
   });
 
   it("normalizes a rejected mutationFn to a SymmioRequestError", async () => {

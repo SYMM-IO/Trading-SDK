@@ -1,4 +1,4 @@
-import { parseListingValue, toListingPercent, toListingValue } from "../markets/to-listing-market";
+import { toListingPercent, toListingValue } from "../markets/to-listing-market";
 import type { UserPoolProfit } from "../types";
 import type { LPTokenProfitSchema } from "../types/generated/listing-backend";
 
@@ -6,12 +6,8 @@ import type { LPTokenProfitSchema } from "../types/generated/listing-backend";
  * Map one raw `LPTokenProfitSchema` from the authed `/v2/profit/{token}` endpoint
  * into the SDK's {@link UserPoolProfit}.
  *
- * Most fields arrive already 1e18-scaled and are read with {@link toListingValue}.
- * The exception is `claimable_reward`, which the service reports in **plain
- * decimal units** (`"0.0377"` = `$0.0377`, not `"37699391270769714"`) — it is
- * scaled up with {@link parseListingValue} so the SDK still exposes a uniform
- * 18-decimal `bigint`. Running it through `toListingValue` like the others would
- * truncate the value to its integer part (`0n`).
+ * Every amount arrives as an integer string scaled by 1e18 and is read with
+ * {@link toListingValue}.
  *
  * Core position fields retain their existing `0n` defaults. Supplemental market
  * snapshots (TVL, APY, position metrics and totals) retain absence as `null` so
@@ -68,7 +64,7 @@ export function toUserPoolProfit(
     totalTokenInPool: toListingValue(raw.total_token_in_pool),
     userBalanceInTokens: toListingValue(raw.user_balance_in_tokens) ?? 0n,
     userBalanceInUsdc: toListingValue(raw.user_balance_in_usdc) ?? 0n,
-    claimableReward: parseListingValue(raw.claimable_reward) ?? 0n,
+    claimableReward: toListingValue(raw.claimable_reward) ?? 0n,
     claimedReward: toListingValue(raw.claimed_reward) ?? 0n,
     userDepositedTokenAmount: toListingValue(raw.user_deposited_token_amount) ?? 0n,
     userLpAmount,

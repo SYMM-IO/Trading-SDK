@@ -37,18 +37,25 @@ function toListingDepositChain(raw: CompatibleDepositChain): ListingDepositChain
  * `minimum_claim_usdc` is optional on the wire (not every deployment reports
  * it) and becomes `minimumClaimUsdc`: `null` when absent, not a string, or not
  * a decimal number, so a value of the wrong type never fails the whole config.
+ * `claim_fee_usdc` and `rate_limits.claim_all_per_day` follow the same rule: a
+ * deployment that reports neither does not offer Claim All.
  *
  * @param raw - The service's `/v2/configs` response body.
  * @returns The normalized listing config.
  */
 export function toListingConfig(
-  raw: Omit<Partial<ClientConfigResponse>, "rate_limits" | "supported_deposit_chains"> & {
+  raw: Omit<
+    Partial<ClientConfigResponse>,
+    "rate_limits" | "supported_deposit_chains" | "minimum_claim_usdc" | "claim_fee_usdc"
+  > & {
     supported_deposit_chains?: CompatibleDepositChain[];
     rate_limits?: Partial<ClientConfigResponse["rate_limits"]>;
     minimum_initial_deposit_usdc?: string | null;
     recommended_initial_deposit_usdc?: string | null;
-    /** Not in the generated schema yet, so its type is not trusted. */
+    /** Absent on some deployments, so its type is not trusted. */
     minimum_claim_usdc?: unknown;
+    /** Absent on deployments that predate claim fees. */
+    claim_fee_usdc?: unknown;
   },
 ): ListingConfig {
   const legacyMinimum =
@@ -70,6 +77,7 @@ export function toListingConfig(
   const rateLimits: ListingRateLimits = {
     marketConfigUpdatesPerDay: raw.rate_limits?.market_config_updates_per_day ?? null,
     profitClaimsPerDay: raw.rate_limits?.profit_claims_per_day ?? null,
+    claimAllPerDay: raw.rate_limits?.claim_all_per_day ?? null,
   };
 
   return {
@@ -79,6 +87,7 @@ export function toListingConfig(
     reportedListingFeeUsdc: toListingValue(raw.listing_fee_usdc),
     maxLeverageBounds,
     minimumClaimUsdc: typeof raw.minimum_claim_usdc === "string" ? toListingValue(raw.minimum_claim_usdc) : null,
+    claimFeeUsdc: typeof raw.claim_fee_usdc === "string" ? toListingValue(raw.claim_fee_usdc) : null,
     reportedMarketConfigUpdatesPerDay: raw.rate_limits?.market_config_updates_per_day ?? null,
     reportedProfitClaimsPerDay: raw.rate_limits?.profit_claims_per_day ?? null,
     reportedProtocolRewardSharePercent: raw.protocol_reward_share_percent ?? null,

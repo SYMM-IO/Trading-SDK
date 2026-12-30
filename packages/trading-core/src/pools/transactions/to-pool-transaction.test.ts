@@ -24,6 +24,7 @@ function makeRow(overrides: Partial<MarketTransaction> = {}): MarketTransaction 
     type: TransactionType.deposit,
     status: UserReadableTransactionStatus.success,
     time: 1772715579,
+    deposit_finalized: null,
     ...overrides,
   };
 }
@@ -31,6 +32,7 @@ function makeRow(overrides: Partial<MarketTransaction> = {}): MarketTransaction 
 describe("toPoolTransaction", () => {
   it("maps identity, amounts and lifecycle in one pass", () => {
     expect(toPoolTransaction(makeRow())).toEqual({
+      depositFinalized: null,
       transactionId: "3f0c7c1e-0f7a-4c02-9d5d-9d3d2a6f1a11",
       tokenAddress: "0x800822d361335b4d5F352Dac293cA4128b5B605f",
       chainId: ListingDepositChainId.BASE,

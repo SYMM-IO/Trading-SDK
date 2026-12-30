@@ -18,7 +18,7 @@ const config: ListingConfig = {
   minimumInitialDepositUsdc: 1000000000000000000n,
   listingFeeUsdc: 1000000000000000000n,
   supportedDepositChains: [],
-  rateLimits: { marketConfigUpdatesPerDay: 5, profitClaimsPerDay: 3 },
+  rateLimits: { marketConfigUpdatesPerDay: 5, profitClaimsPerDay: 3, claimAllPerDay: null },
   protocolRewardSharePercent: 20,
 };
 
@@ -67,6 +67,19 @@ describe("ListingConfigCard", () => {
     element.innerHTML = renderToStaticMarkup(<ListingConfigCard />);
     const stat = element.querySelector('[data-testid="listing-config-claim-minimum"]');
     expect(stat?.textContent).toContain(shown);
+  });
+
+  it.each([
+    { claimFeeUsdc: 100000000000000000n, claimAllPerDay: 2, fee: "$0.1", limit: "2/day" },
+    { claimFeeUsdc: 0n, claimAllPerDay: 1, fee: "$0", limit: "1/day" },
+    { claimFeeUsdc: null, claimAllPerDay: null, fee: "Unknown", limit: "Unknown" },
+  ])("shows a claim fee of $claimFeeUsdc as $fee", ({ claimFeeUsdc, claimAllPerDay, fee, limit }) => {
+    const rateLimits = { ...config.rateLimits, claimAllPerDay };
+    mocks.config.mockReturnValue({ data: { ...config, claimFeeUsdc, rateLimits }, isPending: false, error: null });
+    const element = document.createElement("div");
+    element.innerHTML = renderToStaticMarkup(<ListingConfigCard />);
+    expect(element.querySelector('[data-testid="listing-config-claim-fee"]')?.textContent).toContain(fee);
+    expect(element.querySelector('[data-testid="listing-config-claim-all"]')?.textContent).toContain(limit);
   });
 
   it("renders missing metadata as unknown without inventing token precision", () => {
