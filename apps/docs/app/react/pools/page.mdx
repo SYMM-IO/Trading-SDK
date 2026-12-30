@@ -1274,7 +1274,7 @@ It polls on its own: every 5 seconds while a claim is in progress, every 60 seco
 
 ## `invalidateClaimReads`
 
-Refetch the reads a claim changes: `getClaimSummary`, `getUserProfit` and `getClaimHistory`. The hooks above call it when a claim is accepted and when it settles. Call it yourself only when you follow a claim without them. The payout also changes the balance of the sub-account: `useClaimAllOperation` and `usePoolClaim` refresh it too, this function does not.
+Refetch the reads a claim changes: `getClaimSummary`, `getUserProfit` and `getClaimHistory`. The hooks above call it when a claim is accepted, or may have been, after the refusals named there, and when the claim settles. Call it yourself only when you follow a claim without them. The payout also changes the balance of the sub-account: `useClaimAllOperation` and `usePoolClaim` refresh it too, this function does not.
 
 ```tsx
 const queryClient = useQueryClient();

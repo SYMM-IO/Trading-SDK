@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   poolClaim: vi.fn(),
   reward: { claimable: 0n },
   wallet: { address: "0xWalletA" },
+  chainId: 42161,
 }));
 
 vi.mock("@symmio/trading-react", () => ({
@@ -21,7 +22,7 @@ vi.mock("@symmio/trading-react", () => ({
   useListingConfig: mocks.config,
   useClaimProfit: mocks.claim,
   usePoolClaim: mocks.poolClaim,
-  useSymmioChainId: () => 42161,
+  useSymmioChainId: () => mocks.chainId,
   useWalletAccount: () => mocks.wallet,
   isPoolClaimSettled: ({ status }: { status: string }) => status === "completed" || status === "failed",
   isClaimFeeChangedError: (error: { code?: number } | null) => error?.code === 64,
@@ -94,6 +95,7 @@ beforeEach(() => {
   mocks.scope = { contractAddress: "0xPool", market: { chainId: 8453 } };
   mocks.reward.claimable = 5n * UNIT;
   mocks.wallet = { address: "0xWalletA" };
+  mocks.chainId = 42161;
   mocks.claim.mockReturnValue({ mutate, isPending: false });
   mutate.mockReset();
   config(null);
@@ -421,7 +423,7 @@ describe("ClaimCard outcome", () => {
     expect(shown("claim-success")).toBe(true);
   });
 
-  it("follows it again after the same wallet signed in again, and never under another wallet", () => {
+  it("follows it again after the same wallet signed in again, and never under another wallet or network", () => {
     const view = claim();
     mocks.auth = { ...mocks.auth, accessToken: null };
     view.rerender(<ClaimCard />);
@@ -437,6 +439,11 @@ describe("ClaimCard outcome", () => {
     view.rerender(<ClaimCard />);
     expect(shown("claim-submitted")).toBe(false);
     expect(mocks.poolClaim).toHaveBeenLastCalledWith({ accessToken: "token-b", claimRequestId: "" });
+
+    mocks.wallet = { address: "0xWalletA" };
+    mocks.chainId = 8453;
+    view.rerender(<ClaimCard />);
+    expect(shown("claim-submitted")).toBe(false);
   });
 
   it("says when the status cannot be read, and reads it again", () => {
@@ -449,18 +456,21 @@ describe("ClaimCard outcome", () => {
     expect(refetch).toHaveBeenCalledOnce();
   });
 
-  it("says that the sign-in expired, until there is a new one", () => {
+  it("says that the sign-in had expired, until the next claim", () => {
     const view = claim({ status: 401, message: "Unauthorized" });
     // The session drops a token that the service refused.
     mocks.auth = { ...mocks.auth, accessToken: null };
     view.rerender(<ClaimCard />);
-    expect(screen.getByTestId("claim-expired").textContent).toContain("sign-in expired");
+    expect(screen.getByTestId("claim-expired").textContent).toContain("Sign in and claim again.");
     expect(submit().textContent).toBe("Sign in first");
 
     mocks.auth = { ...mocks.auth, accessToken: "token-a2" };
     view.rerender(<ClaimCard />);
+    expect(screen.getByTestId("claim-expired").textContent).toMatch(/refused\. Claim again\.$/);
+    answer(null);
+    fireEvent.click(submit());
     expect(shown("claim-expired")).toBe(false);
-    expect(shown("claim-error")).toBe(false);
+    expect(shown("claim-submitted")).toBe(true);
   });
 
   it.each([

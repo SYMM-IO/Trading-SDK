@@ -314,8 +314,11 @@ describe("ClaimAllCard result", () => {
     expect(followed()).toEqual(["operation-3", "operation-1"]);
   });
 
-  it("follows the running claims of one pool too, so the amounts are read again when they end", () => {
+  it("follows the running claims of one pool too, also when the summary reports the end first", () => {
     const item = { walletId: "1", claimRequestId: "claim-1", claimStatus: "processing", operationId: null };
+    const followedClaims = () => [
+      ...new Set(mocks.poolClaim.mock.calls.map(([parameters]) => parameters.claimRequestId)),
+    ];
     summary({
       items: [
         item,
@@ -325,11 +328,13 @@ describe("ClaimAllCard result", () => {
         { ...item, walletId: "5", claimRequestId: null, claimStatus: null },
       ],
     });
-    render(<ClaimAllCard />);
-    expect(mocks.poolClaim.mock.calls.map(([parameters]) => parameters)).toEqual([
-      { accessToken: "token-a", claimRequestId: "claim-1" },
-      { accessToken: "token-a", claimRequestId: "claim-2" },
-    ]);
+    const view = render(<ClaimAllCard />);
+    expect(followedClaims()).toEqual(["claim-1", "claim-2"]);
+
+    summary({ items: [{ ...item, claimStatus: "completed" }] });
+    mocks.poolClaim.mockClear();
+    view.rerender(<ClaimAllCard />);
+    expect(followedClaims()).toEqual(["claim-1", "claim-2"]);
   });
 
   it("says submitted when the claim was accepted but its status cannot be read yet", () => {

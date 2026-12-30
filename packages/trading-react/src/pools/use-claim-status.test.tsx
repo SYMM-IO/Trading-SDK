@@ -60,7 +60,7 @@ describe.each(FLOWS)("$name", ({ factory, useStatus, processing, settled }) => {
   function render(initialProps: { id: string }, queryClient = createTestQueryClient()) {
     const invalidate = vi.spyOn(queryClient, "invalidateQueries");
     const view = renderHookWithProviders(({ id }: { id: string }) => useStatus(id), { queryClient, initialProps });
-    const refreshed = () => invalidate.mock.calls.flatMap(([filters]) => (filters?.queryKey ? [filters.queryKey] : []));
+    const refreshed = () => invalidate.mock.calls.map(([filters]) => filters?.queryKey ?? "account balances");
     const refreshesBalance = (chainId: number) => {
       const queryKey = getAccountBalanceOfQueryKey({ account: ACCOUNT, configKey: config.getChainConfigKey(chainId) });
       return invalidate.mock.calls.some(([filters]) => filters?.predicate?.({ queryKey } as unknown as Query) ?? false);
@@ -68,7 +68,13 @@ describe.each(FLOWS)("$name", ({ factory, useStatus, processing, settled }) => {
     return { ...view, refreshed, refreshesBalance };
   }
 
-  const REFRESHED = [["getClaimSummary"], ["getUserProfit"], ["getClaimHistory"]];
+  const REFRESHED = [
+    ["getClaimSummary"],
+    ["getUserProfit"],
+    ["getClaimHistory"],
+    "account balances",
+    "account balances",
+  ];
 
   afterEach(() => {
     factory.mockReset();

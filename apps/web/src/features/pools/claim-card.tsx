@@ -31,16 +31,14 @@ import { isClaimDecided, isClaimUnanswered } from "./use-claim-attempt";
 /** A payout is made in whole units of USDC, which has six decimals: the service rounds a claim down to them. */
 const USDC_UNIT = 10n ** 12n;
 
-/** What this page did for one wallet and pool. */
+/** What became of the last claim for one wallet and pool. Empty while the first one is on its way. */
 interface PoolClaimState {
-  /** The last request. It has neither a `receipt` nor an `error` while it is on its way. */
-  request?: ClaimProfitVariables;
   /** The accepted claim. */
   receipt?: PoolClaimResult;
-  /** Why there is no receipt. */
-  error?: SymmioRequestError | null;
-  /** The request that got no answer. It may have been accepted, and only the service can tell. */
-  unanswered?: ClaimProfitVariables;
+  /** Why the claim was refused. */
+  error?: SymmioRequestError;
+  /** The last request without an answer. It may have been accepted, and only the service can tell. */
+  unanswered?: { request: ClaimProfitVariables; lastError: string };
 }
 
 /**
@@ -56,7 +54,8 @@ interface PoolClaimState {
  *
  * An accepted claim is not a payout: the card says "submitted" and follows the claim with
  * {@link usePoolClaim} until the service reports it paid or failed. A lost answer is not a refusal
- * either: the card offers to send the same request again, which brings the original claim back.
+ * either: the card offers to send the same request again, which brings the original claim back, or
+ * starts it if it never arrived.
  * It keeps both for every wallet and pool, so they are still there after another pool was picked or
  * the user signed in again.
  *
@@ -90,13 +89,8 @@ export function ClaimCard() {
 
   const [claims, setClaims] = useState<Record<string, PoolClaimState | undefined>>({});
   const claimScope = [chainId, wallet, selectedContractAddress, depositChain].join(":");
-  const { request, unanswered, ...last } = claims[claimScope] ?? {};
+  const { error: claimError = null, unanswered, ...last } = claims[claimScope] ?? {};
   const receipt = signedIn ? last.receipt : undefined;
-  // The notice about the unanswered request shows the error of that request.
-  const isAboutUnanswered = isSameRequest(request, unanswered);
-  // The sign-in that expired on a claim was replaced by a new one.
-  const isSignInRenewed = signedIn && last.error?.status === 401;
-  const claimError = isAboutUnanswered || isSignInRenewed ? null : (last.error ?? null);
 
   const followed = usePoolClaim({ accessToken: accessToken ?? "", claimRequestId: receipt?.claimRequestId ?? "" });
   const status = receipt ? (followed.data?.status ?? receipt.status) : undefined;
@@ -136,20 +130,15 @@ export function ClaimCard() {
 
   // No invalidation here: useClaimProfit and usePoolClaim refresh the claim reads
   // when the claim is accepted and when it settles.
-  function send(next: ClaimProfitVariables) {
-    const update = (change: (state: PoolClaimState | undefined) => PoolClaimState) =>
-      setClaims((all) => ({ ...all, [claimScope]: change(all[claimScope]) }));
+  function send(request: ClaimProfitVariables) {
+    const update = (change: (state: PoolClaimState) => PoolClaimState) =>
+      setClaims((all) => ({ ...all, [claimScope]: change(all[claimScope] ?? {}) }));
 
     // The last outcome is not the outcome of this request.
-    update((state) => ({ request: next, unanswered: state?.unanswered }));
-    claim.mutate(next, {
-      onSettled: (accepted, error) =>
-        update((state) => ({
-          request: next,
-          receipt: accepted,
-          error,
-          unanswered: stillUnanswered(next, error, state?.unanswered),
-        })),
+    update(({ unanswered }) => ({ unanswered }));
+    claim.mutate(request, {
+      onSettled: (receipt, error) =>
+        update(({ unanswered }) => (error ? afterFailure(request, error, unanswered) : { receipt })),
     });
   }
 
@@ -216,21 +205,21 @@ export function ClaimCard() {
         <ResultNote testId="claim-gate">Switch to Enigma (Arbitrum) to claim pool rewards.</ResultNote>
       ) : unanswered ? (
         <UnansweredClaim
-          request={unanswered}
-          lastError={isAboutUnanswered ? (last.error?.message ?? null) : null}
+          request={unanswered.request}
+          lastError={unanswered.lastError}
           isDisabled={claim.isPending || accessToken === null}
-          onSendAgain={() => accessToken !== null && send({ ...unanswered, accessToken })}
+          onSendAgain={() => accessToken !== null && send({ ...unanswered.request, accessToken })}
           onDismiss={() => setClaims((all) => ({ ...all, [claimScope]: undefined }))}
         />
       ) : null}
 
       {!enigmaActive ? null : claimError?.status === 401 ? (
         <ResultWarning testId="claim-expired">
-          Your sign-in expired, so the claim was refused. Sign in and claim again.
+          Your sign-in had expired, so the claim was refused. {signedIn ? "Claim again." : "Sign in and claim again."}
         </ResultWarning>
       ) : isClaimInProgressError(claimError) ? (
         <ResultNote testId="claim-already-running">
-          A claim for this pool is already running. The claim history shows its status.
+          A claim for this pool was already running, so this one was refused. The claim history shows its status.
         </ResultNote>
       ) : feeChanged ? (
         <ResultWarning testId="claim-fee-changed">
@@ -280,30 +269,26 @@ export function ClaimCard() {
   );
 }
 
-/** The same request, or a repeat of it: that has the same key, but a newer token after another sign-in. */
-function isSameRequest(a: ClaimProfitVariables | undefined, b: ClaimProfitVariables | undefined): boolean {
-  if (a === undefined || b === undefined) return false;
-  return a === b || (a.idempotencyKey !== undefined && a.idempotencyKey === b.idempotencyKey);
-}
-
-/** The request that still has no answer, after `request` ended with `error`, or was accepted (`null`). */
-function stillUnanswered(
+/** What is known after `request` failed, while `unanswered` was still without an answer. */
+function afterFailure(
   request: ClaimProfitVariables,
-  error: SymmioRequestError | null,
-  unanswered: ClaimProfitVariables | undefined,
-): ClaimProfitVariables | undefined {
-  if (error !== null && isClaimUnanswered(error)) return request;
-  // A pool has one claim at a time. So an accepted claim, or one already running, says what became of an earlier
-  // request. Any other refusal says it only about its own request.
-  const isAnswered =
-    error === null || isClaimInProgressError(error) || (isSameRequest(request, unanswered) && isClaimDecided(error));
-  return isAnswered ? undefined : unanswered;
+  error: SymmioRequestError,
+  unanswered: PoolClaimState["unanswered"],
+): PoolClaimState {
+  if (isClaimUnanswered(error)) return { unanswered: { request, lastError: error.message } };
+  // A repeat has the same key, but it can have a newer token.
+  const isRepeat =
+    unanswered?.request.idempotencyKey !== undefined && unanswered.request.idempotencyKey === request.idempotencyKey;
+  if (isRepeat && !isClaimDecided(error)) return { unanswered: { ...unanswered, lastError: error.message } };
+  // A pool has one claim at a time, so the one already running tells what became of the earlier request.
+  if (isRepeat || isClaimInProgressError(error)) return { error };
+  return { error, unanswered };
 }
 
 interface UnansweredClaimProps {
   request: ClaimProfitVariables;
   /** Why the request, or its last repeat, got no answer. */
-  lastError: string | null;
+  lastError: string;
   isDisabled: boolean;
   onSendAgain: () => void;
   onDismiss: () => void;
@@ -318,8 +303,7 @@ function UnansweredClaim({ request, lastError, isDisabled, onSendAgain, onDismis
 
   return (
     <ResultWarning testId="claim-unanswered">
-      The service did not confirm your claim of {claimed}, so it may have been accepted.
-      {lastError ? ` Last error: ${lastError}.` : ""}{" "}
+      The service did not confirm your claim of {claimed}, so it may have been accepted. Last error: {lastError}.{" "}
       {request.idempotencyKey ? (
         <>
           Sending it again cannot pay it twice.{" "}

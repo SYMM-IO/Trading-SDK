@@ -116,6 +116,7 @@ function ClaimAll({ accessToken, attempt }: ClaimAllProps) {
   const isUnavailable = useClaimSummaryUnavailable(summary);
   const claimAll = useClaimAllProfits();
   const operationIds = useFollowedOperations(summary.data, claimAll.data?.operationId);
+  const poolClaimIds = useSeenRunning(runningPoolClaims(summary.data));
 
   if (isUnavailable) {
     return <ResultNote testId="claim-all-unavailable">This deployment does not offer Claim All yet.</ResultNote>;
@@ -150,7 +151,7 @@ function ClaimAll({ accessToken, attempt }: ClaimAllProps) {
           accepted={claimAll.data?.operationId === operationId ? claimAll.data : undefined}
         />
       ))}
-      {runningPoolClaims(summary.data).map((claimRequestId) => (
+      {poolClaimIds.map((claimRequestId) => (
         <PoolClaimFollower key={claimRequestId} accessToken={accessToken} claimRequestId={claimRequestId} />
       ))}
     </div>
@@ -158,8 +159,8 @@ function ClaimAll({ accessToken, attempt }: ClaimAllProps) {
 }
 
 /** The running claims of one pool each. The ones that belong to a Claim All are followed with it. */
-function runningPoolClaims(summary: PoolClaimSummary): string[] {
-  return summary.items.flatMap(({ claimRequestId, claimStatus, operationId }) =>
+function runningPoolClaims(summary: PoolClaimSummary | undefined): string[] {
+  return (summary?.items ?? []).flatMap(({ claimRequestId, claimStatus, operationId }) =>
     claimRequestId !== null &&
     operationId === null &&
     claimStatus !== null &&
@@ -186,19 +187,25 @@ function PoolClaimFollower({ accessToken, claimRequestId }: PoolClaimFollowerPro
 /**
  * The operation just started, the latest one, and every one still running. A later request,
  * from another tab for example, becomes the latest even when it skipped every pool, and
- * must not hide a claim whose payout is still on its way. One that was running stays in the
- * list after it ends, so its result is seen.
+ * must not hide a claim whose payout is still on its way.
  */
 function useFollowedOperations(summary: PoolClaimSummary | undefined, acceptedId: string | undefined): string[] {
-  const [seenRunning, setSeenRunning] = useState<string[]>([]);
   const running = (summary?.items ?? []).flatMap(({ claimStatus, operationId }) =>
     operationId !== null && claimStatus !== null && !isPoolClaimSettled({ status: claimStatus }) ? [operationId] : [],
   );
-  const added = [...new Set(running)].filter((id) => !seenRunning.includes(id));
-  if (added.length > 0) setSeenRunning([...added, ...seenRunning]);
-
-  const ids = [acceptedId, summary?.latestOperationId, ...added, ...seenRunning];
+  const ids = [acceptedId, summary?.latestOperationId, ...useSeenRunning(running)];
   return [...new Set(ids.filter((id) => typeof id === "string"))];
+}
+
+/**
+ * The ids that are running, and those that were while this card was open. The summary can report the end
+ * first: a claim that left the list then would neither show its result nor refresh what it changed.
+ */
+function useSeenRunning(running: string[]): string[] {
+  const [seen, setSeen] = useState<string[]>([]);
+  const added = [...new Set(running)].filter((id) => !seen.includes(id));
+  if (added.length > 0) setSeen([...added, ...seen]);
+  return [...added, ...seen];
 }
 
 interface ClaimAllFormProps {
