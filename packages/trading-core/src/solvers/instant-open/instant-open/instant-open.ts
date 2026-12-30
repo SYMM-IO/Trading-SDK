@@ -2,6 +2,7 @@ import type { SymmioSolverKind } from "../../../core/chains/types";
 import type { Config } from "../../../core/config";
 import { SymmError } from "../../../shared/errors/symm-error";
 import { buildQuoteMetadata } from "../shared/calldata";
+import { resolveSubmitTimeout } from "../shared/hedger-api";
 import { getMarketOrderDeadline } from "../shared/trade-math";
 import {
   prepareEnigmaInstantOpen,
@@ -75,6 +76,7 @@ export async function instantOpen<K extends SymmioSolverKind = SymmioSolverKind>
   parameters: InstantOpenParameters<K>,
   beforeSubmit?: InstantOpenSubmitGuard,
 ): Promise<InstantOpenReturnType<K>> {
+  resolveSubmitTimeout(parameters.timeoutMs, "instantOpen");
   const context = await resolveContext(config, parameters);
   const { solver } = context;
 

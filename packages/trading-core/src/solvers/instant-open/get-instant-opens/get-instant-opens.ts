@@ -41,7 +41,7 @@ export type GetInstantOpensReturnType<K extends SymmioSolverKind = SymmioSolverK
  * Fetch a sub-account's pending instant-open records from a single hedger's
  * `/instant_open/{account}` endpoint and normalize them to the unified
  * {@link PendingInstantOpen} shape — Enigma and Rasa responses share their
- * fields, so both map to one shape (Enigma's extra `uuid` is dropped).
+ * fields, so both map to one shape (Enigma rows also keep their `uuid`).
  *
  * The hedger keeps returning a record until the corresponding quote exists
  * on-chain, at which point it drops from the response. One call targets one

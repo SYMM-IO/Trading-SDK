@@ -7,6 +7,16 @@ import type { DocumentTypeDecoration } from "@graphql-typed-document-node/core";
 /** Defines the order direction, either ascending or descending */
 export type OrderDirection = "asc" | "desc";
 
+export type InstantOpenSendQuotesQueryVariables = Exact<{
+  data: string;
+  first: number;
+}>;
+
+export type InstantOpenSendQuotesQuery = {
+  sendQuotes: Array<{ quoteId: string; partyA: string; blockTimestamp: string; transactionHash: string }>;
+  _meta: { block: { timestamp: number | null } } | null;
+};
+
 export type TransferHistoryQueryVariables = Exact<{
   senders: Array<string> | string;
   users: Array<string> | string;
@@ -47,6 +57,26 @@ export class TypedDocumentString<TResult, TVariables>
   }
 }
 
+export const InstantOpenSendQuotesDocument = new TypedDocumentString(`
+    query InstantOpenSendQuotes($data: Bytes!, $first: Int!) {
+  sendQuotes(
+    first: $first
+    orderBy: blockTimestamp
+    orderDirection: asc
+    where: {data: $data}
+  ) {
+    quoteId
+    partyA
+    blockTimestamp
+    transactionHash
+  }
+  _meta {
+    block {
+      timestamp
+    }
+  }
+}
+    `) as unknown as TypedDocumentString<InstantOpenSendQuotesQuery, InstantOpenSendQuotesQueryVariables>;
 export const TransferHistoryDocument = new TypedDocumentString(`
     query TransferHistory($senders: [Bytes!]!, $users: [Bytes!]!, $first: Int!, $skip: Int!, $orderDirection: OrderDirection!, $startDate: BigInt!, $endDate: BigInt!) {
   internalTransfers(

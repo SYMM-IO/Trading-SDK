@@ -142,6 +142,8 @@ type PrepareInstantOpenBaseParameters = WriteSolverParameter &
     deadline?: bigint;
     /** Lowcap operation expiry, separate from quote expiry. Forwarded to instantOpen. */
     operationDeadline?: bigint;
+    /** Submit time limit in milliseconds. Forwarded to {@link InstantOpenParameters}. */
+    timeoutMs?: number;
   };
 
 /**
@@ -535,6 +537,7 @@ export async function prepareInstantOpenParams(
     sendQuoteSalt: parameters.sendQuoteSalt,
     deadline: parameters.deadline,
     operationDeadline: parameters.operationDeadline,
+    timeoutMs: parameters.timeoutMs,
     preflightDelegation: parameters.preflightDelegation,
   };
 }

@@ -74,6 +74,12 @@ export type InstantOpenParameters<K extends SymmioSolverKind = SymmioSolverKind>
       deadline?: bigint;
       /** Lowcap signed-operation expiry in unix seconds. Defaults to the quote deadline. */
       operationDeadline?: bigint;
+      /**
+       * Time limit for the submit request, in milliseconds; validated before
+       * anything is signed. A timeout leaves the outcome unknown — see
+       * `classifyInstantOpenSubmitError`. @default 30_000
+       */
+      timeoutMs?: number;
       /** Independent margin approval expiry in Unix seconds. Defaults to the operation deadline, not public approval validity. */
       marginApprovalDeadline?: bigint;
     }

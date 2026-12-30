@@ -16,6 +16,7 @@ import { mockConfig, TEST_USER } from "../../../shared/test/mock-config";
 import { accountLayerAbi } from "../../../symmio-contracts/abi/v0.8.6/account-layer";
 import { symmioAbi } from "../../../symmio-contracts/abi/v0.8.6/symmio";
 import { PositionType } from "../../../symmio-contracts/symmio/types";
+import { classifyInstantOpenSubmitError } from "../shared/classify-submit-error";
 import {
   ADD_MARGIN_TO_NEXT_VA_SELECTOR,
   SEND_QUOTE_SELECTOR,
@@ -193,6 +194,22 @@ describe("instantOpen — Enigma timelock margin", () => {
     expect(postInstantTradeInstantOpen.mock.calls[1]![0]).toEqual(postInstantTradeInstantOpen.mock.calls[0]![0]);
     expect(signTypedData).toHaveBeenCalledTimes(2);
     expect(JSON.stringify(prepared)).toBe(persisted);
+  });
+
+  it("sends a custom submit time limit and rejects a bad one before posting", async () => {
+    const { config } = setup();
+    const prepared = await prepareInstantOpen(config, params({ preflightDelegation: false, deadline: now + 300n }));
+
+    await expect(submitPreparedInstantOpen(config, { prepared, timeoutMs: 0 })).rejects.toMatchObject({
+      code: "INVALID_TIMEOUT",
+    });
+    expect(postInstantTradeInstantOpen).not.toHaveBeenCalled();
+
+    await submitPreparedInstantOpen(config, { prepared, timeoutMs: 7_000 });
+    expect(postInstantTradeInstantOpen.mock.calls[0]![1]).toMatchObject({ timeout: 7_000 });
+
+    await instantOpen(config, params({ preflightDelegation: false, timeoutMs: 9_000 }));
+    expect(postInstantTradeInstantOpen.mock.calls[1]![1]).toMatchObject({ timeout: 9_000 });
   });
 
   it.each(["quote", "operation"])(
@@ -549,6 +566,122 @@ describe("instantOpen — kind dispatch", () => {
     })) as RasaInstantOpenResult;
 
     expect(result.rfq).toMatchObject({ kind: "rasa", tempQuoteId: 4242, marketId: 1, partyA: SUB_ACCOUNT });
+  });
+
+  it("sends the submit time limit to the Enigma and Rasa requests", async () => {
+    const { config } = mockConfig();
+    postInstantTradeInstantOpen.mockResolvedValue({ data: { temp_quote_id: 7 } });
+    fetchMuonMock.mockResolvedValue(MUON_RAW);
+    instantRequestForQuoteWithSignatureInstantTradeOpenPost.mockResolvedValue({ data: RASA_RFQ });
+
+    await instantOpen(config, params());
+    await instantOpen(config, params({ chainId: SymmioSupportedChainId.BASE, timeoutMs: 5_000 }));
+
+    expect(postInstantTradeInstantOpen.mock.calls[0]![1]).toMatchObject({ timeout: 30_000 });
+    expect(instantRequestForQuoteWithSignatureInstantTradeOpenPost.mock.calls[0]![1]).toMatchObject({ timeout: 5_000 });
+  });
+
+  it.each([0, -1, Number.NaN, 2_147_483_648])("rejects a submit time limit of %s before signing", async (timeoutMs) => {
+    const { config, signTypedData } = mockConfig();
+
+    const error = await instantOpen(config, params({ timeoutMs })).catch((err: unknown) => err);
+
+    expect(error).toMatchObject({ code: "INVALID_TIMEOUT" });
+    expect(classifyInstantOpenSubmitError(error)).toBe("notSent");
+    expect(signTypedData).not.toHaveBeenCalled();
+    expect(postInstantTradeInstantOpen).not.toHaveBeenCalled();
+  });
+
+  it("classifies a timed-out submit as unknown", async () => {
+    const { config } = mockConfig();
+    postInstantTradeInstantOpen.mockRejectedValue(
+      Object.assign(new Error("timeout of 30000ms exceeded"), {
+        isAxiosError: true,
+        code: "ECONNABORTED",
+        config: { url: "/instant_trade/instant_open", method: "post" },
+      }),
+    );
+
+    const error = await instantOpen(config, params()).catch((err: unknown) => err);
+
+    expect(error).toMatchObject({ code: "SEND_INSTANT_OPEN_FAILED", status: 0 });
+    expect(classifyInstantOpenSubmitError(error)).toBe("unknown");
+  });
+
+  it("words a 200 reply without a temp id as unknown, not as a refusal", async () => {
+    const { config } = mockConfig();
+    postInstantTradeInstantOpen.mockResolvedValue({ data: { temp_quote_id: null }, status: 200, statusText: "OK" });
+
+    const error = await instantOpen(config, params()).catch((err: unknown) => err);
+
+    expect(error).toMatchObject({
+      code: "INSTANT_OPEN_INVALID_RESPONSE",
+      message: "The solver reply had no temporary id; the outcome is unknown.",
+    });
+    expect(classifyInstantOpenSubmitError(error)).toBe("unknown");
+  });
+
+  it("classifies a coded solver refusal as rejected", async () => {
+    const { config } = mockConfig();
+    postInstantTradeInstantOpen.mockResolvedValue({
+      data: { error_code: 3111, error_message: "Insufficient balance" },
+      status: 200,
+      statusText: "OK",
+    });
+
+    const error = await instantOpen(config, params()).catch((err: unknown) => err);
+
+    expect(error).toMatchObject({ code: "INSTANT_OPEN_REJECTED", message: "Insufficient balance" });
+    expect(classifyInstantOpenSubmitError(error)).toBe("rejected");
+  });
+
+  it.each([null, "", {}, { temp_quote_id: null }, { temp_quote_id: "abc" }])(
+    "classifies a Rasa reply without a temp id as unknown: %j",
+    async (data) => {
+      const { config } = mockConfig();
+      fetchMuonMock.mockResolvedValue(MUON_RAW);
+      instantRequestForQuoteWithSignatureInstantTradeOpenPost.mockResolvedValue({
+        data,
+        status: 200,
+        statusText: "OK",
+      });
+
+      const error = await instantOpen(config, params({ chainId: SymmioSupportedChainId.BASE })).catch(
+        (err: unknown) => err,
+      );
+
+      expect(error).toMatchObject({ code: "INSTANT_OPEN_INVALID_RESPONSE", status: 200, responseData: data });
+      expect(classifyInstantOpenSubmitError(error)).toBe("unknown");
+    },
+  );
+
+  it("classifies a timed-out Rasa submit as unknown", async () => {
+    const { config } = mockConfig();
+    fetchMuonMock.mockResolvedValue(MUON_RAW);
+    instantRequestForQuoteWithSignatureInstantTradeOpenPost.mockRejectedValue(
+      Object.assign(new Error("timeout of 30000ms exceeded"), {
+        isAxiosError: true,
+        code: "ECONNABORTED",
+        config: { url: "/instant_trade/open", method: "post" },
+      }),
+    );
+
+    const error = await instantOpen(config, params({ chainId: SymmioSupportedChainId.BASE })).catch(
+      (err: unknown) => err,
+    );
+
+    expect(error).toMatchObject({ code: "SEND_RASA_INSTANT_OPEN_FAILED", status: 0 });
+    expect(classifyInstantOpenSubmitError(error)).toBe("unknown");
+  });
+
+  it("classifies a signing failure as notSent", async () => {
+    const { config, signTypedData } = mockConfig();
+    signTypedData.mockRejectedValue(new Error("User rejected the request."));
+
+    const error = await instantOpen(config, params()).catch((err: unknown) => err);
+
+    expect(classifyInstantOpenSubmitError(error)).toBe("notSent");
+    expect(postInstantTradeInstantOpen).not.toHaveBeenCalled();
   });
 
   it("narrows the return type from a literal solverId", () => {

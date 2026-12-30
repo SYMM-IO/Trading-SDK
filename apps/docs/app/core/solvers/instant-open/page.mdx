@@ -26,6 +26,8 @@ import {
   getInstantOpenFees,
   getInstantOpens,
   getInstantOpenQuoteId,
+  findInstantOpenByUuid,
+  classifyInstantOpenSubmitError,
   type PrepareInstantOpenParameters,
   type PrepareLimitOpenParameters,
   type InstantOpenParameters,
@@ -34,6 +36,7 @@ import {
   type InstantOpenEstimateMetadata,
   type OpenEstimateStatus,
   type PendingInstantOpen,
+  type InstantOpenSubmitOutcome,
 } from "@symmio/trading-core";
 ```
 
@@ -430,7 +433,7 @@ and [AccountLayer timelock semantics](https://github.com/SYMM-IO/perps-core/blob
 signs an Enigma request **without posting it**. This is different from
 `prepareInstantOpenParams`, which resolves trading inputs without signing.
 
-`submitPreparedInstantOpen(config, { prepared, beforeSubmit? }): Promise<EnigmaInstantOpenResult>`
+`submitPreparedInstantOpen(config, { prepared, beforeSubmit?, timeoutMs? }): Promise<EnigmaInstantOpenResult>`
 sends those exact signed bytes once. It never obtains another signature, changes a
 salt, or requests a public approval. Pass an optional synchronous `beforeSubmit` callback to check a live prerequisite after signing. Throwing cancels submission. Returning a promise raises `ASYNC_INSTANT_OPEN_SUBMIT_GUARD` before the HTTP request starts. The same check is available as the third argument to `instantOpen` on both solver types.
 
@@ -476,6 +479,8 @@ It is the same check [gasless](/core/gasless) runs before relaying a session-key
 
 `InstantOpenParameters` — the resolved bag from `prepareInstantOpenParams`. Every field is a concrete value; submission also performs the Rasa Muon read, Enigma [timelock requirements](#enigma-margin-timelocks), and [delegation preflight](#delegation-preflight) described above.
 
+`timeoutMs` (default `30_000`) is the time limit for the submit request, in milliseconds. It is checked before anything is signed: a value that is not a positive number up to 2147483647 throws `INVALID_TIMEOUT`. When the limit passes, the call throws `SEND_INSTANT_OPEN_FAILED` (Rasa: `SEND_RASA_INSTANT_OPEN_FAILED`) with `status: 0`, and the outcome is unknown — see [Submit outcome](#submit-outcome--classifyinstantopensubmiterror). `prepareInstantOpenParams` passes it through, and `submitPreparedInstantOpen` accepts it too.
+
 `preflightDelegation` (default `true`) turns the delegation preflight off for one call. `prepareInstantOpenParams` passes it through, so `instantOpenAuto` and `limitOpenAuto` accept it too.
 
 On a `contractsVersion: "0.8.6"` chain the Enigma flow signs `sendQuote` carrying `solverFeeCaps` (`SolverFeeCaps` — 18-decimal rate caps the quote authorizes for the solver's open/close fees; the wizard fills the market minimums, falling back to a 1% default when the market publishes none and throwing `INVALID_SOLVER_FEE_CAP` on a malformed vendor string; omitting it on the primitive means zero caps, which a fee-charging solver rejects). On a `"0.8.5"` chain the flow signs the legacy `sendQuoteWithAffiliateAndData` and `solverFeeCaps` is ignored.
@@ -503,15 +508,47 @@ Passing a literal `solverId` binds the generic and narrows the return type. Omit
 - `EnigmaInstantOpenResult` — `{ kind: "enigma", … }`.
 - `RasaInstantOpenResult` — `{ kind: "rasa", …, rfq }`, where `rfq` is the accepted request-for-quote echoed by Rasa, normalized to the same shape `getInstantOpens` returns.
 
-`tempQuoteId` identifies the pending request until it anchors on-chain. Enigma rejects
-responses with missing or invalid temporary IDs as `INSTANT_OPEN_INVALID_RESPONSE`.
+`tempQuoteId` identifies the pending request until it anchors on-chain. Enigma and Rasa report
+responses with missing or invalid temporary IDs as `INSTANT_OPEN_INVALID_RESPONSE`; the
+order may still exist, so its outcome is unknown.
 A rejection body in HTTP 200 throws `INSTANT_OPEN_REJECTED`, preserving the response in
 `SymmApiError.responseData`. Submission is not automatically retried.
 
 ### Errors
 
 - `INSTANT_SIGNER_NOT_DELEGATED` (`kind: "validation"`) when the signer lacks the delegation for an operation it would sign. The message names the signer, the sub-account and the missing selectors; nothing was signed or sent.
-- `INSTANT_OPEN_REJECTED`, `INSTANT_OPEN_INVALID_RESPONSE`, or `SEND_INSTANT_OPEN_FAILED` when submission fails.
+- `INVALID_TIMEOUT` (`kind: "validation"`) when `timeoutMs` is not a positive number up to 2147483647; nothing was signed or sent.
+- `INSTANT_OPEN_REJECTED`, `INSTANT_OPEN_INVALID_RESPONSE`, or `SEND_INSTANT_OPEN_FAILED` when submission fails. Not every one is a refusal: pass the error to [`classifyInstantOpenSubmitError`](#submit-outcome--classifyinstantopensubmiterror) before telling the trader the order failed.
+
+### Submit outcome — `classifyInstantOpenSubmitError`
+
+A failed submit does not always mean "no order". `classifyInstantOpenSubmitError(error)` sorts the caught error into one of three outcomes (`InstantOpenSubmitOutcome`). It works on errors from `instantOpen`, `instantOpenAuto`, `submitPreparedInstantOpen`, `sendInstantOpen` and `sendRasaInstantOpen`, and on a React hook's `SymmioRequestError`, which keeps the SDK error as its `cause`. It is pure: no request, no state.
+
+| Outcome      | When                                                                                                                                                                                                                                                                  | What to do                                                     |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `"notSent"`  | The error came before the request left the app: validation, signing, a `beforeSubmit` guard.                                                                                                                                                                          | No order exists. Show the error.                               |
+| `"rejected"` | The solver clearly refused: HTTP 400/401/403/422/429, a solver code from 3000 to 3999, or a coded refusal in the validation, authentication, authorization, account-state or rate-limit category.                                                                     | No order exists. Show the refusal.                             |
+| `"unknown"`  | Anything else after sending: no reply, the `timeoutMs` limit, HTTP 408 or any 5xx (whatever code the body carries), a reply without a temporary id, a refusal reply that carries no solver code, solver code 3117, or a timeout/internal/unavailable solver category. | The order may exist. Never resubmit; look it up by its `uuid`. |
+
+```ts
+import {
+  classifyInstantOpenSubmitError,
+  findInstantOpenByUuid,
+  getMarketOrderDeadline,
+  instantOpen,
+} from "@symmio/trading-core";
+
+const uuid = crypto.randomUUID();
+const deadline = getMarketOrderDeadline();
+try {
+  await instantOpen(config, { ...params, uuid, deadline });
+} catch (error) {
+  if (classifyInstantOpenSubmitError(error) !== "unknown") throw error;
+  // Keep the order "confirming" and look it up; see findInstantOpenByUuid.
+  const found = await findInstantOpenByUuid(config, { partyA: params.subAccountAddress, uuid });
+}
+```
+
 - Viem `UserRejectedRequestError` when the user dismisses the signature dialog.
 - `SymmError` (`kind: "config"`) when chain config is missing a solver URL.
 
@@ -566,14 +603,10 @@ The LIMIT-order resolver — same steps and inputs as [`prepareInstantOpenParams
 
 ## `getInstantOpens`
 
-Paginated list of the solver's pending instant-opens for a SubAccount.
+The solver's pending instant-opens for a SubAccount, normalized to `PendingInstantOpen` (Enigma rows also carry their `uuid`). `partyA` is required; `chainId`, `solverId` and `appName` are optional.
 
 ```ts
-const page = await getInstantOpens(config, {
-  account: subAccount,
-  offset: 0n,
-  size: 20n,
-});
+const pending = await getInstantOpens(config, { partyA: subAccount });
 ```
 
 The reconciler ([`reconcileQuotes`](../../quotes#reconcilequotes)) consumes this list, so consumers rarely call it directly. Combine with `resolveQuoteAccounts` to know which predicted VAs to fetch on-chain reads across.
@@ -599,6 +632,10 @@ const quoteId = await getInstantOpenQuoteId(config, { tempQuoteId: -1001 });
 ```
 
 The reconciler and notification handlers use this to link temp ↔ on-chain rows automatically; consumers rarely need it manually.
+
+## Lost submit reply — `findInstantOpenByUuid`
+
+When `instantOpen` / `submitPreparedInstantOpen` throws and [`classifyInstantOpenSubmitError`](#submit-outcome--classifyinstantopensubmiterror) says `"unknown"` (a timeout, a dropped connection), the solver may still have accepted — and even filled — the open. Do not submit again: look it up by the `uuid` it was prepared with — so pass your own `uuid` (and `deadline`) to every open; the generated ones are not returned. [`findInstantOpenByUuid`](../find-instant-open-by-uuid) checks the solver's pending list and the events subgraph's `SendQuote` events and returns `pending`, `opened` or `notFound` up to a known time.
 
 ## `calculateAvailableInstantOpenMargin`
 
@@ -638,6 +675,7 @@ The React layer wraps this in [`useAvailableInstantOpenMargin`](../../../react/m
 - `instantOpenAutoMutationOptions(config)` — TanStack mutation bag for the `Auto` wrapper.
 - `getInstantOpensQueryOptions(config, options)` — TanStack query bag for the pending list.
 - `getInstantOpenQuoteIdQueryOptions(config, options)` — TanStack query bag for the temp-id resolver.
+- `findInstantOpenByUuidQueryOptions(config, options)` — TanStack query bag for the [lost-reply lookup](../find-instant-open-by-uuid).
 
 ## Related
 

@@ -31,25 +31,58 @@ export type SendInstantOpenParameters = Compute<
   ReadSolverParameter & {
     /** Pre-signed addMargin + sendQuote payloads (the orval `ApiV2InstantOpenRequest` shape). */
     request: ApiV2InstantOpenRequest;
+    /**
+     * Time limit for the submit request, in milliseconds. When it passes, the
+     * request fails with `SEND_INSTANT_OPEN_FAILED` (status `0`) and the outcome
+     * is unknown — see `classifyInstantOpenSubmitError`. @default 30_000
+     */
+    timeoutMs?: number;
   }
 >;
+
+/** Default time limit for an instant-open submit request. */
+const DEFAULT_SUBMIT_TIMEOUT_MS = 30_000;
+/** Largest delay `setTimeout` honours; axios timers above it fire at once. */
+const MAX_SUBMIT_TIMEOUT_MS = 2_147_483_647;
+
+/**
+ * Validate a submit time limit and fill the default. Call it before signing so
+ * a bad value never costs the trader a signature.
+ *
+ * @throws {SymmError} `INVALID_TIMEOUT` when `timeoutMs` is not a positive number up to 2147483647.
+ * @internal
+ */
+export function resolveSubmitTimeout(timeoutMs: number | undefined, caller: string): number {
+  if (timeoutMs === undefined) return DEFAULT_SUBMIT_TIMEOUT_MS;
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > MAX_SUBMIT_TIMEOUT_MS) {
+    throw new SymmError(
+      "validation",
+      "INVALID_TIMEOUT",
+      `${caller}: timeoutMs must be a positive number up to ${MAX_SUBMIT_TIMEOUT_MS}.`,
+    );
+  }
+  return timeoutMs;
+}
 
 /**
  * Submit a v2 instant open request to the chain's hedger.
  *
  * Wraps the orval-generated `postInstantTradeInstantOpen` with the chain's
- * solver/hedger base URL and SDK error wrapping.
+ * solver/hedger base URL, a time limit (`timeoutMs`) and SDK error wrapping.
+ * Pass a caught error to `classifyInstantOpenSubmitError` to tell a refusal
+ * from an unknown outcome.
  *
- * @throws {SymmApiError} when the hedger request fails.
- * @throws {SymmError} when the chain is unsupported.
+ * @throws {SymmApiError} when the hedger request fails or times out.
+ * @throws {SymmError} `INVALID_TIMEOUT` for a bad `timeoutMs`; when the chain is unsupported.
  */
 export async function sendInstantOpen(
   config: Config,
   parameters: SendInstantOpenParameters,
 ): Promise<SendInstantOpenReturnType> {
+  const timeout = resolveSubmitTimeout(parameters.timeoutMs, "sendInstantOpen");
   const solver = config.getSolver({ chainId: parameters.chainId, solverId: parameters.solverId });
   try {
-    const response = await postInstantTradeInstantOpen(parameters.request, { baseURL: solver.url });
+    const response = await postInstantTradeInstantOpen(parameters.request, { baseURL: solver.url, timeout });
     // Business rejections can arrive with HTTP 200; the generated success type
     // does not describe those bodies. Never report acceptance without an id.
     const body = response.data;
@@ -62,7 +95,9 @@ export async function sendInstantOpen(
           : SymmApiError;
       throw new ErrorType({
         code: rejected ? "INSTANT_OPEN_REJECTED" : "INSTANT_OPEN_INVALID_RESPONSE",
-        message: rejected?.message || "The solver did not accept the instant-open request.",
+        message: rejected
+          ? rejected.message || "The solver did not accept the instant-open request."
+          : "The solver reply had no temporary id; the outcome is unknown.",
         status: response.status,
         statusText: response.statusText,
         responseData: response.data,
@@ -108,6 +143,8 @@ export type SendRasaInstantOpenParameters = Compute<
   ReadSolverParameter & {
     /** The pre-signed `sendQuote` payload. Rasa's flow has no `addMargin` leg. */
     sendQuote: InstantOperationPayload;
+    /** Time limit for the submit request, in milliseconds. @default 30_000 */
+    timeoutMs?: number;
   }
 >;
 
@@ -124,19 +161,37 @@ export type SendRasaInstantOpenParameters = Compute<
  * both solvers in production. The cast below bridges that stale spec; regenerate
  * the client and drop it once the vendor publishes a corrected schema.
  *
- * @throws {SymmApiError} when the hedger request fails.
- * @throws {SymmError} when the chain or solver is unsupported.
+ * @throws {SymmApiError} when the hedger request fails or times out, or
+ * `INSTANT_OPEN_INVALID_RESPONSE` when the reply has no integer `temp_quote_id`
+ * (the outcome is unknown).
+ * @throws {SymmError} `INVALID_TIMEOUT` for a bad `timeoutMs`; when the chain or solver is unsupported.
  */
 export async function sendRasaInstantOpen(
   config: Config,
   parameters: SendRasaInstantOpenParameters,
 ): Promise<SendRasaInstantOpenReturnType> {
+  const timeout = resolveSubmitTimeout(parameters.timeoutMs, "sendRasaInstantOpen");
   const solver = config.getSolver({ chainId: parameters.chainId, solverId: parameters.solverId });
   try {
     const response = await instantRequestForQuoteWithSignatureInstantTradeOpenPost(
       { sendQuote: parameters.sendQuote as unknown as RasaInstantOperation },
-      { baseURL: solver.url },
+      { baseURL: solver.url, timeout },
     );
+    // The request was sent, so a reply without a usable id must not surface as a
+    // plain mapping error: callers would read it as "not sent" and resubmit.
+    const body: unknown = response.data;
+    const id = body && typeof body === "object" && "temp_quote_id" in body ? body.temp_quote_id : undefined;
+    if (id == null || !/^-?\d+$/.test(String(id))) {
+      throw new SymmApiError({
+        code: "INSTANT_OPEN_INVALID_RESPONSE",
+        message: "The solver reply had no temporary id; the outcome is unknown.",
+        status: response.status,
+        statusText: response.statusText,
+        responseData: response.data,
+        url: `${solver.url}/instant_trade/open`,
+        method: "POST",
+      });
+    }
     return response.data;
   } catch (err) {
     if (err instanceof SymmError) throw err;

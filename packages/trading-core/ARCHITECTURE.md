@@ -310,7 +310,7 @@ The subgraph tracks the contract version conceptually, but versioning it today w
 
 1. **Endpoints are unpinned.** The registry points at Goldsky `/latest/gn`. Pinning a document set against a floating schema guarantees nothing — the schema can drift underneath it. Real subgraph versioning requires version-pinned deployments first, which is a Goldsky-side operational change.
 
-2. **Codegen routes by file path.** [`codegen.ts`](./codegen.ts) separates the analytics and events schemas **purely by glob** (`src/**` minus `src/transfers/**` for analytics; `src/transfers/**` for events), and both targets emit a `graphql` identifier. Moving query documents under version folders **breaks codegen** unless both globs are reworked — it will fail with confusing "cannot query field" errors against the wrong schema.
+2. **Codegen routes by file path.** [`codegen.ts`](./codegen.ts) separates the analytics and events schemas **purely by glob** (the directories listed in `EVENTS_DOCUMENT_DIRS` — today `src/transfers` and `src/solvers/instant-open/find-instant-open-by-uuid` — for events; the rest of `src/**` for analytics), and both targets emit a `graphql` identifier. Moving query documents under version folders **breaks codegen** unless both globs are reworked — it will fail with confusing "cannot query field" errors against the wrong schema.
 
 **Preconditions for revisiting:** version-pinned Goldsky endpoints, and a codegen router keyed on something other than file path.
 

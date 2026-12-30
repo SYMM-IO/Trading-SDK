@@ -2,6 +2,7 @@ export * from "./use-active-delegations";
 export * from "./use-are-delegations-active";
 export * from "./use-delegation-expiry";
 export * from "./use-finalize-revoke-delegation";
+export * from "./use-find-instant-open-by-uuid";
 export * from "./use-grant-delegation";
 export * from "./use-grant-delegations";
 export * from "./use-initiate-revoke-delegation";

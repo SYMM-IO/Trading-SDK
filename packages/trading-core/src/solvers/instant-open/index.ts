@@ -1,3 +1,4 @@
+export * from "./find-instant-open-by-uuid";
 export * from "./get-instant-open-fees";
 export * from "./get-instant-open-quote-id";
 export * from "./get-instant-open-status";

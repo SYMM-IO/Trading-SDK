@@ -1,4 +1,5 @@
 export * from "./calldata";
+export * from "./classify-submit-error";
 export * from "./eip712";
 export * from "./full-balance-sizing";
 export * from "./hedger-api";

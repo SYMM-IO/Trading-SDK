@@ -1,7 +1,8 @@
 /**
- * Events-schema `graphql()` factory. NOTE: events operations must live under
- * `src/transfers/**` — codegen routes the two subgraph schemas by file path, not
- * by which `graphql` is imported. See `packages/trading-core/codegen.ts`.
+ * Events-schema `graphql()` factory. NOTE: events operations must live under one
+ * of the directories listed in `EVENTS_DOCUMENT_DIRS` — codegen routes the two
+ * subgraph schemas by file path, not by which `graphql` is imported. See
+ * `packages/trading-core/codegen.ts`.
  */
 import { graphql } from "../../symmio-subgraph/types/generated/events";
 

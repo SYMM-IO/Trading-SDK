@@ -4,7 +4,7 @@ React hooks over the core [Instant Open](../../../core/solvers/instant-open) flo
 
 The page is split into two groups:
 
-- **[Reads](#reads)** — pending queue reads (`useInstantOpens`, `useInstantOpenQuoteId`).
+- **[Reads](#reads)** — pending queue reads (`useInstantOpens`, `useInstantOpenQuoteId`) and the lost-reply lookup (`useFindInstantOpenByUuid`).
 - **[Writes](#writes)** — the three-function open path (`useInstantOpenAuto`, `useInstantOpen`), the LIMIT-order variant (`useLimitOpenAuto`), plus the composed orchestrator (`useInstantOpenWithTpSl`).
 
 ## Import
@@ -17,6 +17,8 @@ import {
   useInstantOpenWithTpSl,
   useInstantOpens,
   useInstantOpenQuoteId,
+  useFindInstantOpenByUuid,
+  classifyInstantOpenSubmitError,
 } from "@symmio/trading-react";
 ```
 
@@ -38,7 +40,26 @@ Resolve the on-chain `quoteId` for a given `tempQuoteId`. `useManagedQuotes` and
 const quoteId = useInstantOpenQuoteId({ tempQuoteId: -1001 });
 ```
 
+### `useFindInstantOpenByUuid`
+
+Look up an instant open by the `uuid` it was prepared with, when its submit reply was lost; pass your own `uuid` to the open so you have it. Resolves to `pending` (the solver holds it), `opened` (it is on-chain) or `notFound` with the subgraph's `indexedThrough` time; a failed source with nothing found is an error, never `notFound`. There is no default polling — enable it while the outcome is unknown. How the lookup decides, and when "not found" means "never placed", is on the core page: [`findInstantOpenByUuid`](../../../core/solvers/find-instant-open-by-uuid).
+
+```ts
+const lookup = useFindInstantOpenByUuid({
+  partyA: subAccount,
+  uuid,
+  query: { enabled: replyLost, refetchInterval: 3_000 },
+});
+```
+
 ## Writes
+
+Every open hook forwards `timeoutMs` (submit time limit, default 30 s) to core. When an open fails, pass the hook's error to `classifyInstantOpenSubmitError` before telling the trader: `"unknown"` means the order may exist, so keep it confirming and look it up with [`useFindInstantOpenByUuid`](#usefindinstantopenbyuuid) instead of letting the trader resubmit. The rules are on the core page: [Submit outcome](../../../core/solvers/instant-open#submit-outcome--classifyinstantopensubmiterror).
+
+```ts
+const open = useInstantOpenAuto();
+const outcome = open.error ? classifyInstantOpenSubmitError(open.error) : undefined; // "notSent" | "rejected" | "unknown"
+```
 
 ### `useInstantOpenAuto`
 

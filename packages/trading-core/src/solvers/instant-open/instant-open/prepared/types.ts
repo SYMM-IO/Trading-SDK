@@ -20,4 +20,9 @@ export interface SubmitPreparedInstantOpenParameters {
   prepared: PreparedInstantOpen;
   /** Called immediately before sending the signed request. Throw to cancel before transport. */
   beforeSubmit?: InstantOpenSubmitGuard;
+  /**
+   * Time limit for the submit request, in milliseconds. A timeout leaves the
+   * outcome unknown — see `classifyInstantOpenSubmitError`. @default 30_000
+   */
+  timeoutMs?: number;
 }
