@@ -165,6 +165,11 @@ Selected — many more surface as `SymmApiError` with a `_FAILED` code per actio
 | `FETCH_POOL_TRANSACTIONS_FAILED`                        | `getPoolTransactions`                        | The pool transaction-history request failed.                                                                                 |
 | `FETCH_TOKEN_PRICE_FAILED`                              | `getTokenPrice`                              | The pre-listing token-price request failed.                                                                                  |
 | `LIST_MARKET_FAILED`                                    | `listMarket`                                 | The listing or relisting request failed, or the service rejected it; `status` and `responseData` carry the service's reason. |
+| `CLAIM_PROFIT_FAILED`                                   | `claimProfit`                                | The claim was refused or got no answer; without an answer it may have been accepted.                                         |
+| `CLAIM_ALL_PROFITS_FAILED`                              | `claimAllProfits`                            | The same for a Claim All.                                                                                                    |
+| `GET_POOL_CLAIM_FAILED`                                 | `getPoolClaim`                               | The claim's status could not be read. The claim itself has not failed.                                                       |
+| `FETCH_CLAIM_ALL_OPERATION_FAILED`                      | `getClaimAllOperation`                       | The same for a Claim All.                                                                                                    |
+| `FETCH_CLAIM_SUMMARY_FAILED`                            | `getClaimSummary`                            | The claim-summary request failed, or the deployment does not offer it (`404`, `422`).                                        |
 | `PRICES_SOCKET_ERROR`                                   | `watchEnigmaPrices`                          |
 
 ## viem errors (on-chain / transport)

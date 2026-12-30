@@ -53,9 +53,10 @@ export type UseClaimProfitReturnType = UseMutationResult<
  *
  * On success the hook refreshes the claim summary, the pool balances and the claim history
  * ({@link invalidateClaimReads}). It does the same when a claim for this pool is already
- * running ({@link isClaimInProgressError}), and when no answer came back (a timeout or a
- * `5xx`), because the claim may have been accepted. A running claim then shows up instead of
- * a stale balance. When the service refuses the claim because the fee changed
+ * running ({@link isClaimInProgressError}), when no answer came back (a timeout or a `5xx`),
+ * because the claim may have been accepted, and when the service refuses the request itself
+ * (`400`), because the claimable reward may have changed. A running claim or the new reward then
+ * shows up instead of a stale balance. When the service refuses the claim because the fee changed
  * ({@link isClaimFeeChangedError}), it also refreshes {@link useListingConfig}, and the claim stays
  * pending until that is done: ask the user to confirm the new fee, and send it with a new
  * `idempotencyKey`.
@@ -90,8 +91,9 @@ export type UseClaimProfitReturnType = UseMutationResult<
  *   });
  * }
  *
- * // No answer came back: repeat the same request. The claimable reward may have changed since.
- * function onCheckAgain() {
+ * // No answer came back: repeat the same request, with its key, amount and account. Without a key,
+ * // look for the claim in useClaimHistory instead.
+ * function onSendAgain() {
  *   if (claim.variables?.idempotencyKey) claim.mutate({ ...claim.variables, accessToken });
  * }
  * ```
@@ -116,7 +118,9 @@ export function useClaimProfit(parameters: UseClaimProfitParameters = {}): UseCl
     onSuccess: () => void invalidateClaimReads(queryClient),
     onError: async (error) => {
       const isFeeChanged = isClaimFeeChangedError(error);
-      if (isFeeChanged || isClaimInProgressError(error) || isClaimOutcomeUnknown(error)) {
+      // The service answers an amount above what is left to claim with a `400`.
+      const isAmountRefused = error.status === 400;
+      if (isFeeChanged || isAmountRefused || isClaimInProgressError(error) || isClaimOutcomeUnknown(error)) {
         void invalidateClaimReads(queryClient);
       }
       // Awaited, so the claim stays pending while the fee to confirm is read.

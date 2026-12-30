@@ -146,13 +146,13 @@ const receipt = await mutateAsync({
 });
 ```
 
-`claimProfitMutationOptions(config)` returns a `{ mutationKey, mutationFn }` bag for `useMutation`. It is modeled as a mutation, not a query: it starts a payout, so it is a one-shot write, not cached data. It succeeds once the claim is accepted.
+`claimProfitMutationOptions(config)` returns a `{ mutationKey, mutationFn, retry }` bag for `useMutation`. It is modeled as a mutation, not a query: it starts a payout, so it is a one-shot write, not cached data. It succeeds once the claim is accepted. `retry` is `false`, so a default of your query client never sends a claim twice.
 
 ## Throws
 
 - `LISTING_NOT_CONFIGURED` — a `SymmError` (`kind: "config"`) when the chain has no `listing` backend configured. Gate with `supportsListingService` to hide the claim flow instead of erroring.
 - `CLAIM_PROFIT_FAILED` — the request itself failed. Any axios failure becomes a `SymmApiError` carrying `status`, `statusText`, `responseData`, `url` and `method`; a non-axios throw becomes a plain `SymmError` (`kind: "api"`) with the original error as its `cause`. A **`401`** means the `accessToken` was missing, malformed, or expired — re-run `authenticateListing` and retry. A rejection for an amount above the claimable reward or [too small to claim](#too-small-to-claim), or for the per-day claim cap, also surfaces here, with the service's message and status as-is.
-- `GET_POOL_CLAIM_FAILED` — the same for `getPoolClaim`. A **`404`** means that the claim does not exist or belongs to another user.
+- `GET_POOL_CLAIM_FAILED` — the request of `getPoolClaim` failed: a `SymmApiError`, as above. A **`404`** means that the claim does not exist or belongs to another user. A failure that is not an axios error is thrown as it is.
 
 | Status / `error_code` | Meaning                                                                                                                    |
 | --------------------- | -------------------------------------------------------------------------------------------------------------------------- |
@@ -160,6 +160,9 @@ const receipt = await mutateAsync({
 | `409` / `51`          | Claims are paused. Try again later.                                                                                        |
 | `409` / `64`          | The fee changed. Show the new one and ask again. Nothing was claimed.                                                      |
 | `409` / `65`          | The `idempotencyKey` was already used with other values. See [When no answer comes back](#when-no-answer-comes-back).      |
+| `400` / `61`          | The amount is below `minimumClaimUsdc`. See [Too small to claim](#too-small-to-claim).                                     |
+| `429`                 | The daily limit for this pool was reached (`rateLimits.profitClaimsPerDay`). `retryAfterMs` holds the wait, if sent.       |
+| `503` / `27`          | The service cannot check the request now. Send the same one again after `retryAfterMs`.                                    |
 
 `isClaimInProgressError(error)` recognizes `409` / `52` and [`isClaimFeeChangedError(error)`](/core/pools/claim-all#isclaimfeechangederror) recognizes `409` / `64`, on a `SymmApiError` or React's normalized error.
 

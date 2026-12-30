@@ -32,7 +32,8 @@ export type UseClaimAllOperationReturnType = UseQueryResult<GetClaimAllOperation
  * an operation. The status and the counters cover every pool, `items` is one page.
  *
  * When it first sees the operation settled, it refreshes the claim summary, the pool
- * balances and the claim history once ({@link invalidateClaimReads}).
+ * balances and the claim history once ({@link invalidateClaimReads}), and the sub-account
+ * balances ({@link useAccountBalanceOf}, {@link useAccountBalanceInfo}).
  *
  * Report success only on `completed`, or for the paid pools on `partial`: `failed` and
  * `skipped` operations are settled too, and paid nothing.
@@ -46,19 +47,17 @@ export type UseClaimAllOperationReturnType = UseQueryResult<GetClaimAllOperation
  * // `wallet` is the one that signed in for this token.
  * const claimAll = useClaimAllProfits();
  * const { data: summary } = useClaimSummary({ accessToken, userAddress: wallet });
- * // The one just started, or the latest one after a page reload. An older one can still be
- * // running: the summary's `items` name it in `operationId`, with its `claimStatus`.
- * const operationId = claimAll.data?.operationId ?? summary?.latestOperationId ?? "";
+ * // The one just started. Before this page sends a claim, the latest one: that can be an old one, so
+ * // show its `time`. It is not the result of a new claim that has no answer yet or was refused.
+ * const operationId = (claimAll.isIdle ? summary?.latestOperationId : claimAll.data?.operationId) ?? "";
  * const { data: operation } = useClaimAllOperation({ accessToken, userAddress: wallet, operationId });
  * ```
  */
 export function useClaimAllOperation(parameters: UseClaimAllOperationParameters): UseClaimAllOperationReturnType {
   const config = useSymmioConfig(parameters);
   const chainId = useSymmioChainId();
-  const options = getClaimAllOperationQueryOptions(config, {
-    ...parameters,
-    chainId: parameters.chainId ?? chainId,
-  });
+  const claimChainId = parameters.chainId ?? chainId;
+  const options = getClaimAllOperationQueryOptions(config, { ...parameters, chainId: claimChainId });
 
   const result = useQuery({
     ...options,
@@ -73,7 +72,11 @@ export function useClaimAllOperation(parameters: UseClaimAllOperationParameters)
 
   // Placeholder data can belong to the operation or page shown before this one.
   const operation = result.isPlaceholderData ? undefined : result.data;
-  useInvalidateSettledClaim(parameters.operationId, operation !== undefined && isClaimAllSettled(operation));
+  useInvalidateSettledClaim(
+    parameters.operationId,
+    operation !== undefined && isClaimAllSettled(operation),
+    config.getChainConfigKey(claimChainId),
+  );
 
   return result;
 }

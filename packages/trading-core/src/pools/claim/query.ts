@@ -6,6 +6,9 @@ import { claimProfit, type ClaimProfitParameters, type ClaimProfitReturnType } f
  * (not a query): it starts a payout, so it is a one-shot write, not cached data. It
  * resolves once the claim is accepted; the payment follows later.
  *
+ * Never retried on its own, whatever the query client's default is: a claim whose answer was
+ * lost may have been accepted, and the refusal of a second one would hide that.
+ *
  * @param config - The SDK config.
  * @returns Options to pass to `useMutation`.
  *
@@ -28,6 +31,7 @@ import { claimProfit, type ClaimProfitParameters, type ClaimProfitReturnType } f
 export function claimProfitMutationOptions(config: Config) {
   return {
     mutationKey: ["claimProfit"] as const,
+    retry: false as const,
     mutationFn: (variables: ClaimProfitParameters): Promise<ClaimProfitReturnType> => claimProfit(config, variables),
   };
 }

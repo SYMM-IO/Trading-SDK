@@ -30,7 +30,8 @@ export type UsePoolClaimReturnType = UseQueryResult<PoolClaim, SymmioRequestErro
  *
  * Off while `accessToken` or `claimRequestId` is empty, so the hook can mount before there
  * is a claim. When it first sees the claim settled, it refreshes the claim summary, the
- * pool balances and the claim history once ({@link invalidateClaimReads}).
+ * pool balances and the claim history once ({@link invalidateClaimReads}), and the sub-account
+ * balances ({@link useAccountBalanceOf}, {@link useAccountBalanceInfo}).
  *
  * When another wallet signs in, call `claim.reset()`, or give the component a `key` per wallet: a
  * mutation keeps its last answer, so the example would go on with the previous wallet's claim.
@@ -45,10 +46,8 @@ export type UsePoolClaimReturnType = UseQueryResult<PoolClaim, SymmioRequestErro
 export function usePoolClaim(parameters: UsePoolClaimParameters): UsePoolClaimReturnType {
   const config = useSymmioConfig(parameters);
   const chainId = useSymmioChainId();
-  const options = getPoolClaimQueryOptions(config, {
-    ...parameters,
-    chainId: parameters.chainId ?? chainId,
-  });
+  const claimChainId = parameters.chainId ?? chainId;
+  const options = getPoolClaimQueryOptions(config, { ...parameters, chainId: claimChainId });
 
   const result = useQuery({
     ...options,
@@ -63,7 +62,11 @@ export function usePoolClaim(parameters: UsePoolClaimParameters): UsePoolClaimRe
 
   // Placeholder data can belong to the claim shown before this one.
   const claim = result.isPlaceholderData ? undefined : result.data;
-  useInvalidateSettledClaim(parameters.claimRequestId, claim !== undefined && isPoolClaimSettled(claim));
+  useInvalidateSettledClaim(
+    parameters.claimRequestId,
+    claim !== undefined && isPoolClaimSettled(claim),
+    config.getChainConfigKey(claimChainId),
+  );
 
   return result;
 }

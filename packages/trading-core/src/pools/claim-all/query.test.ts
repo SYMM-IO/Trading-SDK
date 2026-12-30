@@ -37,6 +37,12 @@ function interval(data: PoolClaimAllOperation | undefined, error: unknown = null
 }
 
 describe("claimAllProfitsMutationOptions", () => {
+  it("prevents the query client from sending a claim again", () => {
+    const { config } = mockConfig();
+
+    expect(claimAllProfitsMutationOptions(config)).toHaveProperty("retry", false);
+  });
+
   it("binds the config so the caller only supplies variables", async () => {
     const { config } = mockConfig();
     const claimAllProfits = vi

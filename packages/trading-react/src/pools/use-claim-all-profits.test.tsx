@@ -83,12 +83,12 @@ describe("useClaimAllProfits", () => {
     expect(await settle(vi.fn().mockRejectedValue(refusal(409, 64)))).toEqual([...REFRESHED, ["getListingConfig"]]);
   });
 
-  it("stays pending while the new fee is read, and waits for no other read", async () => {
+  it.each(["getClaimHistory", "getListingConfig"])("stays pending for the new fee, and not for %s", async (other) => {
     const { config } = createMockSymmioConfig();
     mockMutationFn(vi.fn().mockRejectedValue(refusal(409, 64)));
     let fee = "old";
     const readSummary = vi.fn(() => new Promise((resolve) => setTimeout(() => resolve(fee), 20)));
-    const readHistory = vi
+    const readOther = vi
       .fn()
       .mockResolvedValueOnce([])
       .mockReturnValue(new Promise(() => {}));
@@ -96,7 +96,7 @@ describe("useClaimAllProfits", () => {
     const { result } = renderHookWithProviders(() => {
       const claim = useClaimAllProfits({ config });
       const { data: shown } = useQuery({ queryKey: ["getClaimSummary"], queryFn: readSummary });
-      useQuery({ queryKey: ["getClaimHistory"], queryFn: readHistory });
+      useQuery({ queryKey: [other], queryFn: readOther });
       if (claim.isError) shownOnceRefused.push(shown);
       return { claim, shown };
     });
@@ -106,7 +106,7 @@ describe("useClaimAllProfits", () => {
     act(() => result.current.claim.mutate(VARIABLES));
     await waitFor(() => expect(result.current.claim.isError).toBe(true));
     expect(shownOnceRefused[0]).toBe("new");
-    expect(readHistory).toHaveBeenCalledTimes(2);
+    expect(readOther).toHaveBeenCalledTimes(2);
     expect(readSummary).toHaveBeenCalledTimes(2);
   });
 

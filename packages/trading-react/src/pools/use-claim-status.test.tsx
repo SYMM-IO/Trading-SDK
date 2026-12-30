@@ -1,5 +1,7 @@
-import { PoolClaimAllStatus, PoolClaimStatus } from "@symmio/trading-core";
+import { getAccountBalanceOfQueryKey, PoolClaimAllStatus, PoolClaimStatus } from "@symmio/trading-core";
+import type { Query } from "@tanstack/react-query";
 import { waitFor } from "@testing-library/react";
+import { arbitrum, base } from "viem/chains";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMockSymmioConfig, createTestQueryClient, renderHookWithProviders } from "../test/test-utils";
 
@@ -17,6 +19,7 @@ import { useClaimAllOperation } from "./use-claim-all-operation";
 import { usePoolClaim } from "./use-pool-claim";
 
 const { config } = createMockSymmioConfig();
+const ACCOUNT = "0x00000000000000000000000000000000000000aa";
 
 const FLOWS = [
   {
@@ -57,7 +60,12 @@ describe.each(FLOWS)("$name", ({ factory, useStatus, processing, settled }) => {
   function render(initialProps: { id: string }, queryClient = createTestQueryClient()) {
     const invalidate = vi.spyOn(queryClient, "invalidateQueries");
     const view = renderHookWithProviders(({ id }: { id: string }) => useStatus(id), { queryClient, initialProps });
-    return { ...view, refreshed: () => invalidate.mock.calls.map(([filters]) => filters?.queryKey) };
+    const refreshed = () => invalidate.mock.calls.flatMap(([filters]) => (filters?.queryKey ? [filters.queryKey] : []));
+    const refreshesBalance = (chainId: number) => {
+      const queryKey = getAccountBalanceOfQueryKey({ account: ACCOUNT, configKey: config.getChainConfigKey(chainId) });
+      return invalidate.mock.calls.some(([filters]) => filters?.predicate?.({ queryKey } as unknown as Query) ?? false);
+    };
+    return { ...view, refreshed, refreshesBalance };
   }
 
   const REFRESHED = [["getClaimSummary"], ["getUserProfit"], ["getClaimHistory"]];
@@ -89,6 +97,15 @@ describe.each(FLOWS)("$name", ({ factory, useStatus, processing, settled }) => {
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(refreshed()).toEqual(REFRESHED);
+  });
+
+  it("refreshes the account balances of its own chain, because the payout goes to one", async () => {
+    mockStatuses([processing, settled[0]!]);
+    const { refreshesBalance } = render({ id: "claim-1" });
+    expect(refreshesBalance(arbitrum.id)).toBe(false);
+
+    await waitFor(() => expect(refreshesBalance(arbitrum.id)).toBe(true));
+    expect(refreshesBalance(base.id)).toBe(false);
   });
 
   it("refreshes them again for the next claim", async () => {

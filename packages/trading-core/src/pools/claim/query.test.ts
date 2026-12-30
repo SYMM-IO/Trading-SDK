@@ -18,6 +18,12 @@ describe("claimProfitMutationOptions", () => {
     expect(claimProfitMutationOptions(config).mutationKey).toEqual(["claimProfit"]);
   });
 
+  it("prevents the query client from sending a claim again", () => {
+    const { config } = mockConfig();
+
+    expect(claimProfitMutationOptions(config)).toHaveProperty("retry", false);
+  });
+
   it("is a mutation, not cached data — the claim is a one-shot write", () => {
     const { config } = mockConfig();
     const options = claimProfitMutationOptions(config);

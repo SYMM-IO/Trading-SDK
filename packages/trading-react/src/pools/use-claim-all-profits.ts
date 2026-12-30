@@ -53,8 +53,8 @@ export type UseClaimAllProfitsReturnType = UseMutationResult<
  * ({@link invalidateClaimReads}). It does the same when no answer came back (a timeout or a
  * `5xx`), because the claim may have been accepted, and when the service refuses the claim
  * because the fee changed ({@link isClaimFeeChangedError}). It then refreshes
- * {@link useListingConfig} too, and the claim stays pending while the new fee is read, so it is
- * on screen before the user can confirm again.
+ * {@link useListingConfig} too, and the claim stays pending while the summary is read, so the new
+ * fee is on screen before the user can confirm again.
  *
  * Pools is **chain-level** — `mutate` / `mutateAsync` reject with a normalized
  * {@link SymmioRequestError} (`LISTING_NOT_CONFIGURED`) on a chain with no listing
@@ -71,9 +71,14 @@ export type UseClaimAllProfitsReturnType = UseMutationResult<
  *   claimAll.mutate({
  *     accessToken, // from useAuthenticateListing
  *     accountAddress: "0xSubAccount…",
- *     idempotencyKey, // created when the user confirmed
+ *     idempotencyKey: crypto.randomUUID(), // a new one for every confirmation
  *     expectedFee: summary.claimFeeUsdc,
  *   });
+ * }
+ *
+ * // No answer came back: repeat the same request, with its key and its account.
+ * function onSendAgain() {
+ *   if (claimAll.variables) claimAll.mutate({ ...claimAll.variables, accessToken });
  * }
  * ```
  */
@@ -98,12 +103,10 @@ export function useClaimAllProfits(parameters: UseClaimAllProfitsParameters = {}
       const isFeeChanged = isClaimFeeChangedError(error);
       if (isFeeChanged || isClaimOutcomeUnknown(error)) void invalidateClaimReads(queryClient);
       if (!isFeeChanged) return;
-      // Awaited, so the claim stays pending while the fee to confirm is read. The line above has
-      // started the summary read: join it instead of sending another.
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["getListingConfig"] }),
-        queryClient.refetchQueries({ queryKey: ["getClaimSummary"], type: "active" }, { cancelRefetch: false }),
-      ]);
+      void queryClient.invalidateQueries({ queryKey: ["getListingConfig"] });
+      // Awaited, so the claim stays pending while the fee to confirm is read. The refresh above has
+      // started that read: join it instead of sending another.
+      await queryClient.refetchQueries({ queryKey: ["getClaimSummary"], type: "active" }, { cancelRefetch: false });
     },
   }) as UseClaimAllProfitsReturnType;
 }

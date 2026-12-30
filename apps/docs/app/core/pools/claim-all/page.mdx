@@ -71,6 +71,8 @@ const { mutateAsync } = useMutation(claimAllProfitsMutationOptions(config));
 const operation = await mutateAsync({ accessToken, accountAddress, idempotencyKey, expectedFee });
 ```
 
+`retry` is `false` in these options, so a default of your query client never sends a claim twice.
+
 ## Throws
 
 - `LISTING_NOT_CONFIGURED`: a `SymmError` (`kind: "config"`) when the chain has no `listing` backend.
@@ -82,7 +84,9 @@ Several refusals share a status, so read `error_code` in `responseData`:
 | --------------------- | -------------------------------------------------------------------------------------------------- |
 | `409` / `64`          | The fee changed. Show the new one and ask again, with a new key. Nothing was claimed.              |
 | `409` / `65`          | The key was already used with another account or fee.                                              |
+| `400` / `37`          | The destination is not a sub-account of the signed-in user.                                        |
 | `429`                 | The daily limit was reached (`rateLimits.claimAllPerDay`). `retryAfterMs` holds the wait, if sent. |
+| `503` / `27`          | The service cannot check the request now. Send the same one again after `retryAfterMs`.            |
 | `404`, `405`          | The deployment does not offer Claim All.                                                           |
 
 ## isClaimFeeChangedError

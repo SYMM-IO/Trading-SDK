@@ -16,8 +16,9 @@ import { isClaimAllSettled } from "./is-claim-all-settled";
  * Build TanStack Mutation options for {@link claimAllProfits}. The mutation resolves once
  * the claim is accepted; the payout follows later.
  *
- * TanStack does not retry a mutation by default. If you turn retries on, keep the same
- * variables: a retry has to carry the same `idempotencyKey`.
+ * Never retried on its own, whatever the query client's default is: most failures here are
+ * refusals, and only the user can confirm a claim again. To repeat a request whose answer was
+ * lost, send the same variables, with the same `idempotencyKey`.
  *
  * @param config - The SDK config.
  * @returns Options to pass to `useMutation`.
@@ -31,6 +32,7 @@ import { isClaimAllSettled } from "./is-claim-all-settled";
 export function claimAllProfitsMutationOptions(config: Config) {
   return {
     mutationKey: ["claimAllProfits"] as const,
+    retry: false as const,
     mutationFn: (variables: ClaimAllProfitsParameters): Promise<ClaimAllProfitsReturnType> =>
       claimAllProfits(config, variables),
   };

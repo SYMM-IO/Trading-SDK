@@ -140,6 +140,10 @@ describe("useClaimProfit", () => {
     expect(readHistory).toHaveBeenCalledTimes(2);
   });
 
+  it("refreshes them when the request itself is refused (400): the reward may have changed", async () => {
+    expect(await settle(vi.fn().mockRejectedValue(refusal(26, 400)))).toEqual(REFRESHED);
+  });
+
   it("refreshes nothing on any other refusal", async () => {
     expect(await settle(vi.fn().mockRejectedValue(refusal(51)))).toEqual([]);
     expect(await settle(vi.fn().mockRejectedValue(refusal(25, 429)))).toEqual([]);
