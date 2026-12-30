@@ -52,6 +52,7 @@ import { useSymmioChainId } from "../provider/use-symmio-chain-id";
 import { useSymmioConfig } from "../provider/use-symmio-config";
 import { refreshTimelockInfoAfterUnavailable } from "../solvers/timelock-capability-cache";
 import { resolveWriteResult, type WriteParameters, type WriteResult } from "../transactions";
+import { useWriteMutation } from "../transactions/use-write-mutation";
 import { predicateMatch } from "../utils/predicate-match";
 
 type TimelockMutationFactory<T> = (config: Config) => {
@@ -109,7 +110,7 @@ export function useProtectedCall(
   const chainId = useSymmioChainId();
   const queryClient = useQueryClient();
   const base = executeProtectedCallMutationOptions(config);
-  return useMutation({
+  return useWriteMutation({
     mutationKey: base.mutationKey,
     retry: false,
     mutationFn: async (variables) => {
@@ -125,8 +126,8 @@ export function useProtectedCall(
         throw normalizeProtectedWriteError(error, variables.timelock);
       }
     },
-    onSuccess: (result, variables) => {
-      if (!result.receipt) return;
+    refresh: (result, variables) => {
+      if (result && !result.receipt) return;
       const inner =
         variables.target === "core"
           ? encodeTimelockedCoreCall(variables.account, variables.callData)
@@ -149,7 +150,7 @@ function useTimelockMutation<T extends { chainId?: number; innerCallData?: Hex }
   const chainId = useSymmioChainId();
   const queryClient = useQueryClient();
   const base = factory(config);
-  return useMutation({
+  return useWriteMutation({
     mutationKey: base.mutationKey,
     retry: false,
     mutationFn: async (variables: T) => {
@@ -165,8 +166,8 @@ function useTimelockMutation<T extends { chainId?: number; innerCallData?: Hex }
         throw normalizeSymmError(error);
       }
     },
-    onSuccess: (result, variables) => {
-      if (!result.receipt) return;
+    refresh: (result, variables) => {
+      if (result && !result.receipt) return;
       const scope = { configKey: config.getChainConfigKey(variables.chainId ?? chainId) };
       const account = "account" in variables ? (variables.account as `0x${string}`) : undefined;
       if (invalidate === "policy") {

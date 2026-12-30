@@ -28,7 +28,7 @@ import { GaslessBatchFunding } from "./gasless-batch-funding";
 import { GaslessCard } from "./gasless-card";
 import { GaslessFailureNote } from "./gasless-failure-note";
 import { GaslessFeePreview } from "./gasless-fee-preview";
-import { storeGaslessRequest } from "./gasless-request-storage";
+import { gaslessRequestPersistence } from "./gasless-request-storage";
 import { useSessionKeyWriteMode } from "./gasless-write-mode-store";
 
 /** The card's key into the per-card session-key store. */
@@ -94,7 +94,8 @@ function countKeySigned(calls: readonly GaslessBatchCall[], batchFrom?: Address,
 export function GaslessBatchCard() {
   const { address: wallet, isConnected } = useWalletAccount();
   const chainId = useSymmioChainId();
-  const gaslessLayerAddress = useSymmioConfig().getChainConfig(chainId).gasless?.gaslessLayerAddress;
+  const gasless = useSymmioConfig().getChainConfig(chainId).gasless;
+  const gaslessLayerAddress = gasless?.gaslessLayerAddress;
   const sessionKey = useSessionKeyWriteMode(METHOD);
 
   const [selection, setSelection] = useState<Selection>({});
@@ -104,20 +105,7 @@ export function GaslessBatchCard() {
   const account = selection.subAccount;
 
   /** Persist at acceptance so a reload mid-wait can still resume the workflow. */
-  const relay = useRelayGaslessBatch({
-    onAccepted: (accepted) => {
-      storeGaslessRequest(chainId, {
-        requestId: accepted.requestId,
-        service: "operations",
-        protocolInstance: accepted.protocolInstance ?? "",
-        operationType: accepted.operationType ?? METHOD,
-        owner: accepted.owner,
-        walletIds: accepted.walletIds.map((id) => id.toString()),
-        idempotencyKey: accepted.idempotencyKey,
-        at: Date.now(),
-      });
-    },
-  });
+  const relay = useRelayGaslessBatch(gaslessRequestPersistence(chainId, gasless?.protocolInstance, METHOD));
 
   const signers: BatchSigners = { wallet, sessionKey: sessionKey.sessionKeyAddress };
   const resolved = entries.map((entry) => resolveBatchEntry(entry, signers));

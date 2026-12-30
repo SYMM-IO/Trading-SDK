@@ -1,14 +1,13 @@
 import type { Address, Hex } from "viem";
 import type { Config } from "../../core/config";
-import { SymmApiError, SymmError } from "../../shared/errors/symm-error";
+import { SymmError } from "../../shared/errors/symm-error";
 import { getInstantLayerEip712Domain, signSignedOperation } from "../../solvers/instant-open/shared/eip712";
 import { buildSignedOperation } from "../../solvers/instant-open/shared/operations";
-import { getInstantLayerNonce } from "../../symmio-contracts/instant-layer/actions/get-instant-layer-nonce";
 import { assertGaslessGatewayCoherence } from "../assert-gateway-coherence";
 import { GASLESS_SIGNATURE_LIFETIME_SECONDS } from "../constants";
 import { findUndelegatedGaslessSelectors, getCachedGaslessAccountOwner } from "../delegation-preflight";
 import { getEffectiveInstantSelectors } from "../effective-instant-selectors";
-import { fireGaslessEvent, toGaslessRecordBody } from "../events";
+import { fireGaslessEvent } from "../events";
 import { isConfirmedGaslessFeeLimitError, isConfirmedGaslessUnavailableError } from "../fallback";
 import { isGaslessFreeQuotaExhaustedError } from "../get-gasless-fee-quote/fee-quote-errors";
 import { getGaslessFeeQuote } from "../get-gasless-fee-quote/get-gasless-fee-quote";
@@ -22,15 +21,18 @@ import {
   submitOnGaslessNonceStream,
   withGaslessNonceLock,
 } from "../nonce-lock";
+import { readInstantLayerNonce } from "../nonce-readers";
 import { relayInstantOperations } from "../relay-instant-operations/relay-instant-operations";
+import { gaslessAcceptanceError, gaslessTerminalError } from "../terminal-error";
 import { GaslessRequestStatus, type GaslessSubmitReceipt } from "../types";
 import { getGaslessUnconfirmedSubmit, isGaslessIdempotencyConflictError } from "../unconfirmed-submit";
-import { waitForGaslessRequest } from "../wait-for-gasless-request/wait-for-gasless-request";
+import { waitForGaslessWriteStatus } from "../wait-for-gasless-request/wait-for-gasless-write-status";
 import { registerGaslessWriteRequest } from "../write-request-registry";
 import type { GaslessWriteResult, ResolvedGaslessWrite } from "./types";
 
 type GaslessDispatchSubmit =
   | { receipt: GaslessSubmitReceipt; owner: Address }
+  | { earlier: GaslessSubmitReceipt }
   | Extract<GaslessWriteResult, { kind: "refused" }>;
 
 /**
@@ -73,7 +75,7 @@ export async function submitGaslessWrite(
   /** This config already saw an attempt under the same key accepted: follow that request instead of signing again. */
   if (callerOwnedKey) {
     const earlier = getGaslessPendingAcceptance(config, [streamKey], idempotencyKey);
-    if (earlier) return followGaslessWrite(config, write, earlier.requestId);
+    if (earlier) return followGaslessWrite(config, write, earlier);
   }
 
   await assertGaslessGatewayCoherence(config, chainId, gasless);
@@ -113,6 +115,12 @@ export async function submitGaslessWrite(
    * nonce is recorded on the stream and the next caller waits for it lazily.
    */
   const submitted = await withGaslessNonceLock(config, streamKey, async (): Promise<GaslessDispatchSubmit> => {
+    // A concurrent attempt may have been accepted during preflight or while this one queued.
+    if (callerOwnedKey) {
+      const earlier = getGaslessPendingAcceptance(config, [streamKey], idempotencyKey);
+      if (earlier) return { earlier };
+    }
+
     /**
      * Fresh sequential nonces, read inside the lock, immediately before signing.
      * A retry under the same caller-owned key does not wait for its own earlier
@@ -121,7 +129,7 @@ export async function submitGaslessWrite(
     const currentNonce = await readGaslessStreamNonce(
       config,
       streamKey,
-      () => getInstantLayerNonce(config, { chainId, account: resolvedSignerAccount }),
+      (block) => readInstantLayerNonce(config, { chainId, account: resolvedSignerAccount }, block),
       callerOwnedKey ? idempotencyKey : undefined,
     );
 
@@ -239,10 +247,12 @@ export async function submitGaslessWrite(
   });
 
   if ("kind" in submitted) return submitted;
+  if ("earlier" in submitted) return followGaslessWrite(config, write, submitted.earlier);
   const { receipt, owner } = submitted;
 
   fireGaslessEvent(execution.onEvent, {
     type: "accepted",
+    status: receipt.status,
     requestId: receipt.requestId,
     service: "operations",
     chainId,
@@ -253,7 +263,7 @@ export async function submitGaslessWrite(
     walletIds: receipt.walletIds,
   });
 
-  return followGaslessWrite(config, write, receipt.requestId);
+  return followGaslessWrite(config, write, receipt);
 }
 
 /**
@@ -267,26 +277,37 @@ export async function submitGaslessWrite(
 async function followGaslessWrite(
   config: Config,
   write: ResolvedGaslessWrite,
-  requestId: string,
+  receipt: GaslessSubmitReceipt,
 ): Promise<GaslessWriteResult> {
   const { chainId, gasless, options, execution } = write;
   const events = execution.onEvent;
+  const { requestId } = receipt;
+  if (receipt.status === GaslessRequestStatus.FAILED) {
+    fireGaslessEvent(events, { type: "terminal", requestId, status: receipt.status, txHash: null, chainId });
+    throw gaslessAcceptanceError(gasless.url, requestId, receipt.status);
+  }
+  const succeeded = receipt.status === GaslessRequestStatus.SUCCEEDED;
 
-  const record = await waitForGaslessRequest(config, {
-    chainId,
-    requestId,
-    until: "broadcast",
-    timeoutMs: options.broadcastTimeoutMs ?? execution.broadcastTimeoutMs,
-    queuedPollMs: execution.queuedPollMs,
-    submittedPollMs: execution.submittedPollMs,
-    signal: options.signal,
-    onUpdate: (update) => {
-      if (update.txHash)
-        fireGaslessEvent(events, { type: "broadcast", requestId: update.requestId, txHash: update.txHash, chainId });
+  // A replay can already be complete. Only look up its final hash, never a stale broadcast.
+  const record = await waitForGaslessWriteStatus(
+    config,
+    gasless.url,
+    {
+      chainId,
+      requestId,
+      until: "broadcast",
+      timeoutMs: options.broadcastTimeoutMs ?? execution.broadcastTimeoutMs,
+      queuedPollMs: execution.queuedPollMs,
+      submittedPollMs: execution.submittedPollMs,
+      signal: options.signal,
+      onUpdate: (update) => {
+        if (update.txHash && update.status !== GaslessRequestStatus.FAILED)
+          fireGaslessEvent(events, { type: "broadcast", requestId: update.requestId, txHash: update.txHash, chainId });
+      },
     },
-  });
-
-  if (record.txHash !== null) {
+    succeeded,
+  );
+  if (record.txHash !== null && record.status !== GaslessRequestStatus.FAILED) {
     /**
      * The hash the write is about to return is only the *first* broadcast — the
      * relayer replaces it on a gas bump or a stuck nonce. Registering it here is
@@ -303,7 +324,7 @@ async function followGaslessWrite(
     return { kind: "broadcast", hash: record.txHash };
   }
 
-  /** Terminal without a broadcast: rejected or failed before any transaction. */
+  /** A failed request can carry an attempt hash. Only report its terminal outcome. */
   fireGaslessEvent(events, {
     type: "terminal",
     requestId: record.requestId,
@@ -312,15 +333,7 @@ async function followGaslessWrite(
     chainId,
   });
 
-  const terminalError = new SymmApiError({
-    code: record.status === GaslessRequestStatus.REJECTED ? "GASLESS_RELAY_REJECTED" : "GASLESS_RELAY_FAILED",
-    message: `Gasless: request ${record.requestId} ended ${record.status} before any broadcast${record.errorMessage ? ` — ${record.errorMessage}` : ""}.`,
-    status: 200,
-    statusText: "OK",
-    responseData: toGaslessRecordBody(record),
-    url: gasless.url,
-    method: "GET",
-  });
+  const terminalError = gaslessTerminalError(gasless.url, record);
 
   /** A confirmed fee/quota rejection never broadcast — the one post-202 wallet fallback. */
   if (isConfirmedGaslessFeeLimitError(terminalError)) return { kind: "refused", error: terminalError, accepted: true };

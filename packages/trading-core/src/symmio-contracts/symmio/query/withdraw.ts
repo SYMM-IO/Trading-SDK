@@ -22,6 +22,7 @@ import { withdraw, type WithdrawParameters } from "../actions/withdraw";
 export function withdrawMutationOptions(config: Config) {
   return {
     mutationKey: ["withdraw"] as const,
+    retry: false as const,
     mutationFn: (variables: WithdrawParameters) => withdraw(config, variables),
   };
 }

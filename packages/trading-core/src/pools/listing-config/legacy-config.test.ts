@@ -12,6 +12,10 @@ describe("legacy config compatibility", () => {
     expect(config.recommendedInitialDepositUsdc).toBe(5000000000000000000n);
     expect(config.recommendedDepositUsdc).toBe(config.recommendedInitialDepositUsdc);
     expect(config.legacyUniversalDepositFloorUsdc).toBe(1000000000000000000n);
-    expect(config.rateLimits).toEqual({ marketConfigUpdatesPerDay: null, profitClaimsPerDay: null });
+    expect(config.rateLimits).toEqual({
+      marketConfigUpdatesPerDay: null,
+      profitClaimsPerDay: null,
+      claimAllPerDay: null,
+    });
   });
 });

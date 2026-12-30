@@ -19,6 +19,7 @@ import { allocate, type AllocateParameters } from "../actions/allocate";
 export function allocateMutationOptions(config: Config) {
   return {
     mutationKey: ["allocate"] as const,
+    retry: false as const,
     mutationFn: (variables: AllocateParameters) => allocate(config, variables),
   };
 }

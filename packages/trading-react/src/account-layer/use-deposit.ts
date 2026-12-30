@@ -8,13 +8,14 @@ import {
   getCollateralBalanceQueryKey,
   type DepositForAccountParameters,
 } from "@symmio/trading-core";
-import { useMutation, useQueryClient, type UseMutationResult } from "@tanstack/react-query";
+import { useQueryClient, type UseMutationResult } from "@tanstack/react-query";
 import { useConnection } from "wagmi";
 import { normalizeSymmError } from "../errors/normalize-symm-error";
 import type { SymmioRequestError } from "../errors/symmio-request-error";
 import { useSymmioChainId } from "../provider/use-symmio-chain-id";
 import { useSymmioConfig } from "../provider/use-symmio-config";
 import { resolveWriteResult, type WriteParameters, type WriteResult } from "../transactions";
+import { useWriteMutation } from "../transactions/use-write-mutation";
 import { predicateMatch } from "../utils";
 
 /**
@@ -51,13 +52,13 @@ export function useDeposit(parameters: UseDepositParameters = {}): UseDepositRet
 
   const base = depositForAccountMutationOptions(config);
 
-  return useMutation<DepositResult, SymmioRequestError, DepositForAccountParameters>({
-    mutationKey: base.mutationKey,
+  return useWriteMutation<DepositResult, DepositForAccountParameters>({
+    ...base,
     mutationFn: async (variables) => {
       try {
         const resolvedChainId = variables.chainId ?? chainId;
         const hash = await base.mutationFn({ ...variables, chainId: resolvedChainId });
-        return resolveWriteResult(config, hash, {
+        return await resolveWriteResult(config, hash, {
           chainId: resolvedChainId,
           waitForReceipt: parameters.waitForReceipt,
           confirmations: parameters.confirmations,
@@ -66,7 +67,7 @@ export function useDeposit(parameters: UseDepositParameters = {}): UseDepositRet
         throw normalizeSymmError(err);
       }
     },
-    onSuccess: (_result, variables) => {
+    refresh: (_result, variables) => {
       const partial = address ? { owner: address } : undefined;
       void queryClient.invalidateQueries({ predicate: predicateMatch(getCollateralAllowanceQueryKey, partial) });
       void queryClient.invalidateQueries({ predicate: predicateMatch(getCollateralBalanceQueryKey, partial) });

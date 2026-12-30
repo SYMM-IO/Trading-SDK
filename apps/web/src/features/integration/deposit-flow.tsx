@@ -60,6 +60,7 @@ export function DepositFlow({
   const deposit = useDeposit();
   const depositAndAllocate = useDepositAndAllocate();
   const activeDeposit = allocate ? depositAndAllocate : deposit;
+  const deposited = activeDeposit.isSuccess || activeDeposit.error?.code === "GASLESS_SUCCEEDED_WITHOUT_TX";
 
   // Resulting subaccount balance, per mode: a plain deposit lands in the
   // AVAILABLE balance (`balanceOf`); "allocate to margin" lands in the ALLOCATED
@@ -105,8 +106,14 @@ export function DepositFlow({
     },
     {
       label: "Deposit",
-      hint: needsApproval ? "Approval needed first" : parsed !== undefined ? "Ready to deposit" : "Enter an amount",
-      done: activeDeposit.isSuccess,
+      hint: deposited
+        ? "Deposit succeeded"
+        : needsApproval
+          ? "Approval needed first"
+          : parsed !== undefined
+            ? "Ready to deposit"
+            : "Enter an amount",
+      done: deposited,
     },
   ];
 

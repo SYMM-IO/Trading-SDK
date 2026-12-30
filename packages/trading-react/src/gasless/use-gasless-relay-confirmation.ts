@@ -4,6 +4,7 @@ import {
   confirmGaslessRequest,
   GaslessRequestStatus,
   getGaslessRequestQueryKey,
+  isGaslessRequestTerminal,
   isNewerGaslessRequest,
   type Config,
   type GaslessAcceptedRequest,
@@ -15,6 +16,7 @@ import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Address } from "viem";
 import { normalizeSymmError } from "../errors/normalize-symm-error";
+import { SymmioRequestError } from "../errors/symmio-request-error";
 import { IDLE_RELAY_PROGRESS, type GaslessRelayParameters, type GaslessRelayProgress } from "./gasless-relay-types";
 
 /**
@@ -26,6 +28,7 @@ import { IDLE_RELAY_PROGRESS, type GaslessRelayParameters, type GaslessRelayProg
  */
 export interface GaslessRelayAcceptance {
   requestId: string;
+  status: GaslessRequestStatus;
   idempotencyKey: string;
   protocolInstance: string | null;
   owner: Address;
@@ -74,8 +77,14 @@ export interface GaslessRelayConfirmationController {
   ) => Promise<GaslessConfirmedRequest | undefined>;
 }
 
-/** The wait budget ran out: the outcome is unknown, not failed. */
-const TIMEOUT_CODES: ReadonlySet<string> = new Set(["GASLESS_TERMINAL_TIMEOUT", "GASLESS_BROADCAST_TIMEOUT"]);
+/** These wait errors carry no reliable verdict on the accepted request. */
+const UNCONFIRMED_CODES: ReadonlySet<string> = new Set([
+  "GASLESS_TERMINAL_TIMEOUT",
+  "GASLESS_BROADCAST_TIMEOUT",
+  "GASLESS_STATUS_FETCH_FAILED",
+  "GASLESS_INSTANCE_MISMATCH",
+  "GASLESS_STATUS_UNKNOWN",
+]);
 
 /** The ids a relay selected, whichever shape its acceptance reports them in. */
 function acceptedWalletIds(accepted: GaslessRelayAcceptance): readonly bigint[] {
@@ -156,7 +165,7 @@ export function useGaslessRelayConfirmation(
 
   const confirm = useCallback(
     async (accepted: GaslessRelayAcceptance, options: GaslessRelayConfirmOptions) => {
-      const { chainId, service, invalidate } = options;
+      const { chainId, service = "operations", invalidate } = options;
       const { confirmation = "receipt" } = parameters;
 
       /**
@@ -166,7 +175,8 @@ export function useGaslessRelayConfirmation(
       try {
         parameters.onAccepted?.({
           requestId: accepted.requestId,
-          service: service ?? "operations",
+          status: accepted.status,
+          service,
           chainId,
           protocolInstance: accepted.protocolInstance,
           idempotencyKey: accepted.idempotencyKey,
@@ -186,27 +196,60 @@ export function useGaslessRelayConfirmation(
         publish({ ...next, idempotencyKey: accepted.idempotencyKey, degraded, issue });
       };
 
-      publishPhase({
-        phase: "queued",
-        requestId: accepted.requestId,
-        status: GaslessRequestStatus.QUEUED,
-      });
-      if (confirmation === "none") return undefined;
-
       /** A second submit supersedes the first: stop watching the old one. */
       abortRef.current?.abort();
+      abortRef.current = undefined;
+      const replaySucceeded = accepted.status === GaslessRequestStatus.SUCCEEDED;
+      const requestKey = getGaslessRequestQueryKey({
+        chainId,
+        requestId: accepted.requestId,
+        service,
+        configKey: config.getChainConfigKey(chainId),
+      });
+      // A status-only verdict settles a pending record. Only a full read can supply the final hash.
+      const reconcileStatus = (status: GaslessRequestStatus.SUCCEEDED | GaslessRequestStatus.FAILED) => {
+        queryClient.setQueryData<GaslessRequest>(requestKey, (previous) => {
+          if (!previous || previous.status === GaslessRequestStatus.SUCCEEDED) return previous;
+          if (status === GaslessRequestStatus.FAILED && isGaslessRequestTerminal(previous.status)) return previous;
+          return {
+            ...previous,
+            status,
+            txHash: null,
+            errorCode: null,
+            errorMessage: null,
+          };
+        });
+      };
+      if (accepted.status === GaslessRequestStatus.SUCCEEDED || accepted.status === GaslessRequestStatus.FAILED) {
+        reconcileStatus(accepted.status);
+      }
+      publishPhase({
+        phase: relayPhase(accepted.status),
+        requestId: accepted.requestId,
+        status: accepted.status,
+      });
+      if (confirmation === "none") return undefined;
+      if (accepted.status === GaslessRequestStatus.FAILED) {
+        throw new SymmioRequestError({
+          kind: "api",
+          code: "GASLESS_RELAY_FAILED",
+          message: `Gasless: request ${accepted.requestId} failed.`,
+          responseData: { request_id: accepted.requestId, status: accepted.status, tx_hash: null },
+        });
+      }
+
       const controller = new AbortController();
       abortRef.current = controller;
 
-      let sawSuccess = false;
-      let lastStatus: GaslessRequestStatus | undefined;
+      let sawSuccess = replaySucceeded;
+      let lastStatus: GaslessRequestStatus = accepted.status;
       let lastTxHash: GaslessRequest["txHash"] = null;
-      const configKey = config.getChainConfigKey(chainId);
 
       /** A superseded or aborted wait must not paint over the live one. */
       const isCurrent = () => abortRef.current === controller;
 
       const onUpdate = (request: GaslessRequest) => {
+        if (sawSuccess && request.status !== GaslessRequestStatus.SUCCEEDED) return;
         if (request.status === GaslessRequestStatus.SUCCEEDED) sawSuccess = true;
         lastStatus = request.status;
         lastTxHash = request.txHash;
@@ -219,13 +262,15 @@ export function useGaslessRelayConfirmation(
          * but only when it is genuinely newer, or a slow `queued` response
          * would repaint a finished workflow as pending.
          */
-        queryClient.setQueryData<GaslessRequest>(
-          getGaslessRequestQueryKey({ chainId, requestId: accepted.requestId, service, configKey }),
-          (previous) => (isNewerGaslessRequest(previous, request) ? request : previous),
+        queryClient.setQueryData<GaslessRequest>(requestKey, (previous) =>
+          isNewerGaslessRequest(previous, request) ? request : previous,
         );
         if (isCurrent()) {
           publishPhase({
-            phase: request.status === GaslessRequestStatus.SUBMITTED ? "submitted" : "queued",
+            phase:
+              sawSuccess && request.txHash && confirmation === "receipt"
+                ? "awaiting-receipt"
+                : relayPhase(request.status),
             requestId: request.requestId,
             status: request.status,
             txHash: request.txHash ?? undefined,
@@ -238,10 +283,11 @@ export function useGaslessRelayConfirmation(
         const confirmed = await confirmGaslessRequest(config, {
           chainId,
           requestId: accepted.requestId,
-          service: service ?? "operations",
+          service,
           until: confirmation,
           receiptConfirmations: parameters.receiptConfirmations,
-          timeoutMs: parameters.timeoutMs,
+          timeoutMs: replaySucceeded ? 0 : parameters.timeoutMs,
+          ...(replaySucceeded ? { transport: "poll" as const } : {}),
           receiptTimeoutMs: parameters.receiptTimeoutMs,
           signal: controller.signal,
           onTransportIssue: (error) => {
@@ -249,25 +295,17 @@ export function useGaslessRelayConfirmation(
             issue = normalizeSymmError(error);
             if (isCurrent()) {
               publishPhase({
-                phase: lastStatus === GaslessRequestStatus.SUBMITTED ? "submitted" : "queued",
+                phase: relayPhase(lastStatus),
                 requestId: accepted.requestId,
                 status: lastStatus,
                 txHash: lastTxHash ?? undefined,
               });
             }
           },
-          onUpdate: (request) => {
-            onUpdate(request);
-            if (request.status === GaslessRequestStatus.SUCCEEDED && confirmation === "receipt" && isCurrent()) {
-              publishPhase({
-                phase: "awaiting-receipt",
-                requestId: request.requestId,
-                status: request.status,
-                txHash: request.txHash ?? undefined,
-              });
-            }
-          },
+          onUpdate,
         });
+        // A recovered confirmation may resolve without publishing progress.
+        sawSuccess = true;
         if (isCurrent()) {
           publishPhase({
             phase: "confirmed",
@@ -278,22 +316,50 @@ export function useGaslessRelayConfirmation(
         }
         return confirmed;
       } catch (err) {
+        const code = readErrorCode(err);
+        const status = progressStatus(err, accepted.requestId, service);
+        const hashlessSuccess = code === "GASLESS_SUCCEEDED_WITHOUT_TX" && status === GaslessRequestStatus.SUCCEEDED;
+        if (hashlessSuccess && !sawSuccess) {
+          sawSuccess = true;
+          lastTxHash = null;
+          reconcileStatus(status);
+        }
+        if (sawSuccess && !lastTxHash) {
+          if (isCurrent()) {
+            publishPhase({ phase: "confirmed", requestId: accepted.requestId, status: GaslessRequestStatus.SUCCEEDED });
+          }
+          if (hashlessSuccess) throw err;
+          throw new SymmioRequestError({
+            kind: "api",
+            code: "GASLESS_SUCCEEDED_WITHOUT_TX",
+            message: `Gasless: request ${accepted.requestId} succeeded. Retrieve its transaction hash by request ID. Do not submit the action again.`,
+            responseData: { request_id: accepted.requestId, status: GaslessRequestStatus.SUCCEEDED, tx_hash: null },
+            cause: err,
+          });
+        }
+        const failure =
+          code === "GASLESS_SUCCEEDED_WITHOUT_TX"
+            ? new SymmioRequestError({
+                kind: "api",
+                code: "GASLESS_STATUS_FETCH_FAILED",
+                message: `Gasless: could not verify the status of request ${accepted.requestId}. Check the original request again.`,
+                cause: err,
+              })
+            : err;
         if (isCurrent()) {
           /**
-           * A budget that ran out is not a verdict: the relay is still running
-           * and its id is still good. The mutation rejects either way — it has
-           * no result to report — but the phase must not tell the user their
-           * action failed, which is what makes them submit it a second time.
+           * A timeout or an unreadable status leaves the last known state in place.
+           * Keep watching the same request ID so the UI can recover without a second submit.
            */
-          const phase = TIMEOUT_CODES.has(readErrorCode(err)) ? "unconfirmed" : "error";
+          const phase = UNCONFIRMED_CODES.has(readErrorCode(failure)) ? "unconfirmed" : "error";
           publishPhase({
             phase,
             requestId: accepted.requestId,
-            status: progressStatus(err) ?? (phase === "unconfirmed" ? lastStatus : undefined),
+            status: phase === "unconfirmed" ? lastStatus : status,
             txHash: lastTxHash ?? undefined,
           });
         }
-        throw err;
+        throw failure;
       } finally {
         /**
          * Gated on the observed terminal, not on how the wait ended: an abort
@@ -309,6 +375,19 @@ export function useGaslessRelayConfirmation(
   return { progress, reset, submit, confirm };
 }
 
+function relayPhase(status: GaslessRequestStatus): GaslessRelayProgress["phase"] {
+  switch (status) {
+    case GaslessRequestStatus.SUCCEEDED:
+      return "confirmed";
+    case GaslessRequestStatus.SUBMITTED:
+      return "submitted";
+    case GaslessRequestStatus.QUEUED:
+      return "queued";
+    default:
+      return "error";
+  }
+}
+
 /** The SDK error code an error carries, read structurally across the error layers. */
 function readErrorCode(err: unknown): string {
   const code = (err as { code?: unknown } | undefined)?.code;
@@ -316,8 +395,10 @@ function readErrorCode(err: unknown): string {
 }
 
 /** Best-effort status for the error phase; absent when the failure was transport-level. */
-function progressStatus(err: unknown): GaslessRequestStatus | undefined {
-  const data = (err as { responseData?: { status?: unknown } } | undefined)?.responseData;
+function progressStatus(err: unknown, requestId: string, service: GaslessService): GaslessRequestStatus | undefined {
+  const data = (err as { responseData?: { status?: unknown; request_id?: unknown; service?: unknown } } | undefined)
+    ?.responseData;
+  if (data?.request_id !== requestId || (data.service !== undefined && data.service !== service)) return undefined;
   const status = data?.status;
   return typeof status === "string" && (Object.values(GaslessRequestStatus) as string[]).includes(status)
     ? (status as GaslessRequestStatus)

@@ -1,6 +1,8 @@
 import type { Config } from "../../core/config";
+import { SymmError } from "../../shared/errors/symm-error";
 import type { ChainIdParameter, Compute } from "../../shared/types/properties";
 import { gaslessGet, resolveGaslessHttp } from "../http";
+import { reconcileGaslessRequest } from "../request-outcomes";
 import { acquireGaslessStatusRead } from "../status-read-limiter";
 import type { GaslessRequest, GaslessService } from "../types";
 import type { GaslessWireRequestRecord } from "../wire-types";
@@ -36,7 +38,7 @@ export type GetGaslessRequestReturnType = GaslessRequest;
  * Fetch one stored GaslessQ relayer request.
  *
  * Fire-and-forget model: a submit returns `202` immediately and this record is
- * the only source of truth afterwards. Poll it until
+ * supplies the final hash. A successful replay can already establish success. Poll until
  * `isGaslessRequestTerminal(status)` — via the query factory's
  * `query.refetchInterval` in React, or {@link waitForGaslessRequest} in plain
  * code. `submitted` is **not** success; only `succeeded` is.
@@ -46,6 +48,8 @@ export type GetGaslessRequestReturnType = GaslessRequest;
  * @returns The normalized request record.
  * @throws {SymmError} `GASLESS_NOT_CONFIGURED` / `GASLESS_UNSUPPORTED_CONTRACTS_VERSION`
  *   when the chain has no usable gasless service.
+ * @throws {SymmApiError} `GASLESS_SUCCEEDED_WITHOUT_TX` when a stale read conflicts with a successful POST.
+ * @throws {SymmError} `GASLESS_STATUS_FETCH_FAILED` when the service or request ID does not match.
  * @throws {SymmApiError} `GASLESS_STATUS_FETCH_FAILED` on HTTP failure —
  *   including `404` while the record is not yet readable right after a `202`
  *   (the accept-vs-record race; retry briefly before treating it as unknown).
@@ -72,5 +76,13 @@ export async function getGaslessRequest(
     "GASLESS_STATUS_FETCH_FAILED",
     { signal },
   );
-  return toGaslessRequest(raw);
+  const record = toGaslessRequest(raw);
+  if (!record.requestId || record.requestId !== requestId || record.service !== service) {
+    throw new SymmError(
+      "api",
+      "GASLESS_STATUS_FETCH_FAILED",
+      `Gasless: the response did not match ${service} request ${requestId}. Check the original request again.`,
+    );
+  }
+  return reconcileGaslessRequest(config, context.chainId, record, context.baseURL);
 }

@@ -75,6 +75,7 @@ export function getForceCloseParamsQueryOptions(
 export function forceCloseAutoMutationOptions(config: Config) {
   return {
     mutationKey: ["forceCloseAuto"] as const,
+    retry: false as const,
     mutationFn: (variables: ForceCloseAutoParameters) => forceCloseAuto(config, variables),
   };
 }
@@ -91,6 +92,7 @@ export function forceCloseAutoMutationOptions(config: Config) {
 export function forceClosePositionMutationOptions(config: Config) {
   return {
     mutationKey: ["forceClosePosition"] as const,
+    retry: false as const,
     mutationFn: (variables: ForceClosePositionParameters) => forceClosePosition(config, variables),
   };
 }

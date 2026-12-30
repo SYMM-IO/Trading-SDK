@@ -5,6 +5,7 @@ import { useGaslessWriteOption } from "@/features/gasless/gasless-write-mode-sto
 import { AmountField } from "@/features/integration/amount-field";
 import { parseAmount } from "@/features/integration/parse-amount";
 import {
+  SymmioRequestError,
   useAddMargin,
   useAllocate,
   useDeallocate,
@@ -44,7 +45,7 @@ export function TimelockAccountActions({
 }: Props) {
   const [amount, setAmount] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<{ message: string; code?: string }>();
   const [hash, setHash] = useState<string>();
   const alive = useRef(true);
   useEffect(() => {
@@ -119,7 +120,10 @@ export function TimelockAccountActions({
       const transactionHash = recoveryTransactionHash(failure);
       if (transactionHash && savedApproval)
         saveRecovery(JSON.stringify({ approval: JSON.parse(savedApproval), transactionHash }, null, 2));
-      setError(failure instanceof Error ? failure.message : String(failure));
+      setError({
+        message: failure instanceof Error ? failure.message : String(failure),
+        code: failure instanceof SymmioRequestError ? failure.code : undefined,
+      });
     } finally {
       setBusy(false);
       onBusyChange(false);
@@ -151,7 +155,7 @@ export function TimelockAccountActions({
       <Button disabled={!canSubmit} onClick={() => void submit()}>
         {busy ? "Waiting for approval and confirmation…" : "Request approval and execute"}
       </Button>
-      {error ? <ResultError message={error} /> : null}
+      {error ? <ResultError message={error.message} code={error.code} /> : null}
       {hash ? <ResultSuccess>Transaction: {hash}</ResultSuccess> : null}
     </section>
   );

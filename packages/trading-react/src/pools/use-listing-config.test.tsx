@@ -17,7 +17,7 @@ const CONFIG: GetListingConfigReturnType = {
   minimumInitialDepositUsdc: 1000000000000000000000n,
   listingFeeUsdc: 100000000000000000000n,
   supportedDepositChains: [{ chainId: ListingDepositChainId.HYPER_EVM, chainName: "HyperEVM" }],
-  rateLimits: { marketConfigUpdatesPerDay: 5, profitClaimsPerDay: 3 },
+  rateLimits: { marketConfigUpdatesPerDay: 5, profitClaimsPerDay: 3, claimAllPerDay: null },
   protocolRewardSharePercent: 10,
 };
 

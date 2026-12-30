@@ -18,6 +18,7 @@ import { forceCancelCloseRequest, type ForceCancelCloseRequestParameters } from 
 export function forceCancelCloseRequestMutationOptions(config: Config) {
   return {
     mutationKey: ["forceCancelCloseRequest"] as const,
+    retry: false as const,
     mutationFn: (variables: ForceCancelCloseRequestParameters) => forceCancelCloseRequest(config, variables),
   };
 }

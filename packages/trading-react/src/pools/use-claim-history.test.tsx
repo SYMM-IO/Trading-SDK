@@ -1,4 +1,4 @@
-import type { GetClaimHistoryReturnType } from "@symmio/trading-core";
+import { PoolClaimStatus, type GetClaimHistoryReturnType } from "@symmio/trading-core";
 import { waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMockSymmioConfig, renderHookWithProviders } from "../test/test-utils";
@@ -20,7 +20,10 @@ const PAGE: GetClaimHistoryReturnType = {
     {
       claimRequestId: "claim-1",
       accountAddress: "0xSubAccount",
+      status: PoolClaimStatus.COMPLETED,
       amount: 37699391270769714n,
+      fee: null,
+      netAmount: null,
       transactionHash: "0xabc",
       time: 1_700_000_000,
     },

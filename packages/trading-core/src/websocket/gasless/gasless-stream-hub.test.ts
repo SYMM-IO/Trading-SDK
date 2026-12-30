@@ -1,7 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SymmioSupportedChainId } from "../../core/chains";
 import { createConfig, type Config } from "../../core/config";
+import { reconcileGaslessRequest, rememberGaslessAcceptance } from "../../gasless/request-outcomes";
 import { TEST_GASLESS, TEST_GASLESS_TX_HASH } from "../../gasless/test/config";
+import { operationRequestFixture } from "../../gasless/test/records";
+import { GaslessRequestStatus } from "../../gasless/types";
+import { waitForGaslessRequest } from "../../gasless/wait-for-gasless-request/wait-for-gasless-request";
 import { createFakeWebSocket, type FakeWebSocketController } from "../../shared/test/fake-web-socket";
 import { GASLESS_STREAM_BOUNDED_ATTEMPTS } from "./close-code-policy";
 import {
@@ -11,6 +15,10 @@ import {
 } from "./gasless-stream-hub";
 import type { GaslessStreamEndpoint } from "./resolve-gasless-stream-url";
 import type { GaslessRequestStreamUpdate, GaslessStreamStatus } from "./types";
+import { watchGaslessRequest } from "./watch-gasless-request";
+
+const getGaslessRequest = vi.hoisted(() => vi.fn());
+vi.mock("../../gasless/get-gasless-request/get-gasless-request", () => ({ getGaslessRequest }));
 
 const INSTANCE = TEST_GASLESS.protocolInstance as string;
 const ENDPOINT: GaslessStreamEndpoint = {
@@ -49,14 +57,14 @@ function readyFrame(instance = INSTANCE, maxSubscriptions = 50): unknown {
   return { type: "ready", protocol_instance: instance, max_subscriptions: maxSubscriptions };
 }
 
-function snapshotFrame(requestId: string, status = "submitted"): unknown {
+function snapshotFrame(requestId: string, status = "submitted", recordId = requestId): unknown {
   return {
     type: "snapshot",
     protocol_instance: INSTANCE,
     subscription: { request_id: requestId },
     data: {
       request: {
-        id: requestId,
+        id: recordId,
         user_address: TEST_GASLESS.gaslessLayerAddress,
         operation_type: "gaslessqWalletExecute",
         status,
@@ -80,6 +88,7 @@ function flushCommands(): void {
 
 beforeEach(() => {
   vi.useFakeTimers();
+  getGaslessRequest.mockReset();
   sockets = createFakeWebSocket();
   config = createConfig({
     getClient: () => undefined as never,
@@ -107,6 +116,111 @@ function subscribe(requestId: string, listener: GaslessStreamListener): () => vo
 }
 
 describe("gasless stream hub", () => {
+  it("keeps watching when the snapshot contains another request's terminal record", () => {
+    const watcher = recorder();
+    const stop = watchGaslessRequest(config, { chainId: ENDPOINT.chainId, requestId: REQUEST_ID, ...watcher.listener });
+    const socket = sockets.last();
+    socket.simulateOpen();
+    socket.simulateMessage(readyFrame());
+    flushCommands();
+    socket.simulateMessage(snapshotFrame(REQUEST_ID, "failed", OTHER_REQUEST_ID));
+    expect(watcher.updates).toHaveLength(0);
+    expect(watcher.errors).toContain("GASLESS_STATUS_FETCH_FAILED");
+    expect(watcher.statuses).not.toContain("live");
+    expect(watcher.statuses.at(-1)).toBe("degraded");
+    socket.simulateMessage(snapshotFrame(REQUEST_ID, "succeeded"));
+    expect(watcher.statuses.at(-1)).toBe("live");
+    expect(watcher.updates[0]?.request).toMatchObject({ requestId: REQUEST_ID, status: "succeeded" });
+    stop();
+  });
+
+  it("falls back to HTTP immediately when the snapshot belongs to another service", async () => {
+    const record = operationRequestFixture({ requestId: REQUEST_ID, status: GaslessRequestStatus.SUCCEEDED });
+    getGaslessRequest.mockResolvedValue(record);
+    const result = waitForGaslessRequest(config, { chainId: ENDPOINT.chainId, requestId: REQUEST_ID });
+    const socket = sockets.last();
+    socket.simulateOpen();
+    socket.simulateMessage(readyFrame());
+    flushCommands();
+    socket.simulateMessage({
+      type: "snapshot",
+      protocol_instance: INSTANCE,
+      subscription: { request_id: REQUEST_ID },
+      data: {
+        request: { request_id: REQUEST_ID, deposit_address: TEST_GASLESS.gaslessLayerAddress, status: "failed" },
+      },
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getGaslessRequest).toHaveBeenCalledTimes(1);
+    await expect(result).resolves.toEqual(record);
+  });
+
+  it("keeps polling only the affected selector and never replays a mismatched update", async () => {
+    const first = recorder();
+    const second = recorder();
+    subscribe(REQUEST_ID, first.listener);
+    subscribe(OTHER_REQUEST_ID, second.listener);
+    const socket = sockets.last();
+    socket.simulateOpen();
+    socket.simulateMessage(readyFrame());
+    flushCommands();
+    socket.simulateMessage(snapshotFrame(REQUEST_ID, "failed", OTHER_REQUEST_ID));
+    flushCommands();
+    socket.simulateMessage(snapshotFrame(OTHER_REQUEST_ID));
+    expect(second.statuses.at(-1)).toBe("live");
+    expect(first.statuses.at(-1)).toBe("degraded");
+    const late = recorder();
+    subscribe(REQUEST_ID, late.listener);
+    await Promise.resolve();
+    expect(late.updates).toHaveLength(0);
+    expect(late.statuses.at(-1)).toBe("degraded");
+    socket.simulateMessage(snapshotFrame(REQUEST_ID));
+    expect(first.statuses.at(-1)).toBe("live");
+    expect(late.updates[0]?.request?.requestId).toBe(REQUEST_ID);
+  });
+
+  it("keeps a successful acceptance on HTTP until the stream can supply its final record", () => {
+    rememberGaslessAcceptance(config, ENDPOINT.chainId, "operations", {
+      requestId: REQUEST_ID,
+      status: GaslessRequestStatus.SUCCEEDED,
+    });
+    const watcher = recorder();
+    const stop = watchGaslessRequest(config, { chainId: ENDPOINT.chainId, requestId: REQUEST_ID, ...watcher.listener });
+    const socket = sockets.last();
+    socket.simulateOpen();
+    socket.simulateMessage(readyFrame());
+    flushCommands();
+    socket.simulateMessage(snapshotFrame(REQUEST_ID, "failed"));
+    expect(watcher.updates).toHaveLength(0);
+    expect(watcher.errors).toContain("GASLESS_SUCCEEDED_WITHOUT_TX");
+    expect(watcher.statuses).not.toContain("live");
+    expect(watcher.statuses.at(-1)).toBe("degraded");
+    socket.simulateMessage(snapshotFrame(REQUEST_ID, "succeeded"));
+    expect(watcher.statuses.at(-1)).toBe("live");
+    expect(watcher.updates[0]?.request).toMatchObject({ status: "succeeded", txHash: TEST_GASLESS_TX_HASH });
+    stop();
+  });
+
+  it("delivers the known successful record when a stale snapshot still reports a broadcast", () => {
+    const success = operationRequestFixture({
+      requestId: REQUEST_ID,
+      status: GaslessRequestStatus.SUCCEEDED,
+      txHash: TEST_GASLESS_TX_HASH,
+    });
+    reconcileGaslessRequest(config, ENDPOINT.chainId, success, TEST_GASLESS.url);
+    const watcher = recorder();
+    const stop = watchGaslessRequest(config, { chainId: ENDPOINT.chainId, requestId: REQUEST_ID, ...watcher.listener });
+    const socket = sockets.last();
+    socket.simulateOpen();
+    socket.simulateMessage(readyFrame());
+    flushCommands();
+    socket.simulateMessage(snapshotFrame(REQUEST_ID));
+    expect(watcher.updates[0]?.request).toEqual(success);
+    flushCommands();
+    expect(socket.sent.at(-1)).toContain("unsubscribe");
+    stop();
+  });
+
   it("waits for ready before sending any command", () => {
     const watcher = recorder();
     subscribe(REQUEST_ID, watcher.listener);

@@ -20,6 +20,7 @@ import { removeMargin, type RemoveMarginParameters } from "../actions/remove-mar
 export function removeMarginMutationOptions(config: Config) {
   return {
     mutationKey: ["removeMargin"] as const,
+    retry: false as const,
     mutationFn: (variables: RemoveMarginParameters) => removeMargin(config, variables),
   };
 }

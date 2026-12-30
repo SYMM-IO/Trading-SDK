@@ -20,6 +20,7 @@ import {
 export function resubmitGaslessRequestMutationOptions(config: Config) {
   return {
     mutationKey: ["resubmitGaslessRequest"] as const,
+    retry: false as const,
     mutationFn: (variables: ResubmitGaslessRequestParameters): Promise<ResubmitGaslessRequestReturnType> =>
       resubmitGaslessRequest(config, variables),
   };

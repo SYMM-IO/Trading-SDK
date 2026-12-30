@@ -1,11 +1,12 @@
 "use client";
 
 import { grantDelegationsMutationOptions, type GrantDelegationsParameters } from "@symmio/trading-core";
-import { useMutation, useQueryClient, type UseMutationResult } from "@tanstack/react-query";
+import { useQueryClient, type UseMutationResult } from "@tanstack/react-query";
 import { normalizeSymmError } from "../errors/normalize-symm-error";
 import type { SymmioRequestError } from "../errors/symmio-request-error";
 import { useSymmioConfig } from "../provider/use-symmio-config";
 import { resolveWriteResult, type WriteParameters, type WriteResult } from "../transactions";
+import { useWriteMutation } from "../transactions/use-write-mutation";
 import { invalidateDelegationGrant } from "./invalidate-delegation-grant";
 
 /**
@@ -59,8 +60,8 @@ export function useGrantDelegations(parameters: UseGrantDelegationsParameters = 
 
   const base = grantDelegationsMutationOptions(config);
 
-  return useMutation<GrantDelegationsResult, SymmioRequestError, GrantDelegationsParameters>({
-    mutationKey: base.mutationKey,
+  return useWriteMutation<GrantDelegationsResult, GrantDelegationsParameters>({
+    ...base,
     mutationFn: async (variables) => {
       try {
         const hash = await base.mutationFn(variables);
@@ -73,7 +74,7 @@ export function useGrantDelegations(parameters: UseGrantDelegationsParameters = 
         throw normalizeSymmError(err);
       }
     },
-    onSuccess: (_data, variables) => {
+    refresh: (_data, variables) => {
       invalidateDelegationGrant(queryClient, {
         /** The chain the write went to: the action defaults an omitted `chainId` to the config's. */
         configKey: config.getChainConfigKey(variables.chainId ?? config.defaultChainId),

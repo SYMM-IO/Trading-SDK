@@ -54,7 +54,8 @@ describe("getListingConfig", () => {
       minimumInitialDepositUsdc: 450000000000000000000n,
       listingFeeUsdc: 25000000000000000000n,
       supportedDepositChains: [{ chainId: ListingDepositChainId.HYPER_EVM, chainName: "HyperEVM" }],
-      rateLimits: { marketConfigUpdatesPerDay: 5, profitClaimsPerDay: 3 },
+      claimFeeUsdc: null,
+      rateLimits: { marketConfigUpdatesPerDay: 5, profitClaimsPerDay: 3, claimAllPerDay: null },
       protocolRewardSharePercent: 20,
     });
   });

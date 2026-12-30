@@ -1,4 +1,4 @@
-import type { Address, Hash } from "viem";
+import { isHex, type Address, type Hash } from "viem";
 import { SymmError } from "../../shared/errors/symm-error";
 import {
   GaslessRequestStatus,
@@ -11,6 +11,11 @@ import { toGaslessOptionalAmount } from "../wire-parse";
 import type { GaslessWireDepositRecord, GaslessWireOperationRecord, GaslessWireRequestRecord } from "../wire-types";
 
 const STATUS_VALUES = new Set<string>(Object.values(GaslessRequestStatus));
+
+/** A malformed hash cannot identify a broadcast or prevent a later read supplying the final hash. */
+function toTransactionHash(value: unknown): Hash | null {
+  return isHex(value) && value.length === 66 ? value : null;
+}
 
 /**
  * Parse a wire status string into {@link GaslessRequestStatus}.
@@ -58,7 +63,7 @@ function toGaslessOperationRequest(raw: GaslessWireOperationRecord): GaslessOper
     service: "operations",
     requestId: raw.id,
     status: toGaslessRequestStatus(raw.status),
-    txHash: (raw.tx_hash as Hash | undefined) ?? null,
+    txHash: toTransactionHash(raw.tx_hash),
     errorCode: raw.error_code ?? null,
     errorMessage: raw.error_message ?? null,
     idempotencyKey: raw.idempotency_key ?? null,
@@ -83,7 +88,7 @@ function toGaslessDepositRequest(raw: GaslessWireDepositRecord): GaslessDepositR
     service: "deposits",
     requestId: raw.request_id,
     status: toGaslessRequestStatus(raw.status),
-    txHash: (raw.tx_hash as Hash | undefined) ?? null,
+    txHash: toTransactionHash(raw.tx_hash),
     errorCode: raw.error_code ?? null,
     errorMessage: raw.error_message ?? null,
     idempotencyKey: raw.idempotency_key ?? null,

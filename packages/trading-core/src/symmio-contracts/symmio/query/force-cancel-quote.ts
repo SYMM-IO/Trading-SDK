@@ -18,6 +18,7 @@ import { forceCancelQuote, type ForceCancelQuoteParameters } from "../actions/fo
 export function forceCancelQuoteMutationOptions(config: Config) {
   return {
     mutationKey: ["forceCancelQuote"] as const,
+    retry: false as const,
     mutationFn: (variables: ForceCancelQuoteParameters) => forceCancelQuote(config, variables),
   };
 }

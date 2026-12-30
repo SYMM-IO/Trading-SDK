@@ -38,6 +38,16 @@ export function ResultError({
   code?: string | number;
   timelockAccount?: string;
 }) {
+  if (code === "GASLESS_SUCCEEDED_WITHOUT_TX") {
+    return (
+      <ResultSuccess testId={testId}>
+        <span className="break-all">{message}</span>
+        <Link className="underline" href="/gasless#gasless-request">
+          Check request status
+        </Link>
+      </ResultSuccess>
+    );
+  }
   const policyError = code === 3711 || code === "3711" || code === "INSTANT_OPEN_TIMELOCK_POLICY_REQUIRED";
   const timelockError =
     policyError ||

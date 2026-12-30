@@ -4,9 +4,9 @@ import { Callout } from "nextra/components";
 
 React bindings over the [Pools slice](../../core/pools) — the lowcap **listing backend** that owns the permissionless-listing catalog. There is no contract behind these hooks and no chain state to invalidate: Pools is a REST service configured at chain level, and a solver opts into it.
 
-Twenty-seven hooks. `useSupportsListingService` says whether the feature exists on the connected target; `useListingConfig` reads the public client config that drives a create-pool form; `useListingMarkets` reads a page of the public catalog; `useAuthenticateListing` signs the user in (SIWE) and returns their access token; `useUserListingMarkets` reads **Your Pools** — the authed, per-wallet view of the catalog — using that token; `useUserProfit` reads the authed, per-pool **LP position** for one token; `useDepositAddress` reads (or creates) the authed **deposit wallet** for one market; `useTokenPrice` reads the authed, pre-listing **price estimate** for a token by chain name and address; `useWeeklyListingLimit` reads the protocol's remaining weekly listings (public); `useListMarket` lists a new token as a pool, or relists a delisted one, with that token; `useWithdrawLp` queues a withdrawal of a wallet's LP shares from a pool; `useCancelWithdraw` cancels a pending withdrawal before it settles; `useClaimProfit` claims a pool's accrued LP rewards as USDC to a sub-account; `useClaimHistory` reads the authed, per-user list of past claims; `useUserTransactions` reads the authed, per-user list of pool deposits and withdrawals across every pool; `useListingStatus` reads where a market sits in the listing pipeline (public); `useListingMarketConfig` reads the signed-in user's own max-leverage and buyback **opinion** for one pool alongside the pool values in force; `useUpdateListingMarketConfig` submits one; and `useListingMarketConfigProjection` estimates where the pool lands before that write. Four more fill a pool's detail tables — `useListingMarketDetail`, `usePoolQuotes`, `usePoolTradeHistory` and `usePoolTransactions`, covered under [the detail tables](#the-detail-tables); `usePoolTransactions` also reads every pool's activity at once, so it has [its own section](#usepooltransactions) — and four read its rewards over time, covered under [rewards](#rewards-over-time).
+Thirty-one hooks. `useSupportsListingService` says whether the feature exists on the connected target; `useListingConfig` reads the public client config that drives a create-pool form; `useListingMarkets` reads a page of the public catalog; `useAuthenticateListing` signs the user in (SIWE) and returns their access token; `useUserListingMarkets` reads **Your Pools** — the authed, per-wallet view of the catalog — using that token; `useUserProfit` reads the authed, per-pool **LP position** for one token; `useDepositAddress` reads (or creates) the authed **deposit wallet** for one market; `useTokenPrice` reads the authed, pre-listing **price estimate** for a token by chain name and address; `useWeeklyListingLimit` reads the protocol's remaining weekly listings (public); `useListMarket` lists a new token as a pool, or relists a delisted one, with that token; `useWithdrawLp` queues a withdrawal of a wallet's LP shares from a pool; `useCancelWithdraw` cancels a pending withdrawal before it settles; `useClaimProfit` claims one pool's accrued LP rewards as USDC to a sub-account, and `usePoolClaim` follows that claim until it is paid; `useClaimSummary` reads what the user can claim across every pool, `useClaimAllProfits` claims all of it with one payout, and `useClaimAllOperation` follows the result; `useClaimHistory` reads the authed, per-user list of claims; `useUserTransactions` reads the authed, per-user list of pool deposits and withdrawals across every pool; `useListingStatus` reads where a market sits in the listing pipeline (public); `useListingMarketConfig` reads the signed-in user's own max-leverage and buyback **opinion** for one pool alongside the pool values in force; `useUpdateListingMarketConfig` submits one; and `useListingMarketConfigProjection` estimates where the pool lands before that write. Four more fill a pool's detail tables — `useListingMarketDetail`, `usePoolQuotes`, `usePoolTradeHistory` and `usePoolTransactions`, covered under [the detail tables](#the-detail-tables); `usePoolTransactions` also reads every pool's activity at once, so it has [its own section](#usepooltransactions) — and four read its rewards over time, covered under [rewards](#rewards-over-time).
 
-Twenty-one of them are reads. `useAuthenticateListing`, `useListMarket`, `useWithdrawLp`, `useCancelWithdraw`, `useClaimProfit` and `useUpdateListingMarketConfig` are **mutations** — the first prompts a wallet signature, the other five submit authed writes (a listing or relist, an LP withdrawal, a withdrawal cancel, a rewards claim, and a pool-configuration opinion).
+Twenty-four of them are reads. `useAuthenticateListing`, `useListMarket`, `useWithdrawLp`, `useCancelWithdraw`, `useClaimProfit`, `useClaimAllProfits` and `useUpdateListingMarketConfig` are **mutations** — the first prompts a wallet signature, the other six submit authed writes (a listing or relist, an LP withdrawal, a withdrawal cancel, a rewards claim for one pool or for all, and a pool-configuration opinion).
 
 ## Import
 
@@ -14,8 +14,11 @@ Twenty-one of them are reads. `useAuthenticateListing`, `useListMarket`, `useWit
 import {
   useAuthenticateListing,
   useCancelWithdraw,
+  useClaimAllOperation,
+  useClaimAllProfits,
   useClaimHistory,
   useClaimProfit,
+  useClaimSummary,
   useDepositAddress,
   useListMarket,
   useListingConfig,
@@ -24,6 +27,7 @@ import {
   useListingMarketDetail,
   useListingMarkets,
   useListingStatus,
+  usePoolClaim,
   usePoolQuotes,
   usePoolRewardChart,
   usePoolTotalReward,
@@ -139,15 +143,16 @@ Every field is optional. The hook takes the core query options plus `config`.
 
 `UseQueryResult<ListingConfig, SymmioRequestError>`. `data` is the [`ListingConfig`](../../core/pools/listing-config#returns):
 
-| Field                           | Type                    | Notes                                                                                                                                                                   |
-| ------------------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `recommendedInitialDepositUsdc` | `bigint`                | Recommended deposit to seed a pool, USD at `LISTING_VALUE_DECIMALS` (18). The headline figure of a create-pool form.                                                    |
-| `minimumInitialDepositUsdc`     | `bigint`                | Minimum accepted deposit (after slippage), USD at `LISTING_VALUE_DECIMALS` (18).                                                                                        |
-| `listingFeeUsdc`                | `bigint`                | The listing fee, USD at `LISTING_VALUE_DECIMALS` (18).                                                                                                                  |
-| `supportedDepositChains`        | `ListingDepositChain[]` | Deposit chains new listings may use — each `{ chainId, chainName, usdToken? }`. **The source of truth for a deposit-chain picker.**                                     |
-| `rateLimits`                    | `ListingRateLimits`     | `{ marketConfigUpdatesPerDay, profitClaimsPerDay }` — rolling-24h client mutation limits.                                                                               |
-| `protocolRewardSharePercent`    | `number`                | Whole-percent of market revenue to the protocol before buyback/LP (`10` = `10%`). A plain number — do not descale.                                                      |
-| `minimumClaimUsdc`              | `bigint \| null`        | Inclusive minimum for one profit claim, USD at `LISTING_VALUE_DECIMALS` (18). `null` when the service does not report it or sends a value that is not a decimal string. |
+| Field                           | Type                    | Notes                                                                                                                                                                     |
+| ------------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `recommendedInitialDepositUsdc` | `bigint`                | Recommended deposit to seed a pool, USD at `LISTING_VALUE_DECIMALS` (18). The headline figure of a create-pool form.                                                      |
+| `minimumInitialDepositUsdc`     | `bigint`                | Minimum accepted deposit (after slippage), USD at `LISTING_VALUE_DECIMALS` (18).                                                                                          |
+| `listingFeeUsdc`                | `bigint`                | The listing fee, USD at `LISTING_VALUE_DECIMALS` (18).                                                                                                                    |
+| `supportedDepositChains`        | `ListingDepositChain[]` | Deposit chains new listings may use — each `{ chainId, chainName, usdToken? }`. **The source of truth for a deposit-chain picker.**                                       |
+| `rateLimits`                    | `ListingRateLimits`     | `{ marketConfigUpdatesPerDay, profitClaimsPerDay, claimAllPerDay }` — rolling-24h client mutation limits. `claimAllPerDay` is `null` when the service does not report it. |
+| `protocolRewardSharePercent`    | `number`                | Whole-percent of market revenue to the protocol before buyback/LP (`10` = `10%`). A plain number — do not descale.                                                        |
+| `claimFeeUsdc`                  | `bigint \| null`        | Fixed fee per claim payout, once for a Claim All, USD at `LISTING_VALUE_DECIMALS` (18). `null` when the service does not report it: it predates claim fees and Claim All. |
+| `minimumClaimUsdc`              | `bigint \| null`        | Inclusive minimum for one profit claim, USD at `LISTING_VALUE_DECIMALS` (18). `null` when the service does not report it or sends a value that is not a decimal string.   |
 
 <Callout type="warning">
   The `*Usdc` figures are 18-decimal `bigint`s (USD) — descale with `formatUnits(value, LISTING_VALUE_DECIMALS)`
@@ -1088,48 +1093,197 @@ The `withdrawId` is the `transactionId` of a still-`PENDING` `withdraw` row from
 
 ## `useClaimProfit`
 
-Claim a pool's accrued LP rewards as USDC — POST the claim to the listing backend. It is an authed **write**, and unlike [`useWithdrawLp`](#usewithdrawlp) it is **synchronous and returns a receipt**: the mutation submits the USDC `amount`, the pool's `tokenContractAddress`, the pool's `depositChain`, and the `accountAddress` sub-account to credit, and resolves to a `PoolClaimResult`.
+Claim one pool's accrued LP rewards as USDC — POST the claim to the listing backend. It is an authed **write**: the mutation submits the USDC `amount`, the pool's `tokenContractAddress`, the pool's `depositChain`, and the `accountAddress` sub-account to credit, and resolves to the accepted `PoolClaimResult`. Success means the claim was **accepted**, not paid: follow it with [`usePoolClaim`](#usepoolclaim).
 
 ```tsx
 const claim = useClaimProfit();
+const { data: listing } = useListingConfig();
+const { data: profit } = useUserProfit({ accessToken, tokenContractAddress });
 
-claim.mutate({
-  accessToken, // from useAuthenticateListing
-  tokenContractAddress: "0xToken…",
-  depositChain: market.chainId, // the pool's deposit chain
-  accountAddress: "0xSubAccount…", // which sub-account receives the USDC
-  amount: profit?.claimableReward ?? 0n, // the cap
-});
+function onConfirm() {
+  if (!listing || !profit) return; // the fee is not known yet
+  const { claimFeeUsdc } = listing;
+  claim.mutate({
+    accessToken, // from useAuthenticateListing
+    tokenContractAddress,
+    depositChain: market.chainId, // the pool's deposit chain
+    accountAddress: "0xSubAccount…", // which sub-account receives the USDC
+    amount: profit.claimableReward, // the cap
+    // The fee the user confirmed, with a new key for this confirmation. Leave both out where
+    // the service reports no fee.
+    ...(claimFeeUsdc == null ? {} : { expectedFee: claimFeeUsdc, idempotencyKey: crypto.randomUUID() }),
+  });
+}
+
+// No answer came back: repeat the same request, not `onConfirm`. The claimable reward may have changed since.
+function onSendAgain() {
+  if (claim.variables?.idempotencyKey) claim.mutate({ ...claim.variables, accessToken });
+}
 ```
 
-Pair it with [`useUserProfit`](#useuserprofit): its `claimableReward` is the ceiling `amount` may take, and after a successful claim you refetch it to see `claimableReward` fall and `claimedReward` rise. Like [`useWithdrawLp`](#usewithdrawlp) it takes the Bearer `accessToken` from [`useAuthenticateListing`](#useauthenticatelisting), and it is a mutation, so it stays inert until you call `mutate` / `mutateAsync`.
+Pair it with [`useUserProfit`](#useuserprofit): its `claimableReward` is the ceiling `amount` may take. On success the hook invalidates `getClaimSummary`, `getUserProfit` and `getClaimHistory`, so mounted views refetch. It does the same on `409` / `52` (`isClaimInProgressError(claim.error)`): a claim for this pool is already running, so show that claim instead of a failure. And on a `400`, because the claimable reward may have changed.
+
+It also does so when no answer came back (a timeout, a lost connection or a `5xx`), because the claim may have been accepted. Say so instead of showing a failure, and offer to send the same request again. With its `idempotencyKey` the service answers with the original claim, or starts it if the first request never arrived. So name the amount and the account of that request, because the user may have picked others since. Without a key, send nothing: look for the claim in [`useClaimHistory`](#useclaimhistory). If the user can change network in between, put the `chainId` in the first request, so that the repeat goes to the same service. See [When no answer comes back](/core/pools/claim#when-no-answer-comes-back).
+
+When the fee changed (`409` / `64`, `isClaimFeeChangedError(claim.error)`), the claim is refused. The hook then refetches [`useListingConfig`](#uselistingconfig) too, and `claim.isPending` stays `true` while the new fee is read. Ask the user to confirm it, and send it with a new `idempotencyKey`.
+
+Like [`useWithdrawLp`](#usewithdrawlp) it takes the Bearer `accessToken` from [`useAuthenticateListing`](#useauthenticatelisting), and it is a mutation, so it stays inert until you call `mutate` / `mutateAsync`.
 
 ### Variables
 
-| Name                   | Type                    | Notes                                                                                                                              |
-| ---------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `accessToken`          | `string`                | **Required.** Bearer token from `useAuthenticateListing`. A bad or expired token yields a `401`.                                   |
-| `tokenContractAddress` | `string`                | **Required.** The pool's token contract address — EVM (`0x…`) or Solana (base58).                                                  |
-| `depositChain`         | `ListingDepositChainId` | **Required.** The pool's deposit chain — the market's `chainId` from the catalog.                                                  |
-| `accountAddress`       | `string`                | **Required.** The sub-account address that receives the claimed USDC.                                                              |
-| `amount`               | `bigint`                | **Required.** USDC to claim, raw 18-decimal integer. Cap at the pool's `claimableReward`; not below a reported `minimumClaimUsdc`. |
-| `chainId?`             | `number`                | Which deployment's listing backend to write to. Defaults to the connected chain.                                                   |
+| Name                   | Type                    | Notes                                                                                                                                                           |
+| ---------------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `accessToken`          | `string`                | **Required.** Bearer token from `useAuthenticateListing`. A bad or expired token yields a `401`.                                                                |
+| `tokenContractAddress` | `string`                | **Required.** The pool's token contract address — EVM (`0x…`) or Solana (base58).                                                                               |
+| `depositChain`         | `ListingDepositChainId` | **Required.** The pool's deposit chain — the market's `chainId` from the catalog.                                                                               |
+| `accountAddress`       | `string`                | **Required.** The sub-account address that receives the claimed USDC.                                                                                           |
+| `amount`               | `bigint`                | **Required.** USDC to claim, raw 18-decimal integer. Cap at the pool's `claimableReward`. It can be [too small to claim](/core/pools/claim#too-small-to-claim). |
+| `expectedFee?`         | `bigint`                | The fee the user confirmed, from `useListingConfig`'s `claimFeeUsdc`. Send it whenever that is not `null`.                                                      |
+| `idempotencyKey?`      | `string`                | A UUID for this confirmation. A retry after a timeout sends it again with the same amount, account and fee. Send it together with `expectedFee`.                |
+| `chainId?`             | `number`                | Which deployment's listing backend to write to. Defaults to the connected chain.                                                                                |
 
 ### Return type
 
-`UseMutationResult<PoolClaimResult, SymmioRequestError, ClaimProfitVariables>`. On success `data` is the receipt — `status`, `amountClaimed` (18-decimal `bigint`), `claimRequestId`, and `transactionHash` (or `null`). Refetch [`useUserProfit`](#useuserprofit) to reflect the new claimable/claimed balances.
+`UseMutationResult<PoolClaimResult, SymmioRequestError, ClaimProfitVariables>`. On success `data` is the accepted claim — `status` (`processing`), `amountClaimed`, `fee` and `netAmount` (18-decimal `bigint`; the last two `null` when the service does not report them), `claimRequestId`, and `transactionHash` (`null` until paid).
 
 <Callout type="info">
   **Enigma-only**, like the rest of Pools. `mutate` rejects with `LISTING_NOT_CONFIGURED` off a chain with no listing
   backend, and a bad or expired token comes back as a `CLAIM_PROFIT_FAILED` `401`. An amount above the pool's
-  `claimableReward`, below the [`minimumClaimUsdc`](#uselistingconfig) the service reports, or exceeding the per-day
-  claim cap, is rejected by the service, so check it client-side. Gate the entry point with
+  `claimableReward`, one that is [too small to claim](/core/pools/claim#too-small-to-claim), or one exceeding the
+  per-day claim cap, is rejected by the service, so check it client-side. Gate the entry point with
   [`useSupportsListingService`](#gate-the-feature-first), and re-run `useAuthenticateListing` on a `401`.
 </Callout>
 
+## `usePoolClaim`
+
+Follow one claim to its outcome, by the `claimRequestId` of [`useClaimProfit`](#useclaimprofit)'s receipt.
+
+```tsx
+const claim = useClaimProfit();
+const { data } = usePoolClaim({ accessToken, claimRequestId: claim.data?.claimRequestId ?? "" });
+const paid = data?.status === PoolClaimStatus.COMPLETED;
+```
+
+`claim.data` stays when another wallet signs in. [Start the hooks over](#when-another-wallet-signs-in) then.
+
+It polls on its own: every 5 seconds while the claim is `processing`, every 60 seconds while it is `delayed` (manual review) or after a failed read, and not at all once it is `completed` or `failed`, or when no such claim exists (`404`). It stays off while `claimRequestId` is empty. When it first sees the claim settled, it invalidates `getClaimSummary`, `getUserProfit` and `getClaimHistory` once, and the sub-account balances (`getAccountBalanceOf`, `getAccountBalanceInfo`) of that chain. See [the statuses](/core/pools/claim#following-the-claim).
+
+### Return type
+
+`UseQueryResult<PoolClaim, SymmioRequestError>`.
+
+## `useClaimSummary`
+
+Read what the signed-in user can claim across **every** pool: the totals, the current fee, and for each position whether Claim All would include it and why not. The service decides `eligible` and `reason`; do not work them out from [`useUserProfit`](#useuserprofit).
+
+```tsx
+const { data: summary, error } = useClaimSummary({ accessToken });
+const canClaim = (summary?.totalEligibleReward ?? 0n) > 0n;
+```
+
+The totals cover every page; `count` is what a pager divides. A `422` or `404` (`error.status`) means the deployment does not offer Claim All, not that there is nothing to claim. The fields are listed under [`getClaimSummary`](/core/pools/claim-summary#returns).
+
+### When another wallet signs in
+
+Start the claim hooks over. A mutation keeps its last answer, so `claimAll.data` and `claim.data` still name the previous wallet's claim, and a query key names the user only by `userAddress`:
+
+```tsx
+// A new wallet starts with new hooks.
+<ClaimRewards key={wallet} wallet={wallet} accessToken={accessToken} />;
+
+// In ClaimRewards. `wallet` is the one that signed in for this token, which can differ from the connected one.
+const { data: summary } = useClaimSummary({ accessToken, userAddress: wallet });
+```
+
+Pass `userAddress` to `useClaimAllOperation`, `usePoolClaim` and `useUserProfit` too. It is not sent to the service.
+
+- Instead of the `key`, you can call `claimAll.reset()` and `claim.reset()`.
+- Signed-in reads without `userAddress`, such as `useClaimHistory`, have to be reset: `queryClient.resetQueries({ queryKey: ["getClaimHistory"] })`. The same goes for `getClaimSummary`, `getClaimAllOperation`, `getPoolClaim` and `getUserProfit` if you do not pass it.
+
+Do either in a `useEffect` after the hooks, not in the handler that changes the wallet: a reset reads again at once, with the token the hooks have at that moment.
+
+### Return type
+
+`UseQueryResult<PoolClaimSummary, SymmioRequestError>`.
+
+## `useClaimAllProfits`
+
+Claim every eligible pool's rewards with one request and one payout to a sub-account.
+
+```tsx
+const { data: summary } = useClaimSummary({ accessToken });
+const claimAll = useClaimAllProfits();
+
+function onConfirm() {
+  if (!summary) return;
+  claimAll.mutate({
+    accessToken, // from useAuthenticateListing
+    accountAddress: "0xSubAccount…", // receives the USDC
+    idempotencyKey: crypto.randomUUID(), // a new one for every confirmation
+    expectedFee: summary.claimFeeUsdc, // the fee the user confirmed
+  });
+}
+
+// No answer came back: repeat the same request, with its key and its account.
+function onSendAgain() {
+  if (claimAll.variables) claimAll.mutate({ ...claimAll.variables, accessToken });
+}
+```
+
+Success means the request was **accepted** and resolves to a `PoolClaimAllOperation`, usually `processing`. Follow it with [`useClaimAllOperation`](#useclaimalloperation).
+
+On success the hook invalidates `getClaimSummary`, `getUserProfit` and `getClaimHistory`. It does the same when no answer came back (a timeout or a `5xx`), because the claim may have been accepted, and when the fee changed (`isClaimFeeChangedError(claimAll.error)`). It then refetches [`useListingConfig`](#uselistingconfig) too, and `claimAll.isPending` stays `true` while the summary is read, so the new fee is on screen before the user can confirm again. Read [Retrying safely](/core/pools/claim-all#retrying-safely) before you add a retry.
+
+### Variables
+
+| Name             | Type     | Notes                                                                                                    |
+| ---------------- | -------- | -------------------------------------------------------------------------------------------------------- |
+| `accessToken`    | `string` | **Required.** Bearer token from `useAuthenticateListing`. A bad or expired token yields a `401`.         |
+| `accountAddress` | `string` | **Required.** The sub-account that receives the one payout.                                              |
+| `idempotencyKey` | `string` | **Required.** A UUID for this confirmation. Reuse it when you retry after a timeout.                     |
+| `expectedFee`    | `bigint` | **Required.** The fee the user confirmed, from `useClaimSummary`'s `claimFeeUsdc`. `0n` when it is free. |
+| `chainId?`       | `number` | Which deployment's listing backend to write to. Defaults to the connected chain.                         |
+
+### Return type
+
+`UseMutationResult<PoolClaimAllOperation, SymmioRequestError, ClaimAllProfitsVariables>`.
+
+## `useClaimAllOperation`
+
+Follow a Claim All to its outcome, pool by pool.
+
+```tsx
+// The one just started. Before this page sends a claim, the latest one.
+const operationId = (claimAll.isIdle ? summary?.latestOperationId : claimAll.data?.operationId) ?? "";
+const { data: operation } = useClaimAllOperation({ accessToken, userAddress: wallet, operationId });
+```
+
+The latest operation can be an old one, so show its `time`. Do not fall back to it while a new claim has no answer, or after a refusal: a payout of last week would look like the result of this claim.
+
+`claimAll.data` stays when another wallet signs in. [Start the hooks over](#when-another-wallet-signs-in) then.
+
+An older operation can still be running behind the latest one. [Restoring a claim](/core/pools/claim-summary#restoring-a-claim) says how to find it.
+
+It polls on its own: every 5 seconds while a claim is in progress, every 60 seconds when the claims left on the page are delayed or after a failed read, and not at all once the operation has settled, or when it does not exist (`404`). A failed read is not a failed claim: the last known result stays in `data`. When it first sees the operation settled, it invalidates `getClaimSummary`, `getUserProfit` and `getClaimHistory` once, and the sub-account balances (`getAccountBalanceOf`, `getAccountBalanceInfo`) of that chain.
+
+`isClaimAllSettled(operation)` is also `true` for `failed` and `skipped` operations, which paid nothing. See [the statuses](/core/pools/claim-all-operation#statuses).
+
+### Return type
+
+`UseQueryResult<PoolClaimAllOperation, SymmioRequestError>`.
+
+## `invalidateClaimReads`
+
+Refetch the reads a claim changes: `getClaimSummary`, `getUserProfit` and `getClaimHistory`. The hooks above call it when a claim is accepted, or may have been, after the refusals named there, and when the claim settles. Call it yourself only when you follow a claim without them. The payout also changes the balance of the sub-account: `useClaimAllOperation` and `usePoolClaim` refresh it too, this function does not.
+
+```tsx
+const queryClient = useQueryClient();
+if (settled) await invalidateClaimReads(queryClient);
+```
+
 ## `useClaimHistory`
 
-Read the signed-in user's **claim history** — their past pool-reward claims, newest first. The authed read companion to [`useClaimProfit`](#useclaimprofit): it only ever returns claims the user owns, so pass the Bearer `accessToken` from [`useAuthenticateListing`](#useauthenticatelisting). Optionally narrow to one pool (`tokenContractAddress`) or one receiving sub-account (`accountAddress`).
+Read the signed-in user's **claim history** — their pool-reward claims, newest first. Running and failed claims are rows too, so count only `completed` ones as paid. The authed read companion to [`useClaimProfit`](#useclaimprofit): it only ever returns claims the user owns, so pass the Bearer `accessToken` from [`useAuthenticateListing`](#useauthenticatelisting). Optionally narrow to one pool (`tokenContractAddress`) or one receiving sub-account (`accountAddress`).
 
 ```tsx
 const { data } = useClaimHistory({
@@ -1139,11 +1293,11 @@ const { data } = useClaimHistory({
 });
 ```
 
-`count` is the total across all pages, so it is what a pager should divide — not `items.length`. Each row is a `PoolClaim`: `claimRequestId`, the `accountAddress` that received the USDC, the `amount` (18-decimal `bigint` USD), the `transactionHash` (or `null`), and the `time` (Unix seconds).
+`count` is the total across all pages, so it is what a pager should divide — not `items.length`. Each row is a `PoolClaim`: `claimRequestId`, `status`, the `accountAddress` it pays to, the `amount` before the fee, the `fee` and `netAmount` (18-decimal `bigint` USD, `null` when the service does not report them), the `transactionHash` (or `null`), and the `time` (Unix seconds).
 
 ### Return type
 
-`UseQueryResult<PoolClaimHistoryPage, SymmioRequestError>`. Refetch after [`useClaimProfit`](#useclaimprofit) resolves to show the new claim.
+`UseQueryResult<PoolClaimHistoryPage, SymmioRequestError>`. The claim hooks refetch it when a claim is accepted and when it settles.
 
 <Callout type="info">
   **Enigma-only**, like the rest of Pools. The query rejects with `LISTING_NOT_CONFIGURED` off a chain with no listing
@@ -1736,6 +1890,7 @@ A `send_quote` order opens a quote when a trigger fires, which is a different me
 - [`getDepositAddress`](../../core/pools/deposit-address) — the framework-agnostic deposit-wallet read behind `useDepositAddress`.
 - [`getListingMarketConfig`](../../core/pools/market-config) — the framework-agnostic read behind `useListingMarketConfig`, the `LISTING_MARKET_CONFIG_BOUNDS` constant, and the pure `projectListingMarketConfig` helper the projection hook applies.
 - [`updateListingMarketConfig`](../../core/pools/update-market-config) — the framework-agnostic write behind `useUpdateListingMarketConfig`, with the deposit-weighting model and the rate-limit rules.
+- [`claimAllProfits`](../../core/pools/claim-all) — the framework-agnostic Claim All write, and how to retry it safely.
 - [Solvers & chains](/core/concepts/solvers-and-chains#pools-listing-service) — where the listing backend is configured and how the capability resolves.
 - [Solvers hooks](../solvers#usesupportslistingservice) — the rest of the capability gates.
 - [Inventory hooks](../inventory) — `useInventoryTvl`, the headline TVL above the catalogue, and `useInventoryTvlHistory`, the TVL series on a pool page.

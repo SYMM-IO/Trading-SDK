@@ -30,7 +30,9 @@ function updatedAtMs(request: GaslessRequest): number | null {
  *
  * The order is the lifecycle first — `queued` < `submitted` < terminal, with
  * **terminal sticky**: a terminal record is immutable, so nothing non-terminal
- * ever replaces one. Within the same rank, `updatedAt` decides; when either
+ * ever replaces one. A successful record can gain its missing hash even if the
+ * timestamps disagree. It cannot lose success or a known hash on a stale read.
+ * Within the same rank, `updatedAt` decides; when either
  * record does not carry one, `next` wins, because a record with no timestamp
  * cannot be proven stale and the newer fetch is the better guess.
  *
@@ -47,7 +49,11 @@ function updatedAtMs(request: GaslessRequest): number | null {
  */
 export function isNewerGaslessRequest(prev: GaslessRequest | undefined, next: GaslessRequest): boolean {
   if (!prev) return true;
-  if (prev.requestId !== next.requestId) return true;
+  if (prev.requestId !== next.requestId || prev.service !== next.service) return true;
+  if (prev.status === GaslessRequestStatus.SUCCEEDED) {
+    if (next.status !== prev.status) return false;
+    if (prev.txHash !== next.txHash) return prev.txHash === null;
+  }
 
   const prevRank = statusRank(prev.status);
   const nextRank = statusRank(next.status);

@@ -5,7 +5,7 @@ import {
   getOperationalFeeAllowanceQueryKey,
   type ApproveOperationalFeeParameters,
 } from "@symmio/trading-core";
-import { useMutation, useQueryClient, type UseMutationResult } from "@tanstack/react-query";
+import { useQueryClient, type UseMutationResult } from "@tanstack/react-query";
 import { useAutomaticTimelock } from "../account-layer/use-automatic-timelock";
 import { normalizeProtectedWriteError } from "../errors/normalize-protected-write-error";
 import { normalizeSymmError } from "../errors/normalize-symm-error";
@@ -13,6 +13,7 @@ import type { SymmioRequestError } from "../errors/symmio-request-error";
 import { useSymmioChainId } from "../provider/use-symmio-chain-id";
 import { useSymmioConfig } from "../provider/use-symmio-config";
 import { resolveWriteResult } from "../transactions/resolve-write-result";
+import { useWriteMutation } from "../transactions/use-write-mutation";
 import type { AutomaticTimelockWriteParameters, WriteResult } from "../transactions/write-types";
 import { predicateMatch } from "../utils/predicate-match";
 
@@ -66,8 +67,8 @@ export function useApproveOperationalFee(
 
   const base = approveOperationalFeeMutationOptions(config);
 
-  return useMutation<ApproveOperationalFeeResult, SymmioRequestError, ApproveOperationalFeeVariables>({
-    mutationKey: base.mutationKey,
+  return useWriteMutation<ApproveOperationalFeeResult, ApproveOperationalFeeVariables>({
+    ...base,
     mutationFn: async (variables) => {
       let authorization = variables.timelock;
       try {
@@ -96,7 +97,7 @@ export function useApproveOperationalFee(
         throw authorization ? normalizeProtectedWriteError(err, authorization) : normalizeSymmError(err);
       }
     },
-    onSuccess: (_result, variables) => {
+    refresh: (_result, variables) => {
       void queryClient.invalidateQueries({
         predicate: predicateMatch(getOperationalFeeAllowanceQueryKey, { payer: variables.account }),
       });

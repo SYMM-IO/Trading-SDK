@@ -22,7 +22,6 @@ import {
   type TimelockSetupResult,
 } from "@symmio/trading-core";
 import {
-  useMutation,
   useQuery,
   useQueryClient,
   type QueryClient,
@@ -34,6 +33,7 @@ import { SymmioRequestError } from "../errors/symmio-request-error";
 import { useSymmioChainId } from "../provider/use-symmio-chain-id";
 import { useSymmioConfig } from "../provider/use-symmio-config";
 import { resolveWriteResult, TransactionRevertedError, type WriteParameters, type WriteResult } from "../transactions";
+import { useWriteMutation } from "../transactions/use-write-mutation";
 import { invalidateAccountBalances } from "../utils/invalidate-account-balances";
 import { predicateMatch } from "../utils/predicate-match";
 
@@ -73,7 +73,7 @@ export function useSetupTimelockPolicy(
   const chainId = useSymmioChainId();
   const queryClient = useQueryClient();
   const base = setupTimelockPolicyMutationOptions(config);
-  return useMutation({
+  return useWriteMutation({
     ...base,
     mutationFn: async (variables) => {
       try {
@@ -82,7 +82,7 @@ export function useSetupTimelockPolicy(
         throw normalizeSymmError(error);
       }
     },
-    onSuccess: (_result, variables) => {
+    refresh: (_result, variables) => {
       invalidatePolicy(queryClient, config.getChainConfigKey(variables.chainId ?? chainId));
     },
   });
@@ -105,7 +105,7 @@ export function useEarlyWithdraw(
   const chainId = useSymmioChainId();
   const queryClient = useQueryClient();
   const base = earlyWithdrawMutationOptions(config);
-  return useMutation({
+  return useWriteMutation({
     ...base,
     mutationFn: async (variables) => {
       try {
@@ -123,8 +123,8 @@ export function useEarlyWithdraw(
         throw normalizeEarlyWithdrawError(error);
       }
     },
-    onSuccess: (result, variables) => {
-      if (!result.receipt) return;
+    refresh: (result, variables) => {
+      if (result && !result.receipt) return;
       const scope = { configKey: config.getChainConfigKey(variables.chainId ?? chainId) };
       invalidatePolicy(queryClient, scope.configKey);
       invalidateAccountBalances(queryClient, scope);

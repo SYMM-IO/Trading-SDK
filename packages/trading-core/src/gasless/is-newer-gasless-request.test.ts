@@ -5,7 +5,7 @@ import { GaslessRequestStatus, type GaslessRequest } from "./types";
 
 function record(
   status: GaslessRequestStatus,
-  overrides?: { updatedAt?: string | null; requestId?: string },
+  overrides?: { updatedAt?: string | null; requestId?: string; txHash?: GaslessRequest["txHash"] },
 ): GaslessRequest {
   return operationRequestFixture({ status, ...overrides });
 }
@@ -40,6 +40,14 @@ describe("isNewerGaslessRequest", () => {
       expect(isNewerGaslessRequest(record(status), record(GaslessRequestStatus.SUBMITTED))).toBe(false);
       expect(isNewerGaslessRequest(record(status), record(GaslessRequestStatus.QUEUED))).toBe(false);
     }
+  });
+
+  it("only enriches a confirmed success and keeps its hash during stale reads", () => {
+    const pendingHash = record(GaslessRequestStatus.SUCCEEDED, { txHash: null, updatedAt: "2026-09-18T10:00:05Z" });
+    const withHash = record(GaslessRequestStatus.SUCCEEDED, { txHash: "0xabc", updatedAt: "2026-09-18T10:00:00Z" });
+    expect(isNewerGaslessRequest(pendingHash, record(GaslessRequestStatus.FAILED))).toBe(false);
+    expect(isNewerGaslessRequest(pendingHash, withHash)).toBe(true);
+    expect(isNewerGaslessRequest(withHash, pendingHash)).toBe(false);
   });
 
   it("falls back to updatedAt within one lifecycle step", () => {

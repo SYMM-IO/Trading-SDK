@@ -8,7 +8,7 @@ import {
   initiateWithdrawMutationOptions,
   type InitiateWithdrawParameters,
 } from "@symmio/trading-core";
-import { useMutation, useQueryClient, type UseMutationResult } from "@tanstack/react-query";
+import { useQueryClient, type UseMutationResult } from "@tanstack/react-query";
 import { useAutomaticTimelock } from "../account-layer/use-automatic-timelock";
 import { normalizeProtectedWriteError } from "../errors/normalize-protected-write-error";
 import { normalizeSymmError } from "../errors/normalize-symm-error";
@@ -16,6 +16,7 @@ import type { SymmioRequestError } from "../errors/symmio-request-error";
 import { useSymmioChainId } from "../provider/use-symmio-chain-id";
 import { useSymmioConfig } from "../provider/use-symmio-config";
 import { resolveWriteResult, type AutomaticTimelockWriteParameters, type WriteResult } from "../transactions";
+import { useWriteMutation } from "../transactions/use-write-mutation";
 import { predicateMatch } from "../utils";
 
 /**
@@ -55,8 +56,8 @@ export function useInitiateWithdraw(parameters: UseInitiateWithdrawParameters = 
 
   const base = initiateWithdrawMutationOptions(config);
 
-  return useMutation<InitiateWithdrawResult, SymmioRequestError, InitiateWithdrawParameters>({
-    mutationKey: base.mutationKey,
+  return useWriteMutation<InitiateWithdrawResult, InitiateWithdrawParameters>({
+    ...base,
     mutationFn: async (variables) => {
       let authorization = variables.timelock;
       try {
@@ -85,9 +86,9 @@ export function useInitiateWithdraw(parameters: UseInitiateWithdrawParameters = 
         throw authorization ? normalizeProtectedWriteError(err, authorization) : normalizeSymmError(err);
       }
     },
-    onSuccess: (result, variables) => {
+    refresh: (result, variables) => {
       /** Broadcast-only callers own confirmation and the later batch refresh. */
-      if (result.receipt) {
+      if (!result || result.receipt) {
         void queryClient.invalidateQueries({
           predicate: predicateMatch(getPendingWithdrawRequestsBatchQueryKey, {
             configKey: config.getChainConfigKey(variables.chainId ?? chainId),

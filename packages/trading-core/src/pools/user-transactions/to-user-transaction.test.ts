@@ -22,11 +22,13 @@ const ITEM: UserTransactionItem = {
   wallet: "0xWallet",
   token_decimal: 18,
   transaction_hash: "0xabc",
+  deposit_finalized: null,
 };
 
 describe("toUserTransaction", () => {
   it("maps a row, treating amount as a 1e18 integer and preserving enum values", () => {
     expect(toUserTransaction({ ...ITEM })).toEqual({
+      depositFinalized: null,
       tokenAmount: null,
       usdcAmount: null,
       refundTransactionHash: null,

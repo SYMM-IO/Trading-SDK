@@ -4,7 +4,8 @@ import { DataList, DataRow } from "@/components/data-list";
 import { Field } from "@/components/field";
 import { InfoIcon } from "@/components/info-icon";
 import { ResultError, ResultNote, ResultSuccess } from "@/components/result";
-import { GaslessRequestStatus, useGaslessRequest, useSymmioChainId } from "@symmio/trading-react";
+import { GaslessRequestStatus } from "@symmio/trading-core";
+import { useGaslessRequest, useSymmioChainId, useSymmioConfig } from "@symmio/trading-react";
 import { Badge } from "@symmio/ui/components/badge";
 import { Button } from "@symmio/ui/components/button";
 import { Input } from "@symmio/ui/components/input";
@@ -41,6 +42,7 @@ function statusVariant(status: GaslessRequestStatus): "positive" | "negative" | 
  */
 export function GaslessRequestCard() {
   const chainId = useSymmioChainId();
+  const instance = useSymmioConfig().getChainConfig(chainId).gasless?.protocolInstance ?? "";
   const [requestId, setRequestId] = useState("");
   const [service, setService] = useState<"operations" | "deposits">("operations");
 
@@ -49,7 +51,14 @@ export function GaslessRequestCard() {
     () => readGaslessRequestsRaw(chainId),
     () => null,
   );
-  const recent = useMemo(() => parseGaslessRequests(raw), [raw]);
+  const recent = useMemo(
+    () => parseGaslessRequests(raw).filter((entry) => entry.protocolInstance === instance),
+    [raw, instance],
+  );
+  const savedSuccess = recent.some(
+    (entry) =>
+      entry.service === service && entry.requestId === requestId && entry.lastStatus === GaslessRequestStatus.SUCCEEDED,
+  );
 
   /**
    * The SDK picks the transport: it streams where the deployment enables the
@@ -61,8 +70,23 @@ export function GaslessRequestCard() {
   const status = request.data?.status;
   useEffect(() => {
     if (!status || !requestId) return;
-    updateStoredGaslessRequestStatus(chainId, requestId, status);
-  }, [chainId, requestId, status]);
+    updateStoredGaslessRequestStatus(chainId, instance, service, requestId, status);
+  }, [chainId, instance, service, requestId, status]);
+
+  const hashLookup = (
+    <div className="flex flex-wrap items-center gap-2">
+      <span>The request succeeded. The transaction hash is still unavailable.</span>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        disabled={request.isFetching}
+        onClick={() => void request.refetch()}
+      >
+        Check for hash
+      </Button>
+    </div>
+  );
 
   return (
     <GaslessCard
@@ -108,7 +132,7 @@ export function GaslessRequestCard() {
           <div className="flex flex-wrap gap-2">
             {recent.slice(0, 6).map((entry: StoredGaslessRequest) => (
               <Button
-                key={entry.requestId}
+                key={`${entry.service}:${entry.requestId}`}
                 type="button"
                 size="sm"
                 variant="outline"
@@ -127,6 +151,11 @@ export function GaslessRequestCard() {
 
       {requestId.length === 0 ? (
         <ResultNote testId="gasless-request-idle">Enter a request id to start polling.</ResultNote>
+      ) : savedSuccess && status !== GaslessRequestStatus.SUCCEEDED ? (
+        <ResultSuccess testId="gasless-request-result">
+          <span>Showing the saved result for this request.</span>
+          {hashLookup}
+        </ResultSuccess>
       ) : request.isPending ? (
         <ResultNote loading testId="gasless-request-loading">
           Fetching request…
@@ -170,10 +199,10 @@ export function GaslessRequestCard() {
             {request.data.errorCode ? <DataRow label="Error code" value={request.data.errorCode} mono /> : null}
             {request.data.errorMessage ? <DataRow label="Error message" value={request.data.errorMessage} /> : null}
           </DataList>
+          {request.data.status === GaslessRequestStatus.SUCCEEDED && !request.data.txHash ? hashLookup : null}
           {request.error ? (
             <ResultNote testId="gasless-request-degraded">
-              Status is temporarily unavailable ({request.error.message}). The workflow keeps running; this view will
-              catch up.
+              The latest status read failed ({request.error.message}). Showing the last known result.
             </ResultNote>
           ) : null}
         </ResultSuccess>

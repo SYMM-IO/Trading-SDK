@@ -2,10 +2,12 @@ import { Callout } from "nextra/components";
 
 # claimProfit
 
-Claim a pool's **accrued LP rewards as USDC** — the authed write behind a pool's "claim" action. You pass the amount to claim, the pool's token contract address, the pool's deposit chain, and the sub-account that receives the USDC; the listing backend moves the funds and returns a receipt.
+Claim one pool's **accrued LP rewards as USDC** — the authed write behind a pool's "claim" action. You pass the amount to claim, the pool's token contract address, the pool's deposit chain, and the sub-account that receives the USDC. The listing backend accepts the claim and pays it later. To claim every pool at once, use [`claimAllProfits`](/core/pools/claim-all): it is one payout with one fee.
 
 ```ts
-import { claimProfit } from "@symmio/trading-core";
+import { claimProfit, getListingConfig, getPoolClaim } from "@symmio/trading-core";
+
+const { claimFeeUsdc } = await getListingConfig(config); // show it, and let the user confirm it
 
 const receipt = await claimProfit(config, {
   accessToken: token.accessToken,
@@ -13,10 +15,34 @@ const receipt = await claimProfit(config, {
   depositChain: market.chainId,
   accountAddress: "0xSubAccount…",
   amount: profit.claimableReward, // never more than this
+  // The fee the user confirmed, with one UUID per confirmation. A retry sends all of this again,
+  // unchanged. Leave both out where the service reports no fee.
+  ...(claimFeeUsdc == null ? {} : { expectedFee: claimFeeUsdc, idempotencyKey }),
 });
+
+const claim = await getPoolClaim(config, { accessToken: token.accessToken, claimRequestId: receipt.claimRequestId });
 ```
 
-Unlike [`withdrawLp`](/core/pools/withdraw), the claim is **synchronous and returns a body**: a resolved call means the USDC has already moved. Read the pool position with [`getUserProfit`](/core/pools/user-profit) first — its [`claimableReward`](/core/pools/user-profit#returns) is the ceiling this request may take. After a successful call, a fresh `getUserProfit` shows a lower `claimableReward` and a correspondingly higher `claimedReward`.
+Read the pool position with [`getUserProfit`](/core/pools/user-profit) first — its [`claimableReward`](/core/pools/user-profit#returns) is the ceiling this request may take.
+
+<Callout type="warning">
+  **Accepted is not paid.** The claim is asynchronous: the service reserves the rewards, answers `202 Accepted`, and
+  pays later. A resolved `claimProfit` call means only that the request was accepted. Do not show the rewards as claimed
+  until the claim's status is `completed`.
+</Callout>
+
+## Following the claim
+
+Read the claim by its `claimRequestId` with `getPoolClaim(config, { accessToken, claimRequestId })`. `getPoolClaimQueryOptions` does it on a schedule: every 5 seconds while `processing`, every 60 seconds while `delayed` or after a failed read, and not at all once the claim is final. A read that got no usable answer (a lost connection, a `404`, a `408` or a `5xx`) is first tried again a few times, unless the service sent a `Retry-After`. If the claim is still a `404` then, there is no such claim and polling stops. `isPoolClaimSettled(claim)` tells when the claim is final. `getPoolClaimQueryKey` builds its key: pass `userAddress`, the wallet that signed in, to keep wallets apart in it.
+
+| `PoolClaimStatus` | Final | Meaning                                                                               |
+| ----------------- | ----- | ------------------------------------------------------------------------------------- |
+| `PROCESSING`      | no    | Accepted. The rewards are reserved and the payout is on its way.                      |
+| `DELAYED`         | no    | The service's team reviews the payout by hand. It can take hours; do not claim again. |
+| `COMPLETED`       | yes   | Paid. `transactionHash` holds the payout.                                             |
+| `FAILED`          | yes   | Not paid. The rewards are claimable again.                                            |
+
+`getUserProfit` shows the lower `claimableReward` as soon as the claim is accepted, and the higher `claimedReward` only after the payout.
 
 <Callout type="info">
   This is a REST write against the listing backend, not a contract call, and it is **authed**: the `accessToken` from
@@ -24,6 +50,30 @@ Unlike [`withdrawLp`](/core/pools/withdraw), the claim is **synchronous and retu
   resolved from the config before the request, so a target without Pools fails immediately and without any network
   traffic — see [`resolveListingService`](/core/pools/resolve-listing-service).
 </Callout>
+
+## Too small to claim
+
+The service rounds `amount` down to six decimals, the units of USDC. It refuses the claim when the result is:
+
+- zero, for example the leftover of an earlier claim;
+- below [`minimumClaimUsdc`](/core/pools/listing-config#returns);
+- not above `claimFeeUsdc`, because nothing would be left to pay.
+
+So a `claimableReward` above zero is not always claimable. Check it before you offer the claim:
+
+```ts
+const { claimFeeUsdc, minimumClaimUsdc } = await getListingConfig(config);
+const payable = profit.claimableReward - (profit.claimableReward % 10n ** 12n); // whole units of USDC
+const canClaim = payable > (claimFeeUsdc ?? 0n) && payable >= (minimumClaimUsdc ?? 0n);
+```
+
+[`getClaimSummary`](/core/pools/claim-summary) answers this for every pool, with a reason, where the service offers it.
+
+## When no answer comes back
+
+After a timeout, a lost connection or a `5xx`, the claim may have been accepted. Send the **same** request again: keep the values of the first one, because the claimable reward may have changed since. If it was accepted, the service answers with the original claim, and you can follow that one. The same `idempotencyKey` with another amount, account or fee is refused with `409` / `65`: then repeat the original values, or look the claim up in [`getClaimHistory`](/core/pools/claim-history).
+
+Where the service reports no fee, there is no key to send. Look in the claim history before you claim again.
 
 ## No solver id
 
@@ -49,11 +99,19 @@ Pool listing is **chain-level** — one listing backend is served per chain — 
     address it does not.
   </Property>
   <Property name="amount" type="bigint" required>
-    USDC to claim, as a raw integer at `LISTING_VALUE_DECIMALS` (18) — the same scale
+    USDC to claim, before the fee, as a raw integer at `LISTING_VALUE_DECIMALS` (18) — the same scale
     [`claimableReward`](/core/pools/user-profit#returns) is reported in. Must not exceed the pool's `claimableReward`; the
-    service rejects an over-claim. Where the service reports a claim minimum
-    ([`minimumClaimUsdc`](/core/pools/listing-config#returns)), it also rejects an amount below it. Build it from a human
-    amount with `parseUnits(value, LISTING_VALUE_DECIMALS)`.
+    service rejects an over-claim. It can also be [too small to claim](#too-small-to-claim). Build it from a human amount
+    with `parseUnits(value, LISTING_VALUE_DECIMALS)`.
+  </Property>
+  <Property name="expectedFee" type="bigint" optional>
+    The fee the user saw and confirmed: [`claimFeeUsdc`](/core/pools/listing-config#returns), 18-decimal `bigint`. Send
+    it whenever the service reports a fee. The service refuses a claim that omits a positive fee or confirms an old one.
+  </Property>
+  <Property name="idempotencyKey" type="string" optional>
+    A UUID for this user confirmation. Send the same one, with the same amount, account and fee, when you
+    [retry after a lost answer](#when-no-answer-comes-back). Omit both fields where `claimFeeUsdc` is `null`: that service
+    predates them.
   </Property>
   <Property name="chainId" type="number" optional>
     Target chain id. Defaults to the config's `defaultChainId`. Selects which chain's listing backend is used. There is
@@ -64,9 +122,10 @@ Pool listing is **chain-level** — one listing backend is served per chain — 
 ## Returns
 
 <Returns type="Promise<PoolClaimResult>">
-  The claim receipt. `status` is the service's status string (e.g. `"ok"`); `amountClaimed` is the USDC moved, a
-  `bigint` at `LISTING_VALUE_DECIMALS` (18); `claimRequestId` references the claim in the service; `transactionHash` is
-  the on-chain transfer hash, or `null` when the service has none yet.
+  The accepted claim. `status` is `processing`; `amountClaimed` is the claimed USDC before the fee, rounded down to six
+  decimals, a `bigint` at `LISTING_VALUE_DECIMALS` (18); `fee` and `netAmount` are the fee and what the sub-account
+  receives, or `null` when the service does not report them; `claimRequestId` is the id to follow; `transactionHash` is
+  `null`, since there is no payout yet.
 </Returns>
 
 ## Mutation options
@@ -82,20 +141,36 @@ const receipt = await mutateAsync({
   depositChain: market.chainId,
   accountAddress: "0xSubAccount…",
   amount,
+  expectedFee, // the fee the user confirmed
+  idempotencyKey, // one UUID per confirmation; a retry sends all of this again, unchanged
 });
 ```
 
-`claimProfitMutationOptions(config)` returns a `{ mutationKey, mutationFn }` bag for `useMutation`. It is modeled as a mutation, not a query: it moves USDC and shifts the user's claimable/claimed balances, so it is a one-shot write, not cached data.
+`claimProfitMutationOptions(config)` returns a `{ mutationKey, mutationFn, retry }` bag for `useMutation`. It is modeled as a mutation, not a query: it starts a payout, so it is a one-shot write, not cached data. It succeeds once the claim is accepted. `retry` is `false`, so a default of your query client never sends a claim twice.
 
 ## Throws
 
 - `LISTING_NOT_CONFIGURED` — a `SymmError` (`kind: "config"`) when the chain has no `listing` backend configured. Gate with `supportsListingService` to hide the claim flow instead of erroring.
-- `CLAIM_PROFIT_FAILED` — the request itself failed. Any axios failure becomes a `SymmApiError` carrying `status`, `statusText`, `responseData`, `url` and `method`; a non-axios throw becomes a plain `SymmError` (`kind: "api"`) with the original error as its `cause`. A **`401`** means the `accessToken` was missing, malformed, or expired — re-run `authenticateListing` and retry. A rejection for an amount above the claimable reward or below the reported claim minimum, or for the per-day claim cap, also surfaces here, with the service's message and status as-is.
+- `CLAIM_PROFIT_FAILED` — the request itself failed. Any axios failure becomes a `SymmApiError` carrying `status`, `statusText`, `responseData`, `url` and `method`; a non-axios throw becomes a plain `SymmError` (`kind: "api"`) with the original error as its `cause`. A **`401`** means the `accessToken` was missing, malformed, or expired — re-run `authenticateListing` and retry. A rejection for an amount above the claimable reward or [too small to claim](#too-small-to-claim), or for the per-day claim cap, also surfaces here, with the service's message and status as-is.
+- `GET_POOL_CLAIM_FAILED` — the request of `getPoolClaim` failed: a `SymmApiError`, as above. A **`404`** means that the claim does not exist or belongs to another user. A failure that is not an axios error is thrown as it is.
+
+| Status / `error_code` | Meaning                                                                                                                    |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `409` / `52`          | A claim for this pool is already running. Follow it instead: its id is in `responseData.error_detail[0].claim_request_id`. |
+| `409` / `51`          | Claims are paused. Try again later.                                                                                        |
+| `409` / `64`          | The fee changed. Show the new one and ask again. Nothing was claimed.                                                      |
+| `409` / `65`          | The `idempotencyKey` was already used with other values. See [When no answer comes back](#when-no-answer-comes-back).      |
+| `400` / `61`          | The amount is below `minimumClaimUsdc`. See [Too small to claim](#too-small-to-claim).                                     |
+| `429`                 | The daily limit for this pool was reached (`rateLimits.profitClaimsPerDay`). `retryAfterMs` holds the wait, if sent.       |
+| `503` / `27`          | The service cannot check the request now. Send the same one again after `retryAfterMs`.                                    |
+
+`isClaimInProgressError(error)` recognizes `409` / `52` and [`isClaimFeeChangedError(error)`](/core/pools/claim-all#isclaimfeechangederror) recognizes `409` / `64`, on a `SymmApiError` or React's normalized error.
 
 ## Related
 
 - [`getUserProfit`](/core/pools/user-profit) — the read that supplies `claimableReward`, the cap on `amount`.
-- [`getListingConfig`](/core/pools/listing-config) — reports `minimumClaimUsdc`, the per-claim floor on `amount`.
+- [`getListingConfig`](/core/pools/listing-config) — reports `minimumClaimUsdc`, the per-claim floor on `amount`, and `claimFeeUsdc`.
+- [`claimAllProfits`](/core/pools/claim-all) — claims every eligible pool with one payout.
 - [`withdrawLp`](/core/pools/withdraw) — the sibling pool write, for LP shares rather than rewards.
 - [Listing auth](/core/pools/listing-auth) — mints the `accessToken` this write requires.
 - [`useClaimProfit`](/react/pools#useclaimprofit) — the React hook.

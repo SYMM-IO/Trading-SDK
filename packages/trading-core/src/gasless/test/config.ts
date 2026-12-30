@@ -36,7 +36,11 @@ export function gaslessTestConfig(overrides?: DeepPartial<SymmioGaslessConfig>):
 } {
   const readContract = vi.fn();
   /** Finds every receipt by default: this RPC is caught up unless a test says otherwise. */
-  const getTransactionReceipt = vi.fn().mockResolvedValue({ status: "success" });
+  const getTransactionReceipt = vi.fn(async ({ hash }) => ({
+    status: "success",
+    transactionHash: hash,
+    blockNumber: 40n,
+  }));
   const publicClient = { readContract, getTransactionReceipt } as unknown as PublicClient;
 
   const config = createConfig({
@@ -105,7 +109,11 @@ export function gaslessWriteTestConfig(
   const readContract = vi.fn();
   const getBlock = vi.fn().mockResolvedValue({ timestamp: 2_000_000_000n });
   /** Finds every receipt by default: this RPC is caught up unless a test says otherwise. */
-  const getTransactionReceipt = vi.fn().mockResolvedValue({ status: "success" });
+  const getTransactionReceipt = vi.fn(async ({ hash }) => ({
+    status: "success",
+    transactionHash: hash,
+    blockNumber: 40n,
+  }));
   const writeContract = vi.fn().mockResolvedValue(TEST_GASLESS_TX_HASH);
   const signTypedData = vi.fn().mockResolvedValue(TEST_GASLESS_SIGNATURE);
   const publicClient = { readContract, getBlock, getTransactionReceipt } as unknown as import("viem").PublicClient;

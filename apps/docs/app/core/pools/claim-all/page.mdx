@@ -1,0 +1,112 @@
+import { Callout } from "nextra/components";
+
+# claimAllProfits
+
+Claim the signed-in user's rewards from **every eligible pool** with one request and one USDC payout to a sub-account.
+
+```ts
+import { claimAllProfits, getClaimSummary } from "@symmio/trading-core";
+
+const summary = await getClaimSummary(config, { accessToken });
+// Show summary.totalEligibleReward, totalFee and totalNetAmount, then ask the user to confirm.
+
+const idempotencyKey = crypto.randomUUID(); // once per confirmation, reused on retry
+const { operationId } = await claimAllProfits(config, {
+  accessToken,
+  accountAddress: "0xSubAccount…",
+  idempotencyKey,
+  expectedFee: summary.claimFeeUsdc,
+});
+```
+
+There is no pool list and no amount: the service claims what is eligible when it accepts the request. Pools that are not are returned as `skipped`, with a reason. That set can differ from an earlier [`getClaimSummary`](/core/pools/claim-summary).
+
+<Callout type="warning">
+  **Accepted is not paid.** The service reserves the rewards, answers `202 Accepted` and pays later. A resolved
+  `claimAllProfits` call means only that the request was accepted. Follow the operation with
+  [`getClaimAllOperation`](/core/pools/claim-all-operation) and report success only when it is `completed`, or for the
+  paid pools when it is `partial`.
+</Callout>
+
+## Retrying safely
+
+`idempotencyKey` identifies one user confirmation. Create it when the user confirms and keep it until the service answers. After a timeout or a lost response, send the **same** request with the **same** key: if the first one was accepted, the service answers with that operation instead of starting a second payout.
+
+Use a new key for a new confirmation, and whenever the account or the fee changes. The same key with other values is refused with `409` / `65`. This is why the SDK asks for the key instead of creating one: a key made inside the call would be new on every retry.
+
+## Parameters
+
+<Properties>
+  <Property name="accessToken" type="string" required>
+    Bearer token from [`authenticateListing`](/core/pools/listing-auth). Sent as `Authorization: Bearer <token>`. A bad
+    or expired token yields a `401`.
+  </Property>
+  <Property name="accountAddress" type="string" required>
+    The sub-account to credit the USDC to. Must be a sub-account the caller owns.
+  </Property>
+  <Property name="idempotencyKey" type="string" required>
+    A UUID for this user confirmation. See [Retrying safely](#retrying-safely).
+  </Property>
+  <Property name="expectedFee" type="bigint" required>
+    The fee the user saw and confirmed: `claimFeeUsdc` from [`getClaimSummary`](/core/pools/claim-summary), 18-decimal
+    `bigint`. Charged once for the whole payout. The service refuses the claim when it is not the current fee.
+  </Property>
+  <Property name="chainId" type="number" optional>
+    Target chain id. Defaults to the config's `defaultChainId`. There is **no `solverId`**: listing is resolved at chain
+    level.
+  </Property>
+</Properties>
+
+## Returns
+
+`Promise<PoolClaimAllOperation>`: the accepted operation with its first 100 pool results. The fields are described under [`getClaimAllOperation`](/core/pools/claim-all-operation#returns).
+
+## Mutation options
+
+```ts
+import { claimAllProfitsMutationOptions } from "@symmio/trading-core";
+import { useMutation } from "@tanstack/react-query";
+
+const { mutateAsync } = useMutation(claimAllProfitsMutationOptions(config));
+const operation = await mutateAsync({ accessToken, accountAddress, idempotencyKey, expectedFee });
+```
+
+`retry` is `false` in these options, so a default of your query client never sends a claim twice.
+
+## Throws
+
+- `LISTING_NOT_CONFIGURED`: a `SymmError` (`kind: "config"`) when the chain has no `listing` backend.
+- `CLAIM_ALL_PROFITS_FAILED`: the request failed. Any axios failure becomes a `SymmApiError` with the service's `status` and `responseData`. A success response that is not a valid operation throws a plain `SymmError` with the same code.
+
+Several refusals share a status, so read `error_code` in `responseData`:
+
+| Status / `error_code` | Meaning                                                                                            |
+| --------------------- | -------------------------------------------------------------------------------------------------- |
+| `409` / `64`          | The fee changed. Show the new one and ask again, with a new key. Nothing was claimed.              |
+| `409` / `65`          | The key was already used with another account or fee.                                              |
+| `400` / `37`          | The destination is not a sub-account of the signed-in user.                                        |
+| `429`                 | The daily limit was reached (`rateLimits.claimAllPerDay`). `retryAfterMs` holds the wait, if sent. |
+| `503` / `27`          | The service cannot check the request now. Send the same one again after `retryAfterMs`.            |
+| `404`, `405`          | The deployment does not offer Claim All.                                                           |
+
+## isClaimFeeChangedError
+
+```ts
+import { claimAllProfits, isClaimFeeChangedError } from "@symmio/trading-core";
+
+try {
+  await claimAllProfits(config, parameters);
+} catch (error) {
+  if (!isClaimFeeChangedError(error)) throw error;
+  // Read the summary again and let the user confirm the new fee. Do not resend on your own.
+}
+```
+
+Returns `true` only when the error carries `status` `409` and `responseData.error_code` `64`. It also applies to [`claimProfit`](/core/pools/claim).
+
+## Related
+
+- [`getClaimSummary`](/core/pools/claim-summary): what would be claimed, and the fee.
+- [`getClaimAllOperation`](/core/pools/claim-all-operation): the outcome.
+- [`claimProfit`](/core/pools/claim): claims one pool.
+- [`useClaimAllProfits`](/react/pools#useclaimallprofits): the React hook.

@@ -2,7 +2,7 @@ import { Callout } from "nextra/components";
 
 # getClaimHistory
 
-Fetch the signed-in user's **claim history** — their past pool-reward claims, newest first. The authed, per-user read behind a "your claims" panel and the natural companion to [`claimProfit`](/core/pools/claim).
+Fetch the signed-in user's **claim history** — their pool-reward claims, newest first. The authed, per-user read behind a "your claims" panel and the natural companion to [`claimProfit`](/core/pools/claim).
 
 ```ts
 import { getClaimHistory } from "@symmio/trading-core";
@@ -14,7 +14,9 @@ const page = await getClaimHistory(config, {
 });
 ```
 
-The endpoint is **authed and scoped to the caller** — it only ever returns claims the user owns — so the optional filters narrow _within_ that set. Pagination is path-based (`/{start}/{size}`); `count` is the total across all pages, so it is what a pager should divide, not `items.length`.
+The endpoint is **authed and scoped to the caller** — it only ever returns claims the user owns — so the optional filters narrow _within_ that set. Running and failed claims are rows too: check `status`, and count only `completed` ones as paid.
+
+Pagination is path-based (`/{start}/{size}`); `count` is the total across all pages, so it is what a pager should divide, not `items.length`.
 
 <Callout type="info">
   This is a REST read against the listing backend, not a contract call, and it is **authed**: the `accessToken` from
@@ -56,8 +58,10 @@ Pool listing is **chain-level** — one listing backend is served per chain — 
 
 <Returns type="Promise<PoolClaimHistoryPage>">
   One page of the user's claims. `count` is the total across all pages (what a pager divides); `items` is the page's
-  `PoolClaim` rows, newest first. Each row carries `claimRequestId`, the `accountAddress` that received the USDC, the
-  `amount` (18-decimal `bigint` USD), the `transactionHash` (or `null`), and the `time` (Unix seconds).
+  `PoolClaim` rows, newest first. Each row carries `claimRequestId`, its
+  [`status`](/core/pools/claim#following-the-claim), the `accountAddress` it pays to, the `amount` before the fee, the
+  `fee` and `netAmount` (18-decimal `bigint` USD, `null` when the service does not report them), the `transactionHash`
+  (or `null`), and the `time` (Unix seconds).
 </Returns>
 
 ## Query options

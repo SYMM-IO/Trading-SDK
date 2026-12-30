@@ -1,26 +1,32 @@
-import { parseListingValue } from "../markets/to-listing-market";
-import type { PoolClaim, PoolClaimHistoryPage } from "../types";
+import { toListingValue } from "../markets/to-listing-market";
+import type { PoolClaim, PoolClaimHistoryPage, PoolClaimStatus } from "../types";
 import type { GetClaimResponseSchema, SearchClaimsResponseSchema } from "../types/generated/listing-backend";
+
+/** The live record. Deployments that predate claim fees omit the fee and the net amount. */
+type CompatibleClaim = Omit<GetClaimResponseSchema, "fee" | "net_amount"> & {
+  fee?: string | null;
+  net_amount?: string | null;
+};
 
 /**
  * Map one raw claim record into the SDK's {@link PoolClaim}.
  *
- * `amount` is the claimed USDC in **plain decimal units** (`"0.0377"`), the same
- * form as `claimable_reward` on `/v2/profit` — it is scaled up with
- * {@link parseListingValue} to the SDK's uniform 18-decimal `bigint`. The wire's
- * internal `wallet_id` / `market_id` UUIDs are dropped; they address rows in the
- * service, not anything a consumer renders.
+ * The amounts are integer strings scaled by 1e18, read with {@link toListingValue}.
+ * `fee` and `net_amount` are `null` when the service does not report them.
  *
  * @param raw - One claim record from the search response.
  * @returns The normalized claim.
  */
-export function toPoolClaim(raw: GetClaimResponseSchema): PoolClaim {
+export function toPoolClaim(raw: CompatibleClaim): PoolClaim {
   return {
     claimRequestId: raw.claim_request_id,
     walletId: raw.wallet_id,
     marketId: raw.market_id,
     accountAddress: raw.account_address,
-    amount: parseListingValue(raw.amount) ?? 0n,
+    status: raw.status as unknown as PoolClaimStatus,
+    amount: toListingValue(raw.amount) ?? 0n,
+    fee: toListingValue(raw.fee),
+    netAmount: toListingValue(raw.net_amount),
     transactionHash: raw.transaction_hash ?? null,
     time: raw.create_time,
   };

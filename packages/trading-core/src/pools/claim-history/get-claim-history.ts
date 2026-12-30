@@ -4,7 +4,7 @@ import { SymmApiError, SymmError } from "../../shared/errors/symm-error";
 import type { ChainIdParameter, Compute } from "../../shared/types/properties";
 import { resolveListingService } from "../resolve-listing";
 import type { PoolClaimHistoryPage } from "../types";
-import { postSearchClaimsV2ClaimSearchStartSizeGet } from "../types/generated/listing-backend";
+import { getSearchClaimsV2ClaimSearchStartSizeGet } from "../types/generated/listing-backend";
 import { toPoolClaimHistoryPage } from "./to-pool-claim";
 
 /**
@@ -45,8 +45,8 @@ export type GetClaimHistoryParameters = Compute<
 export type GetClaimHistoryReturnType = PoolClaimHistoryPage;
 
 /**
- * Fetch the signed-in user's claim history — their past pool-reward claims,
- * newest first.
+ * Fetch the signed-in user's claim history — their pool-reward claims, newest first.
+ * Running and failed claims are rows too: count only `completed` ones as paid.
  *
  * Hits the authed `/v2/claim/search/{start}/{size}` endpoint with the caller's
  * bearer token; it only ever returns claims the user owns. Optionally narrow to
@@ -79,7 +79,7 @@ export async function getClaimHistory(
   const { start = 0, size = 150 } = parameters;
 
   try {
-    const response = await postSearchClaimsV2ClaimSearchStartSizeGet(
+    const response = await getSearchClaimsV2ClaimSearchStartSizeGet(
       start,
       size,
       {

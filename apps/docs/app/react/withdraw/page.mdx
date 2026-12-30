@@ -133,9 +133,9 @@ Display mapping, sorting requests, polling cadence and product cache policy rema
 with the consumer. See the [core batch read](/core/symmio-contract/get-pending-withdraw-requests-batch)
 for the complete input/output contract.
 
-Withdrawal write hooks refresh batch queries after a successful receipt. With
-`waitForReceipt: false`, the write returns at broadcast and does not refresh the
-batch query. The caller must confirm the transaction and invalidate
+Withdrawal write hooks refresh batch queries after a successful receipt or a verified gasless success with a missing hash. In the latter case, keep the request ID from `GASLESS_SUCCEEDED_WITHOUT_TX` and [look up the hash](/react/gasless#usegaslessrequest). Avoid resubmission.
+
+With `waitForReceipt: false`, a broadcast alone leaves the batch query unchanged. The caller must confirm the transaction and invalidate
 `getPendingWithdrawRequestsBatchQueryKey` in the affected config scope afterward.
 An immediate broadcast-time read could still return the old on-chain list.
 

@@ -13,7 +13,7 @@ import {
   withdrawAutoMutationOptions,
   type WithdrawAutoParameters,
 } from "@symmio/trading-core";
-import { useMutation, useQueryClient, type UseMutationResult } from "@tanstack/react-query";
+import { useQueryClient, type UseMutationResult } from "@tanstack/react-query";
 import type { Address } from "viem";
 import { useAutomaticTimelock } from "../account-layer/use-automatic-timelock";
 import { useSubAccount } from "../account-layer/use-sub-account";
@@ -23,6 +23,7 @@ import type { SymmioRequestError } from "../errors/symmio-request-error";
 import { useSymmioChainId } from "../provider/use-symmio-chain-id";
 import { useSymmioConfig } from "../provider/use-symmio-config";
 import { resolveWriteResult, type AutomaticTimelockWriteParameters, type WriteResult } from "../transactions";
+import { useWriteMutation } from "../transactions/use-write-mutation";
 import { predicateMatch } from "../utils";
 
 /**
@@ -108,8 +109,8 @@ export function useWithdraw(parameters: UseWithdrawParameters = {}): UseWithdraw
 
   const base = withdrawAutoMutationOptions(config);
 
-  return useMutation<WithdrawResult, SymmioRequestError, UseWithdrawVariables>({
-    mutationKey: base.mutationKey,
+  return useWriteMutation<WithdrawResult, UseWithdrawVariables>({
+    ...base,
     mutationFn: async (variables) => {
       let authorization = variables.timelock;
       try {
@@ -168,9 +169,9 @@ export function useWithdraw(parameters: UseWithdrawParameters = {}): UseWithdraw
         throw authorization ? normalizeProtectedWriteError(err, authorization) : normalizeSymmError(err);
       }
     },
-    onSuccess: (result) => {
+    refresh: (result) => {
       /** Broadcast-only callers own confirmation and the later batch refresh. */
-      if (result.receipt) {
+      if (!result || result.receipt) {
         void queryClient.invalidateQueries({
           predicate: predicateMatch(getPendingWithdrawRequestsBatchQueryKey, {
             configKey: config.getChainConfigKey(resolvedChainId),

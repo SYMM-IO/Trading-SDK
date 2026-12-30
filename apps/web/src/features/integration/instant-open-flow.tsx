@@ -444,7 +444,14 @@ function FundStatus({
     );
   }
   if (deposit.error) {
-    return <ResultError testId="instant-open-fund-status" kind={deposit.error.kind} message={deposit.error.message} />;
+    return (
+      <ResultError
+        testId="instant-open-fund-status"
+        kind={deposit.error.kind}
+        code={deposit.error.code}
+        message={deposit.error.message}
+      />
+    );
   }
   if (deposit.isSuccess) {
     return (

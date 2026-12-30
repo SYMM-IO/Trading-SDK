@@ -7,9 +7,7 @@ describe("toUserPoolProfit", () => {
     const raw: LPTokenProfitSchema = {
       user_balance_in_tokens: "1000000000000000000",
       user_balance_in_usdc: "2500000000000000000",
-      // claimable_reward is reported in PLAIN decimal units, not 1e18-scaled,
-      // so "0.3" (dollars) scales up to 300000000000000000n — unlike its siblings.
-      claimable_reward: "0.3",
+      claimable_reward: "300000000000000000",
       claimed_reward: "400000000000000000",
       user_deposited_token_amount: "5000000000000000000",
       user_lp_amount: "6000000000000000000",
@@ -44,14 +42,13 @@ describe("toUserPoolProfit", () => {
     });
   });
 
-  it("scales the plain-decimal claimable_reward while reading its 1e18 siblings as-is", () => {
-    // Real /v2/profit body: claimable_reward is a plain decimal ("0.0377…"),
-    // its siblings are 1e18-scaled integers. Running claimable_reward through
-    // toListingValue would truncate it to 0n — the bug this guards against.
+  it("reads claimable_reward at the same 1e18 scale as its siblings", () => {
+    // The service once sent this field as a plain decimal. Scaling today's integer up
+    // again would report $0.0377 as 37,699,391,270,769,714 dollars.
     const raw: LPTokenProfitSchema = {
       user_balance_in_tokens: "487586524151501703384",
       user_balance_in_usdc: "217083643885732821",
-      claimable_reward: "0.037699391270769714",
+      claimable_reward: "37699391270769714",
       claimed_reward: "54809860294669296",
       user_deposited_token_amount: "0",
       user_lp_amount: "43279622898910400053",

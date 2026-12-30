@@ -1,7 +1,8 @@
 import type { Config } from "../../core/config";
+import { reconcileGaslessRequest } from "../../gasless/request-outcomes";
 import { resolveGaslessService } from "../../gasless/resolve-gasless";
-import { isGaslessRequestTerminal, type GaslessService } from "../../gasless/types";
-import type { SymmError } from "../../shared/errors/symm-error";
+import { isGaslessRequestTerminal, type GaslessRequest, type GaslessService } from "../../gasless/types";
+import { SymmError } from "../../shared/errors/symm-error";
 import type { ChainIdParameter, Compute } from "../../shared/types/properties";
 import { acquireGaslessStreamSelector, releaseGaslessStreamSelector } from "./gasless-stream-hub";
 import { canResolveGaslessStreamUrl, resolveGaslessStreamUrl } from "./resolve-gasless-stream-url";
@@ -67,19 +68,35 @@ export function watchGaslessRequest(config: Config, parameters: WatchGaslessRequ
   const gasless = resolveGaslessService(config, { chainId });
   const endpoint = resolveGaslessStreamUrl(chain.chainId, gasless, service);
   const selector = { kind: "request", requestId } as const;
+  let streamLive = false;
 
   return acquireGaslessStreamSelector(config, {
     endpoint,
     selector,
     listener: {
       onUpdate: (update) => {
+        if (!update.request) return onUpdate(update);
+        let request: GaslessRequest;
+        try {
+          request = reconcileGaslessRequest(config, chain.chainId, update.request, gasless.url);
+        } catch (error) {
+          if (!(error instanceof SymmError)) throw error;
+          onStatusChange?.("degraded", { reason: "protocol-error", detail: error.message });
+          onError?.(error);
+          return;
+        }
+        if (streamLive) onStatusChange?.("live", null);
         /** A terminal record ends the subscription: the gateway sends nothing more. */
-        if (update.request && isGaslessRequestTerminal(update.request.status)) {
+        if (isGaslessRequestTerminal(request.status)) {
           releaseGaslessStreamSelector(config, endpoint.url, selector);
         }
-        onUpdate(update);
+        onUpdate({ ...update, request });
       },
-      onStatusChange,
+      onStatusChange: (status, detail) => {
+        // Pause polling only after this watcher verifies the record against the known outcome.
+        streamLive = status === "live";
+        if (!streamLive) onStatusChange?.(status, detail);
+      },
       onError,
     },
   });

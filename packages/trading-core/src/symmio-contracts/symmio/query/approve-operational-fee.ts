@@ -15,6 +15,7 @@ import { approveOperationalFee, type ApproveOperationalFeeParameters } from "../
 export function approveOperationalFeeMutationOptions(config: Config) {
   return {
     mutationKey: ["approveOperationalFee"] as const,
+    retry: false as const,
     mutationFn: (variables: ApproveOperationalFeeParameters) => approveOperationalFee(config, variables),
   };
 }

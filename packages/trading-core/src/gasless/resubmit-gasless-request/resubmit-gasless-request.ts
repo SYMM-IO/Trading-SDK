@@ -3,6 +3,8 @@ import type { Config } from "../../core/config";
 import { SymmError } from "../../shared/errors/symm-error";
 import { getGaslessWalletAddress } from "../get-gasless-wallet-address/get-gasless-wallet-address";
 import { postGaslessSubmit, resolveGaslessHttp } from "../http";
+import { gaslessReplayDigest, linkGaslessNonceReplay } from "../nonce-lock";
+import { rememberGaslessAcceptance } from "../request-outcomes";
 import { assertGaslessDepositWallet, toGaslessDepositReceipt } from "../to-gasless-deposit-receipt";
 import { toGaslessSubmitReceipt } from "../to-gasless-submit-receipt";
 import type { GaslessDepositSubmitReceipt, GaslessSubmitReceipt } from "../types";
@@ -101,15 +103,18 @@ export async function resubmitGaslessRequest(
     const walletIds = Array.isArray(record.walletIds)
       ? record.walletIds.map((walletId, index) => parseGaslessWalletId(walletId, `walletIds[${index}]`))
       : [];
+    const digest = gaslessReplayDigest(submit);
     const raw = await postGaslessSubmit<GaslessWireOperationAccepted>(context, path, body, idempotencyKey, {
       replay: true,
     });
-    return toGaslessSubmitReceipt(raw, {
+    const receipt = toGaslessSubmitReceipt(raw, {
       owner,
       walletIds,
       idempotencyKey,
       protocolInstance: context.protocolInstance,
     });
+    linkGaslessNonceReplay(config, digest, receipt);
+    return rememberGaslessAcceptance(config, chainId, "operations", receipt);
   }
 
   const owner = requireAddress(record, "owner");
@@ -129,5 +134,5 @@ export async function resubmitGaslessRequest(
     protocolInstance: context.protocolInstance,
   });
   assertGaslessDepositWallet(receipt, { walletId, depositAddress, url: context.baseURL, path });
-  return receipt;
+  return rememberGaslessAcceptance(config, chainId, "deposits", receipt);
 }

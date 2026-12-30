@@ -1,7 +1,7 @@
 import type { Address } from "viem";
 import type { Config } from "../../../core/config";
+import { readInstantLayerNonce } from "../../../gasless/nonce-readers";
 import type { ChainIdParameter, Compute } from "../../../shared/types/properties";
-import { instantLayerAbi } from "../../abi/v0.8.6/instant-layer";
 
 /**
  * Parameters for {@link getInstantLayerNonce}.
@@ -42,15 +42,5 @@ export async function getInstantLayerNonce(
   config: Config,
   parameters: GetInstantLayerNonceParameters,
 ): Promise<GetInstantLayerNonceReturnType> {
-  const { chainId, account } = parameters;
-
-  const { addresses } = config.getChainConfig(chainId);
-  const client = config.getClient({ chainId });
-
-  return client.readContract({
-    address: addresses.instantLayerAddress,
-    abi: instantLayerAbi,
-    functionName: "nonces",
-    args: [account],
-  });
+  return readInstantLayerNonce(config, parameters);
 }

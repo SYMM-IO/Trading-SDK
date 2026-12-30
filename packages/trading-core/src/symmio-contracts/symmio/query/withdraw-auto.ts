@@ -23,6 +23,7 @@ import { withdrawAuto, type WithdrawAutoParameters } from "../actions/withdraw-a
 export function withdrawAutoMutationOptions(config: Config) {
   return {
     mutationKey: ["withdrawAuto"] as const,
+    retry: false as const,
     mutationFn: (variables: WithdrawAutoParameters) => withdrawAuto(config, variables),
   };
 }

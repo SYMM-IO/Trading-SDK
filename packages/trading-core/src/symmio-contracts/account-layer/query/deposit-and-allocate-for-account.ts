@@ -23,6 +23,7 @@ import {
 export function depositAndAllocateForAccountMutationOptions(config: Config) {
   return {
     mutationKey: ["depositAndAllocateForAccount"] as const,
+    retry: false as const,
     mutationFn: (variables: DepositAndAllocateForAccountParameters) => depositAndAllocateForAccount(config, variables),
   };
 }

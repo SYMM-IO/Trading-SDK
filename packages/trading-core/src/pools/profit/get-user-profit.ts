@@ -43,10 +43,7 @@ export type GetUserProfitReturnType = UserPoolProfit;
  *
  * This hits the authed `/v2/profit/{token_contract_address}` endpoint with the
  * caller's bearer token. Every value is normalized to a `bigint` at
- * `LISTING_VALUE_DECIMALS`, absent ones defaulting to `0n` — even though the wire
- * is not uniform: most fields are 1e18-scaled integers, but `claimable_reward`
- * arrives in plain decimal units and is scaled up (see `toUserPoolProfit`).
- * Enigma-only.
+ * `LISTING_VALUE_DECIMALS`, absent ones defaulting to `0n`. Enigma-only.
  * HTTP 404 with backend error code 22 (Market not listed) confirms no LP position
  * and returns zero stake fields. Other failures remain errors; this action does not retry.
  *

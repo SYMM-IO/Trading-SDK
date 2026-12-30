@@ -4,8 +4,10 @@ import { PageHeader } from "@/components/page-header";
 import { MethodGroup } from "../inspector/method-group";
 import { useSolverKindActive } from "../solvers/solver-target";
 import { CancelWithdrawCard } from "./cancel-withdraw-card";
+import { ClaimAllCard } from "./claim-all-card";
 import { ClaimCard } from "./claim-card";
 import { ClaimHistoryCard } from "./claim-history-card";
+import { ClaimSummaryCard } from "./claim-summary-card";
 import { CreatePoolCard } from "./create-pool-card";
 import { DepositAddressCard } from "./deposit-address-card";
 import { ListingAuthCard } from "./listing-auth-card";
@@ -104,10 +106,12 @@ export function PoolsShell() {
           <CreatePoolCard />
         </MethodGroup>
 
-        <MethodGroup label="Your pools" count={3}>
+        <MethodGroup label="Your pools" count={5}>
           <YourPoolsCard />
           <UserRewardsCard />
           <UserTransactionsCard />
+          <ClaimSummaryCard />
+          <ClaimAllCard />
         </MethodGroup>
 
         {/* The wallet's position in one pool: the bar picks it, the three authed cards read it. */}

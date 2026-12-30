@@ -1,24 +1,31 @@
-import { parseListingValue } from "../markets/to-listing-market";
-import type { PoolClaimResult } from "../types";
+import { toListingValue } from "../markets/to-listing-market";
+import type { PoolClaimResult, PoolClaimStatus } from "../types";
 import type { ClaimProfitResponseSchema } from "../types/generated/listing-backend";
+
+/** The live body. Deployments that predate claim fees omit the fee and the net amount. */
+type CompatibleClaimResponse = Omit<ClaimProfitResponseSchema, "fee" | "net_amount" | "transaction_hash"> & {
+  fee?: string | null;
+  net_amount?: string | null;
+  transaction_hash?: string | null;
+};
 
 /**
  * Map the `/v2/claim` response into the SDK's {@link PoolClaimResult}.
  *
- * `amount` echoes the claimed reward, which the listing service reports in
- * **plain decimal units** (`"0.0377"` = `$0.0377`) — the same form as
- * `claimable_reward` on `/v2/profit`, not the 1e18-scaled integer most fields
- * use. It is scaled up with {@link parseListingValue} to the SDK's uniform
- * 18-decimal `bigint` (absent → `0n`). `transaction_hash` is optional on the
- * wire — a pending or hash-less claim yields `null`, never `undefined`.
+ * `amount` echoes the requested reward as an integer string scaled by 1e18, the scale
+ * the request was sent in, and is read with {@link toListingValue} (absent → `0n`).
+ * `fee` and `net_amount` are `null` when the service does not report them, never an
+ * invented zero.
  *
  * @param response - The raw `claimProfitV2ClaimPost` response body.
- * @returns The normalized claim receipt.
+ * @returns The normalized receipt of the accepted claim.
  */
-export function toClaimResult(response: ClaimProfitResponseSchema): PoolClaimResult {
+export function toClaimResult(response: CompatibleClaimResponse): PoolClaimResult {
   return {
-    status: response.status,
-    amountClaimed: parseListingValue(response.amount) ?? 0n,
+    status: response.status as unknown as PoolClaimStatus,
+    amountClaimed: toListingValue(response.amount) ?? 0n,
+    fee: toListingValue(response.fee),
+    netAmount: toListingValue(response.net_amount),
     claimRequestId: response.claim_request_id,
     transactionHash: response.transaction_hash ?? null,
   };

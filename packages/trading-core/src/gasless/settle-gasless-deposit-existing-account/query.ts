@@ -19,6 +19,7 @@ import {
 export function settleGaslessDepositExistingAccountMutationOptions(config: Config) {
   return {
     mutationKey: ["settleGaslessDepositExistingAccount"] as const,
+    retry: false as const,
     mutationFn: (
       variables: SettleGaslessDepositExistingAccountParameters,
     ): Promise<SettleGaslessDepositExistingAccountReturnType> => settleGaslessDepositExistingAccount(config, variables),

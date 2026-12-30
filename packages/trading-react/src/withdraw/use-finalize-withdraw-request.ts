@@ -8,12 +8,13 @@ import {
   getWithdrawableTimeQueryKey,
   type FinalizeWithdrawRequestParameters,
 } from "@symmio/trading-core";
-import { useMutation, useQueryClient, type UseMutationResult } from "@tanstack/react-query";
+import { useQueryClient, type UseMutationResult } from "@tanstack/react-query";
 import { normalizeSymmError } from "../errors/normalize-symm-error";
 import type { SymmioRequestError } from "../errors/symmio-request-error";
 import { useSymmioChainId } from "../provider/use-symmio-chain-id";
 import { useSymmioConfig } from "../provider/use-symmio-config";
 import { resolveWriteResult, type WriteParameters, type WriteResult } from "../transactions";
+import { useWriteMutation } from "../transactions/use-write-mutation";
 import { predicateMatch } from "../utils";
 
 /**
@@ -52,8 +53,8 @@ export function useFinalizeWithdrawRequest(
 
   const base = finalizeWithdrawRequestMutationOptions(config);
 
-  return useMutation<FinalizeWithdrawRequestResult, SymmioRequestError, FinalizeWithdrawRequestParameters>({
-    mutationKey: base.mutationKey,
+  return useWriteMutation<FinalizeWithdrawRequestResult, FinalizeWithdrawRequestParameters>({
+    ...base,
     mutationFn: async (variables) => {
       try {
         const resolvedChainId = variables.chainId ?? chainId;
@@ -67,9 +68,9 @@ export function useFinalizeWithdrawRequest(
         throw normalizeSymmError(err);
       }
     },
-    onSuccess: (result, variables) => {
+    refresh: (result, variables) => {
       /** Broadcast-only callers own confirmation and the later batch refresh. */
-      if (result.receipt) {
+      if (!result || result.receipt) {
         void queryClient.invalidateQueries({
           predicate: predicateMatch(getPendingWithdrawRequestsBatchQueryKey, {
             configKey: config.getChainConfigKey(variables.chainId ?? chainId),
