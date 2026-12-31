@@ -262,6 +262,33 @@ describe("prepareInstantOpenParams", () => {
     expect(result.margin?.amount).toBe(65_938_100_000_000_000_000n);
   });
 
+  it("funds the static open fee of the market's token chain (base fee plus swap gas fee)", async () => {
+    resolveMarket.mockResolvedValue({ name: "BTCUSDT", pricePrecision: 2, quantityPrecision: 3, chainId: 8453 });
+    // base 0.1 + swap gas 0.02 of the market's token chain, added by the shared resolver.
+    resolveSolverInfo.mockResolvedValue({ staticSolverFeeOpen: "0.12", staticSolverFeeClose: "0.12" });
+
+    const result = await prepareInstantOpenParams(config, { ...PARAMS, estimatedOpenPrice: "64790.2" });
+
+    expect(resolveSolverInfo).toHaveBeenCalledWith(
+      config,
+      expect.objectContaining({ marketId: 1, marketChainId: 8453 }),
+    );
+    // Same lock as above (65.4381) + 0.12: the swap gas fee is funded, not taken from the position.
+    expect(result.margin?.amount).toBe(65_558_100_000_000_000_000n);
+  });
+
+  it.each([0, null])("forwards a pre-filled market token chain %j to the market resolver", async (chainId) => {
+    await prepareInstantOpenParams(config, { ...PARAMS, market: { id: 1, chainId } });
+
+    expect(resolveMarket).toHaveBeenCalledWith(config, expect.objectContaining({ marketChainId: chainId }));
+  });
+
+  it("rejects when the static fees cannot be resolved, instead of funding the open without them", async () => {
+    resolveSolverInfo.mockRejectedValue(new Error("FETCH_SOLVER_INFO_FAILED"));
+
+    await expect(prepareInstantOpenParams(config, PARAMS)).rejects.toThrow("FETCH_SOLVER_INFO_FAILED");
+  });
+
   it("skips the solver-info resolution on a non-lowcap solver", async () => {
     await prepareInstantOpenParams(config, { ...PARAMS, solverId: "rasa" });
 

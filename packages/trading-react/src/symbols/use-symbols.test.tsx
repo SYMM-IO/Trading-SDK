@@ -34,6 +34,7 @@ const RESULT = [
     minAcceptableQuoteValue: "0",
     minAcceptablePortionLf: "0",
     tokenAddress: "",
+    chainId: null,
     fundingRateEpochDuration: "0",
     fundingRateWindowTime: "0",
     stateLong: 3,

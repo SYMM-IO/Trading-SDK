@@ -118,6 +118,33 @@ describe("getInstantOpenFees", () => {
     );
   });
 
+  it("prices the static open leg for the market, on the token chain read with the market row", async () => {
+    resolveMarket.mockResolvedValue({ ...(await resolveMarket()), chainId: 8453 });
+    // base 0.1 + swap gas 0.02 of the market's token chain, added by the shared resolver.
+    resolveSolverInfo.mockResolvedValue({ staticSolverFeeOpen: "0.12", staticSolverFeeClose: "0.12" });
+
+    const fees = await getInstantOpenFees(config, PARAMS);
+
+    expect(resolveSolverInfo).toHaveBeenCalledWith(
+      config,
+      expect.objectContaining({ marketId: PARAMS.market.id, marketChainId: 8453 }),
+    );
+    expect(fees.kind === "enigma" && fees.staticSolverFeeOpen).toBe("0.12");
+    expect(fees.totalFee).toBe("0.524"); // 0.404 + 0.12
+  });
+
+  it.each([0, null])("forwards a pre-filled market token chain %j to the market resolver", async (chainId) => {
+    await getInstantOpenFees(config, { ...PARAMS, market: { ...PARAMS.market, chainId } });
+
+    expect(resolveMarket).toHaveBeenCalledWith(config, expect.objectContaining({ marketChainId: chainId }));
+  });
+
+  it("rejects when the static fees cannot be resolved, instead of previewing a zero static leg", async () => {
+    resolveSolverInfo.mockRejectedValue(new Error("FETCH_SOLVER_INFO_FAILED"));
+
+    await expect(getInstantOpenFees(config, PARAMS)).rejects.toThrow("FETCH_SOLVER_INFO_FAILED");
+  });
+
   it("returns the platform open leg only on a majors solver — no estimate call", async () => {
     const fees = await getInstantOpenFees(config, { ...PARAMS, solverId: "rasa" });
 

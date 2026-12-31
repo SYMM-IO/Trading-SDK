@@ -10,6 +10,8 @@ import axios from "axios";
 
 export interface ApiContractSymbol {
   asset?: string;
+  /** Token chain from price service; null when unknown */
+  chain_id?: number;
   funding_rate_epoch_duration?: string;
   funding_rate_window_time?: string;
   hedger_fee_close?: string;
@@ -154,11 +156,20 @@ export interface ApiGetQuotesResponse {
   quotes?: ApiQuoteInfo[];
 }
 
+export interface ApiSwapGasFeeInfo {
+  chain_id?: number;
+  /** USD amount added to the static open fee and to each static close fee, including partial closes. */
+  fee?: string;
+}
+
 export interface ApiGetSolverInfoResponse {
   /** Configured USD amount per instant close, including each partial close, before signed fee-cap adjustments. */
   static_solver_fee_close?: string;
   /** Configured USD amount per instant open, before signed fee-cap adjustments. */
   static_solver_fee_open?: string;
+  /** Per-chain USD amounts added to both static fees for markets whose token is on that chain. A market with
+   * an unknown chain_id, or on a chain not listed here, adds zero. */
+  swap_gas_fees?: ApiSwapGasFeeInfo[];
 }
 
 export interface ApiPeriodStats {
@@ -267,6 +278,8 @@ export interface ApiRevenueResponse {
 
 export interface ApiSymbolResponse {
   asset?: string;
+  /** Token chain from price service; null when unknown */
+  chain_id?: number;
   funding_rate_epoch_duration?: string;
   funding_rate_window_time?: string;
   hedger_fee_close?: string;

@@ -36,7 +36,7 @@ Instant Open **defers close fees** — the open funds only its open-side legs, s
 
 - **Platform close fee** — taken from the position's allocated balance **after** PnL settlement.
 - **Solver close fee** — priced by the position's real **holding time** (the [time-decaying rate](/core/solvers#solver-close-fee) that starts at the early rate and decays to the standard rate), and **capped** by the `closeRateCap` the quote signed at open. A longer hold pays less.
-- **Static close fee** — the flat USD close amount from the solver's [`getSolverInfo`](/core/solvers#getsolverinfo) (charged on each partial close too).
+- **Static close fee** — the flat USD close amount: the solver's base static close fee plus the swap gas fee of the market's token chain ([`getStaticSolverFees`](/core/solvers#getstaticsolverfees)). Charged on each partial close too.
 
 <Callout type="info">
   **Liquidation charges no fees.** These close fees are collected only on a user-initiated close, not when a position is
@@ -319,34 +319,34 @@ if (fees.kind === "enigma") console.log(fees.closeSolverFee, fees.closeSolverFee
 
 ### Parameters
 
-Required = the close intent only. Every optional field you pre-fill skips its network fetch — pass `markPrice`, `feeRates`, `solverInfo`, and full market metadata and the function is pure math with zero network hops.
+Required = the close intent only. Every optional field you pre-fill skips its network fetch — pass `markPrice`, `feeRates`, `solverInfo`, and full market metadata (including `chainId`, the market's token chain) and the function is pure math with zero network hops. What you omit the SDK reads itself; the solver info and the market's token chain are reused for 60 seconds.
 
-| Name                | Type                         | Required | Notes                                                                                                                                                                                                                        |
-| ------------------- | ---------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `subAccountAddress` | `Address`                    | ✔        | PartyA the platform close-fee rate is read for (`getFeeForUser`).                                                                                                                                                            |
-| `market`            | `InstantCloseFeesMarketData` | ✔        | `{ id }`, plus optional pre-fetched `name`, precisions, and the close-fee schedule fields (`hedgerFeeClose`, `hedgerFeeCloseEarlyRate`, `hedgerFeeCloseEarlyThreshold`, `hedgerFeeCloseStandardThreshold`, `hedgerFeeOpen`). |
-| `quantity`          | `string`                     | ✔        | Leveraged base-asset amount being closed (decimal string) — partial or full.                                                                                                                                                 |
-| `openedAt`          | `bigint \| number?`          |          | When the position opened, unix seconds — holding time is `now − openedAt`. Omit ⇒ worst case (holding `0`, the peak rate).                                                                                                   |
-| `now`               | `number?`                    |          | Unix-seconds override for "now". Defaults to the current clock; pass a fixed value for deterministic previews/tests.                                                                                                         |
-| `markPrice`         | `string?`                    |          | Pre-fetched mark price (decimal). Omit to fetch via the price service.                                                                                                                                                       |
-| `feeRates`          | `FeeForUser?`                |          | Pre-fetched on-chain fee rates. Omit to fetch via `getFeeForUser`.                                                                                                                                                           |
-| `solverInfo`        | `EnigmaSolverInfo?`          |          | Pre-fetched solver static fees. Lowcap/Enigma only — ignored elsewhere. Omit to fetch via `getSolverInfo` (fail-soft).                                                                                                       |
-| `chainId`           | `number?`                    |          | Optional chain override.                                                                                                                                                                                                     |
-| `solverId`          | `string?`                    |          | Optional solver override.                                                                                                                                                                                                    |
+| Name                | Type                         | Required | Notes                                                                                                                                                                                                                                                                                                           |
+| ------------------- | ---------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `subAccountAddress` | `Address`                    | ✔        | PartyA the platform close-fee rate is read for (`getFeeForUser`).                                                                                                                                                                                                                                               |
+| `market`            | `InstantCloseFeesMarketData` | ✔        | `{ id }`, plus optional pre-fetched `name`, precisions, the close-fee schedule fields (`hedgerFeeClose`, `hedgerFeeCloseEarlyRate`, `hedgerFeeCloseEarlyThreshold`, `hedgerFeeCloseStandardThreshold`, `hedgerFeeOpen`) and `chainId` (the market's token chain — selects the swap gas fee; `null` = no chain). |
+| `quantity`          | `string`                     | ✔        | Leveraged base-asset amount being closed (decimal string) — partial or full.                                                                                                                                                                                                                                    |
+| `openedAt`          | `bigint \| number?`          |          | When the position opened, unix seconds — holding time is `now − openedAt`. Omit ⇒ worst case (holding `0`, the peak rate).                                                                                                                                                                                      |
+| `now`               | `number?`                    |          | Unix-seconds override for "now". Defaults to the current clock; pass a fixed value for deterministic previews/tests.                                                                                                                                                                                            |
+| `markPrice`         | `string?`                    |          | Pre-fetched mark price (decimal). Omit to fetch via the price service.                                                                                                                                                                                                                                          |
+| `feeRates`          | `FeeForUser?`                |          | Pre-fetched on-chain fee rates. Omit to fetch via `getFeeForUser`.                                                                                                                                                                                                                                              |
+| `solverInfo`        | `EnigmaSolverInfo?`          |          | Pre-fetched raw `getSolverInfo` result (base fees + `swapGasFees`). Lowcap/Enigma only — ignored elsewhere. Omit and the SDK reads and reuses it; a failed read rejects with `FETCH_SOLVER_INFO_FAILED`, it is not a zero fee (HTTP 404 ⇒ `"0"`).                                                               |
+| `chainId`           | `number?`                    |          | Optional chain override.                                                                                                                                                                                                                                                                                        |
+| `solverId`          | `string?`                    |          | Optional solver override.                                                                                                                                                                                                                                                                                       |
 
 ### Returns
 
 `GetInstantCloseFeesReturnType` — `EnigmaInstantCloseFees | RasaInstantCloseFees`, discriminated on `kind`. Every kind carries `platformCloseFee`, `notional` (the close notional `quantity × markPrice` the rates were applied to), and `totalFee`; narrow on `kind` to reach the lowcap-only legs:
 
-| Field                  | Kind     | Notes                                                                                      |
-| ---------------------- | -------- | ------------------------------------------------------------------------------------------ |
-| `platformCloseFee`     | both     | Platform close leg, charged on-chain after PnL settlement.                                 |
-| `notional`             | both     | Close notional the rates were applied to (decimal string).                                 |
-| `totalFee`             | both     | Sum of every close leg this kind charges.                                                  |
-| `closeSolverFee`       | `enigma` | Solver close leg at the priced holding time, capped on-chain by the signed `closeRateCap`. |
-| `closeSolverFeeRate`   | `enigma` | The rate the leg was priced at (decimal fraction string) — for rate displays.              |
-| `holdingSeconds`       | `enigma` | Holding time the schedule was evaluated at, in seconds.                                    |
-| `staticSolverFeeClose` | `enigma` | Flat USD static close leg from `/info` — size-independent, `"0"` when the solver omits it. |
+| Field                  | Kind     | Notes                                                                                                                                                               |
+| ---------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `platformCloseFee`     | both     | Platform close leg, charged on-chain after PnL settlement.                                                                                                          |
+| `notional`             | both     | Close notional the rates were applied to (decimal string).                                                                                                          |
+| `totalFee`             | both     | Sum of every close leg this kind charges.                                                                                                                           |
+| `closeSolverFee`       | `enigma` | Solver close leg at the priced holding time, capped on-chain by the signed `closeRateCap`.                                                                          |
+| `closeSolverFeeRate`   | `enigma` | The rate the leg was priced at (decimal fraction string) — for rate displays.                                                                                       |
+| `holdingSeconds`       | `enigma` | Holding time the schedule was evaluated at, in seconds.                                                                                                             |
+| `staticSolverFeeClose` | `enigma` | Flat USD static close leg: the base amount from `/info` plus the swap gas fee of the market's token chain — size-independent, `"0"` when the solver publishes none. |
 
 ### Errors
 

@@ -97,7 +97,33 @@ describe("resolveMarket", () => {
   it("fetches and extracts metadata for the matching market id", async () => {
     getContractSymbols.mockResolvedValue({ data: { symbols: [MARKET] } });
     const result = await resolveMarket(config, { marketId: 1 });
-    expect(result).toEqual({ name: "BTCUSDT", pricePrecision: 2, quantityPrecision: 3 });
+    expect(result).toEqual({ name: "BTCUSDT", pricePrecision: 2, quantityPrecision: 3, chainId: null });
+  });
+
+  it("returns the token chain of a fetched lowcap market, keeping chain 0", async () => {
+    getContractSymbols.mockResolvedValue({ data: { symbols: [{ ...MARKET, chain_id: 0 }] } });
+    expect(await resolveMarket(config, { marketId: 1 })).toMatchObject({ chainId: 0 });
+
+    getContractSymbols.mockResolvedValue({ data: { symbols: [{ ...MARKET, chain_id: 8453 }] } });
+    expect(await resolveMarket(config, { marketId: 1 })).toMatchObject({ chainId: 8453 });
+  });
+
+  it("uses a pre-filled token chain instead of the fetched one, including an explicit null", async () => {
+    getContractSymbols.mockResolvedValue({ data: { symbols: [{ ...MARKET, chain_id: 8453 }] } });
+    expect(await resolveMarket(config, { marketId: 1, marketChainId: 42161 })).toMatchObject({ chainId: 42161 });
+    expect(await resolveMarket(config, { marketId: 1, marketChainId: null })).toMatchObject({ chainId: null });
+  });
+
+  it("carries a pre-filled token chain through without fetching, and never fetches for it alone", async () => {
+    const prefilled = { marketId: 1, marketName: "FOO", pricePrecision: 4, quantityPrecision: 5 };
+    expect(await resolveMarket(config, { ...prefilled, marketChainId: 0 })).toEqual({
+      name: "FOO",
+      pricePrecision: 4,
+      quantityPrecision: 5,
+      chainId: 0,
+    });
+    expect(await resolveMarket(config, prefilled)).not.toHaveProperty("chainId");
+    expect(getContractSymbols).not.toHaveBeenCalled();
   });
 
   it("resolves disabled-market metadata and permits preparing an order", async () => {
@@ -135,7 +161,7 @@ describe("resolveMarket", () => {
   it("prefers a caller-supplied name but fills precision from the solver", async () => {
     getContractSymbols.mockResolvedValue({ data: { symbols: [MARKET] } });
     const result = await resolveMarket(config, { marketId: 1, marketName: "Custom" });
-    expect(result).toEqual({ name: "Custom", pricePrecision: 2, quantityPrecision: 3 });
+    expect(result).toEqual({ name: "Custom", pricePrecision: 2, quantityPrecision: 3, chainId: null });
   });
 
   it("reads the targeted solver's listing, not the chain default's", async () => {
@@ -159,7 +185,7 @@ describe("resolveMarket", () => {
 
     const result = await resolveMarket(multiSolverConfig, { chainId: SymmioSupportedChainId.BASE, marketId: 1 });
 
-    expect(result).toEqual({ name: "BTCUSDT", pricePrecision: 2, quantityPrecision: 3 });
+    expect(result).toEqual({ name: "BTCUSDT", pricePrecision: 2, quantityPrecision: 3, chainId: null });
     expect(getContractSymbols).toHaveBeenCalledWith({ baseURL: "https://enigma.test" });
     expect(getContractSymbolsContractSymbolsGet).not.toHaveBeenCalled();
   });
@@ -204,6 +230,7 @@ describe("resolveMarket", () => {
       quantityPrecision: 5,
       minOpenSolverFeeCap: "0.0005",
       minCloseSolverFeeCap: "0.0003",
+      chainId: null,
     });
     expect(getContractSymbols).toHaveBeenCalledTimes(1);
   });

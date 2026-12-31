@@ -63,6 +63,14 @@ export function EnigmaSolverInfoCard() {
             <dd className="text-foreground font-mono">{query.data.staticSolverFeeClose ?? "—"}</dd>
           </div>
           <div className="flex items-center gap-2">
+            <dt className="text-muted-foreground">swapGasFees:</dt>
+            <dd className="text-foreground font-mono" data-testid="result-getSolverInfo-swap-gas-fees">
+              {query.data.swapGasFees?.length
+                ? query.data.swapGasFees.map((row) => `chain ${row.chainId}: ${row.fee}`).join(", ")
+                : "—"}
+            </dd>
+          </div>
+          <div className="flex items-center gap-2">
             <dt className="text-muted-foreground">minInstantOpenCollateralUsd:</dt>
             <dd className="text-foreground font-mono">{query.data.minInstantOpenCollateralUsd ?? "—"}</dd>
           </div>

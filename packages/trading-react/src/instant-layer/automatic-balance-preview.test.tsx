@@ -1,8 +1,10 @@
 import {
   createConfig,
   PositionType,
+  SymmApiError,
   SymmError,
   SymmioSupportedChainId,
+  type EnigmaSolverInfo,
   type GetInstantOpenFeesReturnType,
   type PrepareInstantOpenParamsReturnType,
 } from "@symmio/trading-core";
@@ -54,6 +56,8 @@ import { useInstantOpenFees } from "./use-instant-open-fees";
 import { usePrepareInstantOpenParams } from "./use-prepare-instant-open-params";
 
 const ACCOUNT = "0x0000000000000000000000000000000000005Ab1";
+/** Supplied with its per-chain list, so the previews do not read solver info themselves. */
+const SUPPLIED_SOLVER_INFO: EnigmaSolverInfo = { staticSolverFeeOpen: "0.5", swapGasFees: [] };
 const params = {
   chainId: SymmioSupportedChainId.BASE,
   solverId: "enigma",
@@ -82,7 +86,7 @@ const params = {
   slippage: 1,
   markPrice: "100",
   feeRates: { openFee: 0n, closeFee: 0n, isSet: true },
-  solverInfo: { staticSolverFeeOpen: "0.5" },
+  solverInfo: SUPPLIED_SOLVER_INFO,
 } as const;
 const PREPARED: PrepareInstantOpenParamsReturnType = {
   openEstimateStatus: "available",
@@ -659,7 +663,20 @@ describe("automatic balance previews", () => {
 
   it("settles unavailable inputs explicitly without putting fetches back inside core", async () => {
     const config = createPreviewConfig();
-    solverInfo.mockReturnValue({ isError: true });
+    // A solver without the info endpoint (404) publishes no static fees; that is not a failed read.
+    solverInfo.mockReturnValue({
+      isError: true,
+      error: normalizeSymmError(
+        new SymmApiError({
+          code: "FETCH_SOLVER_INFO_FAILED",
+          message: "not found",
+          status: 404,
+          statusText: "Not Found",
+          url: "https://enigma.test/info",
+          method: "GET",
+        }),
+      ),
+    });
     estimate.mockReturnValue({ isFetched: true, isError: true, isFetching: false, isDebouncing: false });
     const { result } = renderHookWithProviders(() => ({
       prepare: usePrepareInstantOpenParams({ ...params, config, solverInfo: undefined }),
@@ -668,8 +685,113 @@ describe("automatic balance previews", () => {
     await waitFor(() => expect(result.current.prepare.isReady && result.current.fees.isReady).toBe(true));
     expect(result.current.prepare.estimatedOpenPrice).toBeNull();
     for (const action of [prepare, fees]) {
-      expect(action).toHaveBeenLastCalledWith(expect.objectContaining({ solverInfo: {}, estimatedOpenPrice: null }));
+      expect(action).toHaveBeenLastCalledWith(
+        expect.objectContaining({ solverInfo: { swapGasFees: [] }, estimatedOpenPrice: null }),
+      );
     }
+  });
+
+  it("reports a failed solver info read as an input error instead of previewing a zero static fee", async () => {
+    const config = createPreviewConfig();
+    const failure = normalizeSymmError(new SymmError("api", "FETCH_SOLVER_INFO_FAILED", "solver down"));
+    solverInfo.mockReturnValue({ isError: true, error: failure, errorUpdatedAt: 1 });
+    const { result, rerender } = renderHookWithProviders(() => ({
+      prepare: usePrepareInstantOpenParams({ ...params, config, solverInfo: undefined }),
+      fees: useInstantOpenFees({ ...params, config, solverInfo: undefined }),
+    }));
+
+    await waitFor(() => expect(result.current.prepare.validationError).toBe(failure));
+    expect(result.current.fees.validationError).toBe(failure);
+    expect(result.current.prepare.isReady || result.current.fees.isReady).toBe(false);
+    expect(prepare).not.toHaveBeenCalled();
+    expect(fees).not.toHaveBeenCalled();
+
+    // The read recovers: the previews run with the real fees and the error clears.
+    solverInfo.mockReturnValue({ data: { staticSolverFeeOpen: "0.75", swapGasFees: [] } });
+    rerender();
+    await waitFor(() => expect(result.current.prepare.isReady && result.current.fees.isReady).toBe(true));
+    expect(result.current.prepare.validationError).toBeUndefined();
+    expect(fees).toHaveBeenLastCalledWith(
+      expect.objectContaining({ solverInfo: { staticSolverFeeOpen: "0.75", swapGasFees: [] } }),
+    );
+  });
+
+  it("does not read solver info when it is supplied with its per-chain list", () => {
+    const config = createPreviewConfig();
+    renderHookWithProviders(() => useInstantOpenFees({ ...params, config }));
+
+    for (const call of solverInfo.mock.calls) expect(call[0].query.enabled).toBe(false);
+  });
+
+  it("reads only the per-chain list when solver info is supplied without it", async () => {
+    const config = createPreviewConfig();
+    const swapGasFees = [{ chainId: 8453, fee: "0.02" }];
+    solverInfo.mockReturnValue({ data: { staticSolverFeeOpen: "9", swapGasFees } });
+    const { result } = renderHookWithProviders(() =>
+      useInstantOpenFees({ ...params, config, solverInfo: { staticSolverFeeOpen: "0.5" } }),
+    );
+
+    await waitFor(() => expect(result.current.isReady).toBe(true));
+    expect(solverInfo).toHaveBeenCalledWith(
+      expect.objectContaining({ query: expect.objectContaining({ enabled: true, staleTime: 60_000 }) }),
+    );
+    // The supplied base amount is kept; only the list comes from the read.
+    expect(fees).toHaveBeenLastCalledWith(
+      expect.objectContaining({ solverInfo: { staticSolverFeeOpen: "0.5", swapGasFees } }),
+    );
+  });
+
+  it("passes the market's token chain to core and sizes a balance open with the summed static fee", async () => {
+    const config = createPreviewConfig();
+    const solverInfoWithGas = { staticSolverFeeOpen: "0.5", swapGasFees: [{ chainId: 8453, fee: "0.02" }] };
+    const { result } = renderHookWithProviders(() => ({
+      prepare: usePrepareInstantOpenParams({
+        ...params,
+        config,
+        market: { ...params.market, chainId: 8453 },
+        solverInfo: solverInfoWithGas,
+      }),
+      fees: useInstantOpenFees({
+        ...params,
+        config,
+        market: { ...params.market, chainId: 8453 },
+        solverInfo: solverInfoWithGas,
+      }),
+    }));
+
+    await waitFor(() => expect(result.current.prepare.isReady && result.current.fees.isReady).toBe(true));
+    // Core gets the raw solver info plus the chain and makes the addition itself.
+    for (const action of [prepare, fees]) {
+      expect(action).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          solverInfo: solverInfoWithGas,
+          market: expect.objectContaining({ chainId: 8453 }),
+        }),
+      );
+    }
+    // The balance-sized estimate is asked with the amount the open will really fund: 0.5 + 0.02.
+    expect(estimate).toHaveBeenLastCalledWith(
+      expect.objectContaining({ openFunding: expect.objectContaining({ staticSolverFeeOpen: "0.52" }) }),
+    );
+  });
+
+  it("holds a balance-sized estimate until the market's token chain is known", () => {
+    const config = createPreviewConfig();
+    const solverInfoWithGas = { staticSolverFeeOpen: "0.5", swapGasFees: [{ chainId: 8453, fee: "0.02" }] };
+    renderHookWithProviders(() => useInstantOpenFees({ ...params, config, solverInfo: solverInfoWithGas }));
+
+    // The market list is not loaded in this test, so the chain is unknown: no sizing with a guessed fee.
+    for (const call of estimate.mock.calls) expect(call[0].openFunding).toBeUndefined();
+  });
+
+  it("reports a malformed static fee as an input error", async () => {
+    const config = createPreviewConfig();
+    const { result } = renderHookWithProviders(() =>
+      useInstantOpenFees({ ...params, config, solverInfo: { staticSolverFeeOpen: "-1", swapGasFees: [] } }),
+    );
+
+    await waitFor(() => expect(result.current.validationError?.code).toBe("INVALID_SOLVER_STATIC_FEE"));
+    expect(fees).not.toHaveBeenCalled();
   });
 
   it("accepts an explicitly unavailable estimate without waiting for the estimate hook", async () => {

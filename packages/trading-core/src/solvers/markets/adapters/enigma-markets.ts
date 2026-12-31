@@ -60,6 +60,8 @@ function toEnigmaMarket(symbol: IdentifiedEnigmaSymbol): EnigmaMarket {
     side: symbol.side ?? "",
     state: symbol.state ?? 0,
     tokenAddress: symbol.token_address ?? "",
+    // `0` is a real chain id; the wire sends `null` when the chain is unknown.
+    chainId: typeof symbol.chain_id === "number" ? symbol.chain_id : null,
     fundingRateEpochDuration: symbol.funding_rate_epoch_duration ?? "0",
     fundingRateWindowTime: symbol.funding_rate_window_time ?? "0",
     minOpenSolverFeeCap: symbol.min_open_solver_fee_cap ?? "0",

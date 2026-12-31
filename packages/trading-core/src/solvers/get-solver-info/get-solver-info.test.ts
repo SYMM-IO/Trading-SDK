@@ -73,6 +73,7 @@ describe("getSolverInfo", () => {
     expect(await getSolverInfo(config, { chainId: ARBITRUM })).toEqual({
       staticSolverFeeOpen: "0.1",
       staticSolverFeeClose: "0.2",
+      swapGasFees: [],
     });
   });
   it.each([
@@ -91,7 +92,50 @@ describe("getSolverInfo", () => {
     const info = await getSolverInfo(config, { chainId: ARBITRUM });
 
     expect(genFn).toHaveBeenCalledWith({ baseURL: getDefaultSolver(ARBITRUM).url });
-    expect(info).toEqual({ staticSolverFeeOpen: "0.5", staticSolverFeeClose: "0.25" });
+    expect(info).toEqual({ staticSolverFeeOpen: "0.5", staticSolverFeeClose: "0.25", swapGasFees: [] });
+  });
+
+  it("maps the per-chain swap gas fees, keeping chain 0 and the amounts exactly as sent", async () => {
+    genFn.mockResolvedValue({
+      data: {
+        static_solver_fee_open: "0.1",
+        static_solver_fee_close: "0.1",
+        swap_gas_fees: [
+          { chain_id: 0, fee: "0.02" },
+          { chain_id: 8453, fee: "0.020000000000000001" },
+        ],
+      },
+    });
+
+    const info = await getSolverInfo(config, { chainId: ARBITRUM });
+
+    // The base amounts stay the base amounts: nothing is added here.
+    expect(info).toEqual({
+      staticSolverFeeOpen: "0.1",
+      staticSolverFeeClose: "0.1",
+      swapGasFees: [
+        { chainId: 0, fee: "0.02" },
+        { chainId: 8453, fee: "0.020000000000000001" },
+      ],
+    });
+  });
+
+  it.each([undefined, null, []])("returns an empty swap gas fee list for wire value %j", async (value) => {
+    genFn.mockResolvedValue({ data: { swap_gas_fees: value } });
+    expect((await getSolverInfo(config, { chainId: ARBITRUM })).swapGasFees).toEqual([]);
+  });
+
+  it("drops a swap gas fee row that names no chain and keeps a row with no usable amount", async () => {
+    genFn.mockResolvedValue({
+      data: {
+        swap_gas_fees: [{ fee: "0.02" }, { chain_id: null, fee: "0.03" }, { chain_id: 56 }, { chain_id: 146, fee: 5 }],
+      },
+    });
+    // A chain without a readable amount must not look like "no fee on this chain".
+    expect((await getSolverInfo(config, { chainId: ARBITRUM })).swapGasFees).toEqual([
+      { chainId: 56, fee: "" },
+      { chainId: 146, fee: "" },
+    ]);
   });
 
   it("keeps omitted wire fields undefined", async () => {

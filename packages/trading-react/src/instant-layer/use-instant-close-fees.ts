@@ -14,7 +14,7 @@ import { useMarkets } from "../markets/use-markets";
 import { usePriceByName } from "../price-service/use-price-by-name";
 import { useSymmioChainId } from "../provider/use-symmio-chain-id";
 import { useSymmioConfig } from "../provider/use-symmio-config";
-import { useSolverInfo } from "../solvers/use-solver-info";
+import { useStaticSolverFeeInputs } from "./use-static-solver-fee-inputs";
 
 /**
  * Parameters for {@link useInstantCloseFees}: the close intent
@@ -29,7 +29,8 @@ export type UseInstantCloseFeesReturnType = UseQueryResult<GetInstantCloseFeesRe
 /**
  * Preview every fee closing a position pays **right now** — the platform close
  * fee plus, on lowcap (Enigma), the holding-time solver close fee and the flat
- * static close leg. Read-only; nothing is signed. This is the close-flow
+ * static close leg (the solver's base static fee plus the swap gas fee of the
+ * market's token chain). Read-only; nothing is signed. This is the close-flow
  * counterpart of `useInstantOpenFees`, which deliberately previews only the
  * open-side legs: the honest close cost exists only at close time, where the
  * notional and the decaying solver rate are real.
@@ -37,10 +38,15 @@ export type UseInstantCloseFeesReturnType = UseQueryResult<GetInstantCloseFeesRe
  * Wraps `getInstantCloseFees`, but **pre-fetches every input through its own
  * cached queries and passes them in as prefills**, so the query function is
  * pure math with zero network hops: market metadata (`useMarkets`), on-chain
- * fee rates (`useFeeForUser`), and the solver's static fees (`useSolverInfo`)
- * are slow-moving and cached for minutes; the mark price rides the shared
- * price stream. Previous data is kept while inputs move, so a mark-price tick
- * updates the numbers in place.
+ * fee rates (`useFeeForUser`), and the solver's fee configuration
+ * (`useSolverInfo`) are slow-moving and cached; the mark price rides the
+ * shared price stream. Previous data is kept while inputs move, so a
+ * mark-price tick updates the numbers in place.
+ *
+ * Pass only the close intent: the solver info and the market's token chain are
+ * read here. A `solverInfo` or `market.chainId` you do pass is used as given
+ * and not read again. On a lowcap solver a failed solver-info read is the
+ * query's `error` — the static leg is never silently priced at zero.
  *
  * The holding time is stamped each time the query function runs, so a refetch
  * after the position ages re-prices the decaying solver close fee; pass `now`
@@ -92,6 +98,16 @@ export function useInstantCloseFees(parameters: UseInstantCloseFeesParameters): 
     market.hedgerFeeCloseEarlyThreshold ?? resolvedEnigmaMarket?.hedgerFeeCloseEarlyThreshold ?? 0;
   const hedgerFeeCloseStandardThreshold =
     market.hedgerFeeCloseStandardThreshold ?? resolvedEnigmaMarket?.hedgerFeeCloseStandardThreshold ?? 0;
+  // Token chain of the market: selects the solver's per-chain swap gas fee. A caller's
+  // `null` ("no chain") and `0` are real values, so only `undefined` falls back to the row.
+  const marketChainId =
+    market.chainId !== undefined
+      ? market.chainId
+      : resolvedMarket
+        ? resolvedMarket.kind === "enigma"
+          ? resolvedMarket.chainId
+          : null
+        : undefined;
 
   // On-chain platform fee rates — contract state, changes rarely; cached hard.
   const feeQuery = useFeeForUser({
@@ -103,19 +119,20 @@ export function useInstantCloseFees(parameters: UseInstantCloseFeesParameters): 
   });
   const feeRates = parameters.feeRates ?? feeQuery.data;
 
-  // Static close fee from the solver's `/info` config — lowcap only. Fail-soft:
-  // an unreachable `/info` prices the static leg at "0" instead of blocking the
-  // preview (mirrors the action's own resolver).
-  const solverInfoQuery = useSolverInfo({
+  // Static close fee from the solver's `/info` config — lowcap only. A failed
+  // read surfaces as this query's error: a static leg priced at "0" would
+  // understate what the close costs.
+  const staticFeeInputs = useStaticSolverFeeInputs({
     config: parameters.config,
     chainId,
     solverId,
-    query: { enabled: enabled && isLowcap && parameters.solverInfo === undefined },
+    enabled: enabled && isLowcap,
+    solverInfo: parameters.solverInfo,
+    marketChainId,
   });
-  const solverInfo = !isLowcap
-    ? undefined
-    : (parameters.solverInfo ?? solverInfoQuery.data ?? (solverInfoQuery.isError ? {} : undefined));
-  const solverInfoSettled = !isLowcap || solverInfo !== undefined;
+  const solverInfo = staticFeeInputs.solverInfo;
+  const staticFeeError = enabled ? staticFeeInputs.error : undefined;
+  const solverInfoSettled = !isLowcap || solverInfo !== undefined || staticFeeError !== undefined;
 
   // Mark price — caller's cache-hot value wins; otherwise the shared stream.
   const priceQuery = usePriceByName({
@@ -150,6 +167,7 @@ export function useInstantCloseFees(parameters: UseInstantCloseFeesParameters): 
       hedgerFeeCloseEarlyRate,
       hedgerFeeCloseEarlyThreshold,
       hedgerFeeCloseStandardThreshold,
+      chainId: marketChainId,
     },
     quantity,
     openedAt,
@@ -161,15 +179,34 @@ export function useInstantCloseFees(parameters: UseInstantCloseFeesParameters): 
       ...parameters.query,
       enabled: ready,
       // The mark price ticks often; keep showing the previous numbers while
-      // the pure recompute runs instead of flashing a loader.
-      placeholderData: (previous: GetInstantCloseFeesReturnType | undefined) => previous,
+      // the pure recompute runs instead of flashing a loader. Not once the
+      // static fees are unknown: an old total must not stand in for them.
+      placeholderData: (previous: GetInstantCloseFeesReturnType | undefined) =>
+        staticFeeError === undefined ? previous : undefined,
     },
   });
 
   return useQuery({
     ...options,
+    // A failed static-fee input gets its own cache entry, so it shows as this
+    // query's error and clears as soon as the input recovers.
+    queryKey: [
+      options.queryKey[0],
+      {
+        ...options.queryKey[1],
+        ...(staticFeeError
+          ? {
+              staticFeeError: staticFeeError.code,
+              staticFeeErrorMessage: staticFeeError.message,
+              staticFeeErrorUpdatedAt: staticFeeInputs.errorUpdatedAt,
+            }
+          : {}),
+      },
+    ],
+    ...(staticFeeError ? { retry: false } : {}),
     queryFn: async () => {
       try {
+        if (staticFeeError) throw staticFeeError;
         return await options.queryFn();
       } catch (err) {
         throw normalizeSymmError(err);
