@@ -73,6 +73,12 @@ export interface ResolveMarketParameters {
   lotSize?: string;
   /** Pre-fetched market maximum leverage; `0` ⇒ unpublished. */
   maxLeverage?: number;
+  /**
+   * Pre-fetched token chain of the market (a chain id, or `null` for a market
+   * with no chain). Carried through to {@link ResolvedMarket.chainId}; it never
+   * forces a market fetch by itself.
+   */
+  marketChainId?: number | null;
 }
 
 /**
@@ -119,6 +125,7 @@ export async function resolveMarket(config: Config, parameters: ResolveMarketPar
       name: marketName,
       pricePrecision,
       quantityPrecision,
+      ...(parameters.marketChainId !== undefined ? { chainId: parameters.marketChainId } : {}),
       ...(needCaps ? { minOpenSolverFeeCap, minCloseSolverFeeCap } : {}),
       ...(needFees
         ? {
@@ -157,6 +164,13 @@ export async function resolveMarket(config: Config, parameters: ResolveMarketPar
     name: marketName ?? match.name,
     pricePrecision: pricePrecision ?? match.pricePrecision,
     quantityPrecision: quantityPrecision ?? match.quantityPrecision,
+    // A pre-filled `null` ("no chain") must win over the fetched row, so no `??` here.
+    // Only lowcap (Enigma) markets carry a token chain.
+    ...(parameters.marketChainId !== undefined
+      ? { chainId: parameters.marketChainId }
+      : match.kind === "enigma"
+        ? { chainId: match.chainId }
+        : {}),
     ...(needCaps
       ? {
           minOpenSolverFeeCap: minOpenSolverFeeCap ?? (match.kind === "enigma" ? match.minOpenSolverFeeCap : "0"),

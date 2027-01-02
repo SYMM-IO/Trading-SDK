@@ -1537,6 +1537,7 @@ export {
   getSolverInfoQueryKey,
   getSolverInfoQueryOptions,
   type EnigmaSolverInfo,
+  type EnigmaSwapGasFee,
   type GetSolverInfoData,
   type GetSolverInfoOptions,
   type GetSolverInfoParameters,
@@ -1577,6 +1578,20 @@ export {
   type GetSolverReadinessQueryOptions,
   type GetSolverReadinessReturnType,
 } from "./solvers/get-solver-readiness";
+export {
+  getStaticSolverFees,
+  getStaticSolverFeesQueryKey,
+  getStaticSolverFeesQueryOptions,
+  type GetStaticSolverFeesData,
+  type GetStaticSolverFeesOptions,
+  type GetStaticSolverFeesParameters,
+  type GetStaticSolverFeesQueryKey,
+  type GetStaticSolverFeesQueryOptions,
+  type GetStaticSolverFeesReturnType,
+  type MarketStaticSolverFees,
+} from "./solvers/get-static-solver-fees";
+export { type StaticSolverFeesMarket } from "./solvers/shared/resolvers/resolve-solver-info";
+export { calculateStaticSolverFees, type StaticSolverFees } from "./solvers/shared/static-solver-fees";
 export type {
   BalanceInfoResponseSchema,
   BothUpnlData,

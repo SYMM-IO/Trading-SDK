@@ -125,11 +125,14 @@ type PrepareInstantOpenBaseParameters = WriteSolverParameter &
      */
     feeRates?: FeeForUser;
     /**
-     * Pre-fetched solver static fees (matches `getSolverInfo` return) —
-     * **lowcap/Enigma only**; ignored on any other solver kind. When omitted on
-     * a lowcap solver, fetched via `getSolverInfo` (fail-soft: an unreachable
-     * `/info` prices both static legs at `"0"`). The flat USD legs ride the
-     * `addMargin` transfer like the rate-based solver fees.
+     * Pre-fetched solver info (matches `getSolverInfo` return: the base static
+     * fees and the per-chain `swapGasFees` rows) — **lowcap/Enigma only**;
+     * ignored on any other solver kind. Pass the raw info: the SDK adds the
+     * market's swap gas fee itself. When omitted on a lowcap solver the SDK
+     * reads `/info` and reuses it for a short time. A failed read is an error,
+     * not a zero fee (HTTP 404 — a solver without the endpoint — prices both
+     * static legs at `"0"`). The flat USD legs ride the `addMargin` transfer
+     * like the rate-based solver fees.
      */
     solverInfo?: EnigmaSolverInfo;
     /** Forwarded to {@link InstantOpenParameters}. */
@@ -348,6 +351,7 @@ export async function prepareInstantOpenParams(
     maxQuantity: parameters.market.maxQuantity,
     lotSize: parameters.market.lotSize,
     maxLeverage: parameters.market.maxLeverage,
+    marketChainId: parameters.market.chainId,
   });
   const [markPrice, lockedParams, feeRates, staticFees] = await Promise.all([
     resolveMarkPrice(config, {
@@ -375,6 +379,8 @@ export async function prepareInstantOpenParams(
           chainId: parameters.chainId,
           solverId: parameters.solverId,
           solverInfo: parameters.solverInfo,
+          marketId: parameters.market.id,
+          marketChainId: market.chainId,
         })
       : Promise.resolve({ staticSolverFeeOpen: "0", staticSolverFeeClose: "0" }),
   ]);

@@ -38,4 +38,11 @@ export interface ResolvedMarket {
   lotSize?: string;
   /** Present when resolved with `includeQuoteConstraints`. Market maximum leverage; `0` ⇒ unpublished. */
   maxLeverage?: number;
+  /**
+   * The market's token chain, when known: the caller's pre-fill, or the value
+   * read with the market row (`null` ⇒ the market has no chain). `undefined`
+   * when the market was fully pre-filled without it — the static-fee resolver
+   * then looks it up. Not the chain the trade settles on.
+   */
+  chainId?: number | null;
 }

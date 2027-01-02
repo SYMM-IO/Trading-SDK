@@ -123,7 +123,7 @@ Instant Open **defers close fees** — the open funds only its open-side legs, s
 
 - **Platform close fee** — taken from the position's allocated balance **after** PnL settlement.
 - **Solver close fee** — priced by the position's real **holding time** (the [time-decaying rate](../../core/solvers#solver-close-fee) that starts at the early rate and decays to the standard rate), and **capped** by the `closeRateCap` the quote signed at open. A longer hold pays less.
-- **Static close fee** — the flat USD close amount from the solver's [`useSolverInfo`](../#usesolverinfo) (charged on each partial close too).
+- **Static close fee** — the flat USD close amount: the solver's base static close fee plus the swap gas fee of the market's token chain ([`useStaticSolverFees`](../#usestaticsolverfees)). Charged on each partial close too.
 
 **Liquidation charges no fees** — these close fees are collected only on a user-initiated close, not on liquidation.
 

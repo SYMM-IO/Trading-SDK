@@ -815,13 +815,16 @@ export { useMarketInfo, type UseMarketInfoParameters, type UseMarketInfoReturnTy
  * Solver capabilities, info & revenue
  * -----------------------------------
  * Gate flows/UI on what the resolved solver supports (e.g. group close), read
- * its static fee configuration (Enigma-only `/info`), and read its revenue
- * totals — protocol-wide by default, or one market via `symbolId`.
+ * its raw fee configuration (Enigma-only `/info`) or the final flat fee per
+ * market (`useStaticSolverFees`: base static fee plus the swap gas fee of the
+ * market's token chain), and read its revenue totals — protocol-wide by
+ * default, or one market via `symbolId`.
  */
 export {
   useSolverCapabilities,
   useSolverInfo,
   useSolverRevenue,
+  useStaticSolverFees,
   useSupportsGroupClose,
   useSupportsLimitOrder,
   type UseSolverCapabilitiesParameters,
@@ -829,6 +832,8 @@ export {
   type UseSolverInfoReturnType,
   type UseSolverRevenueParameters,
   type UseSolverRevenueReturnType,
+  type UseStaticSolverFeesParameters,
+  type UseStaticSolverFeesReturnType,
 } from "./solvers";
 
 /**

@@ -56,15 +56,16 @@ const rasa = await getMarkets(config, { solverId: "rasa" }); // RasaMarket[]
 
 Important market fields (all on `Market`):
 
-| Field                                | Type     | Notes                                                                                                                                                                 |
-| ------------------------------------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `kind`                               | `string` | Discriminant: `"enigma"` or `"rasa"`.                                                                                                                                 |
-| `symbolId`                           | `number` | Contract symbol id.                                                                                                                                                   |
-| `name`                               | `string` | Solver market name, often the value to pass as `symbol`.                                                                                                              |
-| `symbol`                             | `string` | Display symbol.                                                                                                                                                       |
-| `maxLeverage`                        | `number` | Maximum leverage accepted for this market.                                                                                                                            |
-| `state` _(Enigma)_                   | `number` | Enigma only — `0` disabled, `1` close only, `2` open only, `3` enabled. Narrow on `kind === "enigma"` to access.                                                      |
-| `hedgerFeeCloseEarlyRate` _(Enigma)_ | `string` | Enigma only — early (peak) close-fee rate; see [Solver close fee](#solver-close-fee). Paired with `hedgerFeeCloseEarlyThreshold` / `hedgerFeeCloseStandardThreshold`. |
+| Field                                | Type             | Notes                                                                                                                                                                                                                                                               |
+| ------------------------------------ | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `kind`                               | `string`         | Discriminant: `"enigma"` or `"rasa"`.                                                                                                                                                                                                                               |
+| `symbolId`                           | `number`         | Contract symbol id.                                                                                                                                                                                                                                                 |
+| `name`                               | `string`         | Solver market name, often the value to pass as `symbol`.                                                                                                                                                                                                            |
+| `symbol`                             | `string`         | Display symbol.                                                                                                                                                                                                                                                     |
+| `maxLeverage`                        | `number`         | Maximum leverage accepted for this market.                                                                                                                                                                                                                          |
+| `state` _(Enigma)_                   | `number`         | Enigma only — `0` disabled, `1` close only, `2` open only, `3` enabled. Narrow on `kind === "enigma"` to access.                                                                                                                                                    |
+| `chainId` _(Enigma)_                 | `number \| null` | Enigma only — the chain the market's **token** lives on (not the chain the trade settles on); `null` when the solver does not know it, and `0` is a real chain id. Selects the solver's per-chain swap gas fee — see [`getStaticSolverFees`](#getstaticsolverfees). |
+| `hedgerFeeCloseEarlyRate` _(Enigma)_ | `string`         | Enigma only — early (peak) close-fee rate; see [Solver close fee](#solver-close-fee). Paired with `hedgerFeeCloseEarlyThreshold` / `hedgerFeeCloseStandardThreshold`.                                                                                               |
 
 ### `getMarketsQueryOptions`
 
@@ -212,16 +213,25 @@ const nextCursor = records.at(-1)?.id; // pass back as `id` for the next page
 
 ### `getSolverInfo`
 
-The solver's general information from the **Enigma-only** `/info` endpoint — today its static fee configuration: the configured USD amount charged per instant open and per instant close (including each partial close), before signed fee-cap adjustments. Returns an `EnigmaSolverInfo` — a flat camelCase mirror of the wire shape, amounts as USD decimal strings exactly as the solver reports them, `undefined` where the solver omits a field.
+The solver's general information from the **Enigma-only** `/info` endpoint — today its fee configuration: the base USD amount charged per instant open and per instant close (including each partial close), before signed fee-cap adjustments, and the per-chain **swap gas fees** the solver adds on top. Returns an `EnigmaSolverInfo` — a flat camelCase mirror of the wire shape, amounts as USD decimal strings exactly as the solver reports them, `undefined` where the solver omits a field.
 
 ```ts
 import { getSolverInfo } from "@symmio/trading-core";
 
 const info = await getSolverInfo(config);
-info.staticSolverFeeOpen; // "0.5"  — USD per instant open
-info.staticSolverFeeClose; // "0.25" — USD per instant close (incl. partial closes)
+info.staticSolverFeeOpen; // "0.1"  — base USD per instant open
+info.staticSolverFeeClose; // "0.1" — base USD per instant close (incl. partial closes)
+info.swapGasFees; // [{ chainId: 8453, fee: "0.02" }, { chainId: 0, fee: "0.02" }]
 info.timelockApproval; // Optional deployment capability, not a selector allowlist.
 ```
+
+`swapGasFees` is always an array (`[]` when the solver publishes none). Each row is `{ chainId, fee }`: the solver adds `fee` to **both** static fees of every market whose token lives on `chainId`. That chain is the market's own [`chainId`](#getmarkets) — the token's chain, not the chain the trade settles on — and `0` is a real chain id. A market with no chain (`null`), or on a chain with no row, adds nothing.
+
+<Callout type="warning">
+  `staticSolverFeeOpen` and `staticSolverFeeClose` here are the **base** amounts. What a trade pays is the base amount
+  plus the swap gas fee of its market's token chain. Do not add them yourself: read the final amounts with
+  [`getStaticSolverFees`](#getstaticsolverfees), or use the open / close fee previews, which make the same addition.
+</Callout>
 
 A rasa-kind solver has no `/info` endpoint, so the read fails before the wire with `UNSUPPORTED_BY_SOLVER` rather than a vendor 404. A request that goes out and fails throws `SymmApiError` with code `FETCH_SOLVER_INFO_FAILED`. Ships the matching `getSolverInfoQueryOptions` / `getSolverInfoQueryKey` factories; the React binding is [`useSolverInfo`](/react/solvers#usesolverinfo).
 
@@ -231,7 +241,52 @@ keeps the fee-only result unchanged. The explicit response `timelock_enabled: fa
 with `timelock_approval: null` also reports no capability and preserves fees; malformed or wrong-deployment metadata fails with
 `INVALID_TIMELOCK_METADATA`. See [timelock metadata](../account-layer/timelocks/policy).
 
-The instant fee previews consume these legs: [`getInstantOpenFees`](/core/solvers/instant-open#fee-preview--getinstantopenfees) reports the open leg as `staticSolverFeeOpen`, and `prepareInstantOpenParams` funds it through the `addMargin` amount (full-balance sizing carves it off the balance before the linear solve). The static **close** leg is not funded at open — the contract charges it at close from the position, and [`getInstantCloseFees`](/core/solvers/instant-close#fee-preview--getinstantclosefees) reports it as `staticSolverFeeClose` (see [Fees at close](/core/solvers/instant-close#fees-at-close)). Pass a pre-fetched result as `solverInfo` to skip the fetch in either preview.
+The instant fee previews consume these legs: [`getInstantOpenFees`](/core/solvers/instant-open#fee-preview--getinstantopenfees) reports the open leg as `staticSolverFeeOpen`, and `prepareInstantOpenParams` funds it through the `addMargin` amount (full-balance sizing carves it off the balance before the linear solve). The static **close** leg is not funded at open — the contract charges it at close from the position, and [`getInstantCloseFees`](/core/solvers/instant-close#fee-preview--getinstantclosefees) reports it as `staticSolverFeeClose` (see [Fees at close](/core/solvers/instant-close#fees-at-close)). In both previews the reported amount is the **final** one — base plus the market's swap gas fee. Pass a pre-fetched result as `solverInfo` to skip the fetch in either preview.
+
+### `getStaticSolverFees`
+
+The final flat USD fee the solver charges per open and per close on each given market: its base static fee plus the swap gas fee of the chain the market's token lives on. **Enigma-only.**
+
+```ts
+import { getStaticSolverFees } from "@symmio/trading-core";
+
+const fees = await getStaticSolverFees(config, { markets: [{ id: 1 }, { id: 90 }] });
+fees[0]; // { marketId: 1, staticSolverFeeOpen: "0.12", staticSolverFeeClose: "0.12" } — token on a chain with a 0.02 row
+fees[1]; // { marketId: 90, staticSolverFeeOpen: "0.1", staticSolverFeeClose: "0.1" } — no row for its chain
+```
+
+Reach for it when a screen shows the flat fee without a full open or close preview: a fee row before an amount is typed, a close dialog, a bulk close summary. It returns exactly what `getInstantOpenFees`, `prepareInstantOpenParams` and `getInstantCloseFees` price, so the amount shown and the amount charged cannot drift apart.
+
+| Name         | Type                                         | Required | Notes                                                                                                                                           |
+| ------------ | -------------------------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `markets`    | `{ id: number; chainId?: number \| null }[]` | ✔        | Markets to price. `id` is enough. Add `chainId` (the market's token chain) when you already hold it and that market skips the market-list read. |
+| `solverInfo` | `EnigmaSolverInfo?`                          |          | Pre-fetched `getSolverInfo` result. Supplied with its `swapGasFees` list, `/info` is not read.                                                  |
+| `chainId`    | `number?`                                    |          | Optional chain override.                                                                                                                        |
+| `solverId`   | `string?`                                    |          | Optional solver override.                                                                                                                       |
+
+Returns one `{ marketId, staticSolverFeeOpen, staticSolverFeeClose }` row per requested market, in request order. Ships the matching `getStaticSolverFeesQueryOptions` / `getStaticSolverFeesQueryKey` factories; the React binding is [`useStaticSolverFees`](/react/solvers#usestaticsolverfees).
+
+**What the SDK reads for you.** Pass only what you have; the rest is read and reused:
+
+| You pass                                 | The SDK does                                                                                   |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| nothing but `markets: [{ id }]`          | Reads `/info` and the market list once, reuses both for 60 seconds, shares in-flight requests. |
+| `solverInfo` with its `swapGasFees` list | Does not read `/info`.                                                                         |
+| `solverInfo` without `swapGasFees`       | Keeps your base amounts and reads `/info` for the list only.                                   |
+| a market `chainId` (a number or `null`)  | Does not look that market's chain up.                                                          |
+| a `swapGasFees` list that is empty       | Does not read the market list at all — with no rows the chain does not matter.                 |
+
+The same rules apply to `solverInfo` and `market.chainId` on `getInstantOpenFees`, `prepareInstantOpenParams` and `getInstantCloseFees`.
+
+<Callout type="warning">
+  A failed `/info` read **rejects** with `FETCH_SOLVER_INFO_FAILED` (the read gives up after 5 seconds). It is never
+  turned into a zero fee: a zero static fee would under-fund every open by the whole amount. The one exception is HTTP
+  404 — a solver without the endpoint publishes no static fees, so both legs resolve to `"0"`. A base amount or a used
+  swap gas fee that is not a plain non-negative decimal rejects with `INVALID_SOLVER_STATIC_FEE`; a market whose chain
+  must be looked up and that the solver does not list rejects with `RESOLVE_MARKET_NOT_FOUND`.
+</Callout>
+
+`calculateStaticSolverFees(solverInfo, marketChainId)` is the pure addition behind all of the above, exported for callers that already hold both values.
 
 ## Locked Params
 

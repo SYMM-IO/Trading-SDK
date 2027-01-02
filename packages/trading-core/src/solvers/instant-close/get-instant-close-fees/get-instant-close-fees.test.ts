@@ -148,6 +148,45 @@ describe("getInstantCloseFees", () => {
     expect(resolveSolverInfo).toHaveBeenCalledWith(config, expect.objectContaining({ solverInfo }));
   });
 
+  it("prices the static close leg for the market, on the token chain read with the market row", async () => {
+    resolveMarket.mockResolvedValue({ ...(await resolveMarket()), chainId: 8453 });
+    // base 0.1 + swap gas 0.02 of the market's token chain, added by the shared resolver.
+    resolveSolverInfo.mockResolvedValue({ staticSolverFeeOpen: "0.12", staticSolverFeeClose: "0.12" });
+
+    const fees = await getInstantCloseFees(config, { ...PARAMS, openedAt: NOW - 180, now: NOW });
+
+    expect(resolveSolverInfo).toHaveBeenCalledWith(
+      config,
+      expect.objectContaining({ marketId: 1, marketChainId: 8453 }),
+    );
+    expect(fees.kind === "enigma" && fees.staticSolverFeeClose).toBe("0.12");
+    expect(fees.totalFee).toBe("0.34"); // 0.1 + 0.12 + 0.12
+  });
+
+  it.each([0, null])("forwards a pre-filled market token chain %j so it is not looked up", async (chainId) => {
+    resolveMarket.mockImplementation(async (_config: unknown, parameters: { marketChainId?: number | null }) => ({
+      name: "TEST",
+      pricePrecision: 2,
+      quantityPrecision: 3,
+      hedgerFeeClose: "0.0006",
+      hedgerFeeCloseEarlyRate: "0.0024",
+      hedgerFeeCloseEarlyThreshold: 30,
+      hedgerFeeCloseStandardThreshold: 180,
+      chainId: parameters.marketChainId,
+    }));
+
+    await getInstantCloseFees(config, { ...PARAMS, market: { id: 1, chainId } });
+
+    expect(resolveMarket).toHaveBeenCalledWith(config, expect.objectContaining({ marketChainId: chainId }));
+    expect(resolveSolverInfo).toHaveBeenCalledWith(config, expect.objectContaining({ marketChainId: chainId }));
+  });
+
+  it("rejects when the static fees cannot be resolved, instead of pricing the leg at zero", async () => {
+    resolveSolverInfo.mockRejectedValue(new Error("FETCH_SOLVER_INFO_FAILED"));
+
+    await expect(getInstantCloseFees(config, PARAMS)).rejects.toThrow("FETCH_SOLVER_INFO_FAILED");
+  });
+
   it("throws INVALID_TRADE_PARAMETERS on a non-positive quantity before any fetch", async () => {
     await expect(getInstantCloseFees(config, { ...PARAMS, quantity: "0" })).rejects.toThrow(
       /INVALID_TRADE_PARAMETERS|positive/,

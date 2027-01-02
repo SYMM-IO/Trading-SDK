@@ -63,6 +63,13 @@ export interface EnigmaMarket extends BaseMarket {
   state: number;
   /** Collateral token address (from the price service). Enigma-only. */
   tokenAddress: string;
+  /**
+   * Chain the market's token lives on (from the price service), or `null` when
+   * the solver does not know it. This is **not** the chain the trade settles
+   * on. `0` is a real chain id. The solver's per-chain swap gas fee
+   * (`EnigmaSolverInfo.swapGasFees`) is matched against this value. Enigma-only.
+   */
+  chainId: number | null;
   /** Funding-rate epoch duration. Enigma-only. */
   fundingRateEpochDuration: string;
   /** Funding-rate window time. Enigma-only. */

@@ -14,8 +14,8 @@ import { useMarkets } from "../markets/use-markets";
 import { usePriceByName } from "../price-service/use-price-by-name";
 import { useSymmioChainId } from "../provider/use-symmio-chain-id";
 import { useSymmioConfig } from "../provider/use-symmio-config";
-import { useSolverInfo } from "../solvers/use-solver-info";
 import { getInstantOpenFundingError } from "./get-instant-open-funding-error";
+import { useStaticSolverFeeInputs } from "./use-static-solver-fee-inputs";
 
 /** Shared input orchestration for preparation and fee previews; calculations stay in core. */
 export function useInstantOpenInputs(
@@ -105,6 +105,16 @@ export function useInstantOpenInputs(
   const maxQuantity = market.maxQuantity ?? resolvedMarket?.maxQuantity;
   const lotSize = market.lotSize ?? resolvedMarket?.lotSize;
   const maxLeverage = market.maxLeverage ?? resolvedMarket?.maxLeverage;
+  // Token chain of the market: selects the solver's per-chain swap gas fee. A caller's
+  // `null` ("no chain") and `0` are real values, so only `undefined` falls back to the row.
+  const marketChainId =
+    market.chainId !== undefined
+      ? market.chainId
+      : resolvedMarket
+        ? resolvedMarket.kind === "enigma"
+          ? resolvedMarket.chainId
+          : null
+        : undefined;
   const constraintsReady =
     !canSizeFullBalance ||
     (minAcceptablePortionLf !== undefined &&
@@ -149,15 +159,18 @@ export function useInstantOpenInputs(
       : undefined;
   const lockedParamsReady = !needsLockedParams || lockedParamPercent !== undefined;
 
-  // Static solver fees follow the same cached input path as the other prefills.
-  // A failed optional /info read keeps core's existing zero-static-fee fallback.
-  const solverInfoQuery = useSolverInfo({
+  // Static solver fees follow the same cached input path as the other prefills. A failed
+  // /info read is an input error: a zero static fee would under-fund the open.
+  const staticFeeInputs = useStaticSolverFeeInputs({
     config: parameters.config,
     chainId,
     solverId,
-    query: { enabled: enabled && isLowcap && parameters.solverInfo === undefined, staleTime: 300_000, retry: false },
+    enabled: enabled && isLowcap,
+    solverInfo: parameters.solverInfo,
+    marketChainId,
+    query: { retry: false, ...failedReadOptions },
   });
-  const solverInfo = parameters.solverInfo ?? solverInfoQuery.data ?? (solverInfoQuery.isError ? {} : undefined);
+  const solverInfo = isLowcap ? staticFeeInputs.solverInfo : parameters.solverInfo;
   const solverInfoReady = !isLowcap || solverInfo !== undefined;
 
   // On-chain platform fee rates — contract state, changes rarely; cached hard.
@@ -207,7 +220,7 @@ export function useInstantOpenInputs(
     feeRates &&
     lockedParamPercent &&
     constraintsReady &&
-    solverInfoReady &&
+    (!isLowcap || staticFeeInputs.staticSolverFees !== undefined) &&
     hedgerFeeOpen !== undefined
       ? {
           calculationInput: {
@@ -228,7 +241,7 @@ export function useInstantOpenInputs(
           availableBalance: parameters.availableBalance,
           feeRates,
           hedgerFeeOpen,
-          staticSolverFeeOpen: solverInfo?.staticSolverFeeOpen,
+          staticSolverFeeOpen: staticFeeInputs.staticSolverFees?.staticSolverFeeOpen,
           constraints: {
             minAcceptablePortionLf,
             minAcceptableQuoteValue,
@@ -343,6 +356,7 @@ export function useInstantOpenInputs(
     validationError:
       validationError ??
       (enabled && !lockedParamsReady && lockedParamsQuery.isError ? lockedParamsQuery.error : undefined) ??
+      (enabled ? staticFeeInputs.error : undefined) ??
       (enabled && parameters.estimatedOpenPrice === undefined ? estimateQuery.openRefusal : undefined) ??
       (estimateUpdating ? estimateError : undefined),
     ready,
@@ -379,6 +393,7 @@ export function useInstantOpenInputs(
         maxQuantity,
         lotSize,
         maxLeverage,
+        chainId: marketChainId,
       },
       markPrice,
       feeRates,

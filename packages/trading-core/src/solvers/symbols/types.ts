@@ -78,6 +78,13 @@ export interface SolverSymbol {
   minAcceptablePortionLf: string;
   /** Collateral token address (from the price service). */
   tokenAddress: string;
+  /**
+   * Chain the market's token lives on (from the price service), or `null` when
+   * the solver does not know it. This is **not** the chain the trade settles
+   * on. `0` is a real chain id. The solver's per-chain swap gas fee
+   * (`EnigmaSolverInfo.swapGasFees`) is matched against this value.
+   */
+  chainId: number | null;
   /** Funding-rate epoch duration, as a decimal string of seconds. */
   fundingRateEpochDuration: string;
   /** Funding-rate window time, as a decimal string of seconds. */

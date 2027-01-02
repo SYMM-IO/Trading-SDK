@@ -1,3 +1,5 @@
+import { Callout } from "nextra/components";
+
 # Solvers hooks
 
 React hooks over `@symmio/trading-core`'s Solvers slice — market catalog, locked params, notional cap, open interest, plus the instant-open / instant-close mutation orchestrators.
@@ -21,6 +23,7 @@ import {
   isValidSlippage,
   useSolverRevenue,
   useSolverInfo,
+  useStaticSolverFees,
   useSolverErrorCodes,
   useSolverErrorMessage,
   useSolverCapabilities,
@@ -141,12 +144,13 @@ Revenue is one of five figures a pools overview shows, and it is not the only ve
 
 ### `useSolverInfo`
 
-The solver's general information from the **Enigma-only** `/info` endpoint — today its static fee configuration, before signed fee-cap adjustments. Core reference: [`getSolverInfo`](/core/solvers#getsolverinfo).
+The solver's general information from the **Enigma-only** `/info` endpoint — today its fee configuration: the **base** static fees, before signed fee-cap adjustments, and the per-chain swap gas fees the solver adds on top. Core reference: [`getSolverInfo`](/core/solvers#getsolverinfo). To show what a trade on a market actually pays, use [`useStaticSolverFees`](#usestaticsolverfees) instead — it returns the final amount.
 
 ```ts
 const info = useSolverInfo();
-info.data?.staticSolverFeeOpen; // "0.5"  — USD per instant open
-info.data?.staticSolverFeeClose; // "0.25" — USD per instant close (incl. partial closes)
+info.data?.staticSolverFeeOpen; // "0.1"  — base USD per instant open
+info.data?.staticSolverFeeClose; // "0.1" — base USD per instant close (incl. partial closes)
+info.data?.swapGasFees; // [{ chainId: 8453, fee: "0.02" }] — added per market token chain
 info.data?.timelockApproval; // Optional TimelockApprovalCapability from this deployment.
 info.knownTimelockApproval; // Last positively discovered capability in this QueryClient.
 ```
@@ -161,13 +165,36 @@ an operation's approval.
 
 | Field                  | Type                                      | Notes                                                                                                              |
 | ---------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `staticSolverFeeOpen`  | `string \| undefined`                     | Configured USD amount per instant open. `undefined` when the solver omits it.                                      |
-| `staticSolverFeeClose` | `string \| undefined`                     | Configured USD amount per instant close, including each partial close.                                             |
+| `staticSolverFeeOpen`  | `string \| undefined`                     | Base USD amount per instant open, before the swap gas fee. `undefined` when the solver omits it.                   |
+| `staticSolverFeeClose` | `string \| undefined`                     | Base USD amount per instant close (each partial close too), before the swap gas fee.                               |
+| `swapGasFees`          | `{ chainId: number; fee: string }[]`      | USD amount added to both static fees for markets whose token is on `chainId`. `[]` when the solver publishes none. |
 | `timelockApproval`     | `TimelockApprovalCapability \| undefined` | Unlocker, minimum delay, validity and signing domain; see [policy metadata](/core/account-layer/timelocks/policy). |
 
 Amounts are USD decimal strings exactly as the solver reports them — no decimal scaling. **Enigma-only:** on a rasa-kind solver the query fails before the wire with a `SymmioRequestError` carrying `code: "UNSUPPORTED_BY_SOLVER"`; a failed request carries `FETCH_SOLVER_INFO_FAILED`.
 
 The instant fee previews consume these legs — [`useInstantOpenFees`](../instant-layer#useinstantopenfees) reports the open leg as `staticSolverFeeOpen` (the open's `addMargin` amount funds it), and [`useInstantCloseFees`](../instant-layer#useinstantclosefees) reports the close leg as `staticSolverFeeClose` — charged at close from the position, not funded at open (see [Fees at close](./instant-close#fees-at-close)). Pass `data` as either hook's `solverInfo` to share this query's cache.
+
+### `useStaticSolverFees`
+
+The final flat USD fee the solver charges per open and per close on each given market — the base static fee plus the swap gas fee of the chain the market's token lives on. **Enigma-only.** Core reference: [`getStaticSolverFees`](/core/solvers#getstaticsolverfees).
+
+```tsx
+const { data, error } = useStaticSolverFees({ markets: [{ id: symbolId }] });
+const fee = data?.[0];
+fee?.staticSolverFeeOpen; // "0.12" — base "0.1" + swap gas "0.02" of the market's token chain
+fee?.staticSolverFeeClose; // "0.12"
+```
+
+Reach for it where a screen shows the flat fee without a full open or close preview: a fee row before an amount is typed, a close dialog, a bulk close summary (pass every market in one call). It returns exactly what `useInstantOpenFees`, `usePrepareInstantOpenParams` and `useInstantCloseFees` price.
+
+Pass only the market ids. The SDK reads the solver info and the market chains itself and reuses them for 60 seconds, so many markets cost one `/info` read and at most one market-list read. A value you do pass — `solverInfo`, or a market's `chainId` — is used as given and not read again.
+
+Returns `UseQueryResult<MarketStaticSolverFees[], SymmioRequestError>`: one `{ marketId, staticSolverFeeOpen, staticSolverFeeClose }` row per requested market, in request order. The query is disabled while `markets` is empty.
+
+<Callout type="warning">
+  A failed read is an `error` (`FETCH_SOLVER_INFO_FAILED`), never a zero fee. Show the fee as unavailable and keep the
+  action that depends on it blocked. Only HTTP 404 — a solver without the endpoint — resolves to `"0"`.
+</Callout>
 
 ### `useSolverErrorCodes`
 

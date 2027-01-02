@@ -234,6 +234,14 @@ export interface InstantOpenMarketData {
    * markets; without a published value, the LONG keeps the worst-case size.
    */
   maxLeverage?: number;
+  /**
+   * Pre-fetched token chain of the market (`Market.chainId`): a chain id (`0`
+   * is real), or `null` for a market with no chain. **Lowcap/Enigma only.** It
+   * selects the per-chain swap gas fee the solver adds to the static fee. When
+   * omitted, the SDK looks the chain up by market id. This is not the chain the
+   * trade settles on (`chainId` on the action).
+   */
+  chainId?: number | null;
 }
 
 /**

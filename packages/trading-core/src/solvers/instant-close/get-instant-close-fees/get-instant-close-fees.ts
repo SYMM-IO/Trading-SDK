@@ -32,6 +32,14 @@ export interface InstantCloseFeesMarketData {
   hedgerFeeCloseEarlyThreshold?: number;
   /** Pre-fetched standard-rate threshold in seconds. */
   hedgerFeeCloseStandardThreshold?: number;
+  /**
+   * Pre-fetched token chain of the market (`Market.chainId`): a chain id (`0`
+   * is real), or `null` for a market with no chain. **Lowcap/Enigma only.** It
+   * selects the per-chain swap gas fee the solver adds to the static close
+   * fee. When omitted, the SDK looks the chain up by market id. This is not the
+   * chain the trade settles on (`chainId` on the action).
+   */
+  chainId?: number | null;
 }
 
 /**
@@ -62,10 +70,13 @@ export type GetInstantCloseFeesParameters = Compute<
     /** Pre-fetched on-chain fee rates (matches `getFeeForUser` return). When omitted, fetched. */
     feeRates?: FeeForUser;
     /**
-     * Pre-fetched solver static fees (matches `getSolverInfo` return) —
-     * **lowcap/Enigma only**; ignored on any other solver kind. When omitted on
-     * a lowcap solver, fetched via `getSolverInfo` (fail-soft: an unreachable
-     * `/info` prices the static close leg at `"0"`).
+     * Pre-fetched solver info (matches `getSolverInfo` return: the base static
+     * fees and the per-chain `swapGasFees` rows) — **lowcap/Enigma only**;
+     * ignored on any other solver kind. Pass the raw info: the SDK adds the
+     * market's swap gas fee itself. When omitted on a lowcap solver the SDK
+     * reads `/info` and reuses it for a short time. A failed read is an error,
+     * not a zero fee (HTTP 404 — a solver without the endpoint — prices the
+     * static close leg at `"0"`).
      */
     solverInfo?: EnigmaSolverInfo;
   }
@@ -194,6 +205,7 @@ export async function getInstantCloseFees(
     hedgerFeeCloseEarlyThreshold: parameters.market.hedgerFeeCloseEarlyThreshold,
     hedgerFeeCloseStandardThreshold: parameters.market.hedgerFeeCloseStandardThreshold,
     includeHedgerFees: isLowcap,
+    marketChainId: parameters.market.chainId,
   });
   const [markPrice, feeRates, staticFees] = await Promise.all([
     resolveMarkPrice(config, {
@@ -214,6 +226,8 @@ export async function getInstantCloseFees(
           chainId: parameters.chainId,
           solverId: parameters.solverId,
           solverInfo: parameters.solverInfo,
+          marketId: parameters.market.id,
+          marketChainId: market.chainId,
         })
       : Promise.resolve({ staticSolverFeeOpen: "0", staticSolverFeeClose: "0" }),
   ]);

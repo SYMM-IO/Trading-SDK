@@ -4,8 +4,22 @@ import { SymmApiError, SymmError } from "../../shared/errors/symm-error";
 import type { Compute, ReadSolverParameter } from "../../shared/types/properties";
 import type { TimelockApprovalCapability } from "../../timelock/approval";
 import { assertSolverKind } from "../assert-solver-kind";
-import { getInfo } from "../types/generated/enigma-solver";
+import { getInfo, type ApiSwapGasFeeInfo } from "../types/generated/enigma-solver";
 import { parseTimelockInfo } from "./parse-timelock-info";
+
+/**
+ * One row of the solver's per-chain swap gas fees (Enigma `GET /info`, `swap_gas_fees`).
+ *
+ * The solver adds `fee` to the static open fee and to each static close fee of
+ * every market whose token lives on `chainId`. That chain is the market's own
+ * `chainId` (the token's chain), not the chain the trade settles on.
+ */
+export interface EnigmaSwapGasFee {
+  /** Token chain the amount applies to. `0` is a real chain id, not "missing". */
+  chainId: number;
+  /** USD amount added to the static open fee and to each static close fee (decimal string, as reported). */
+  fee: string;
+}
 
 /**
  * Solver fees and optional deployment timelock capability from Enigma `GET /info`.
@@ -29,6 +43,19 @@ export interface EnigmaSolverInfo {
    * omits it.
    */
   staticSolverFeeClose?: string;
+  /**
+   * Per-chain USD amounts the solver adds to **both** static fees for markets
+   * whose token is on that chain. A market with no chain, or on a chain not
+   * listed here, adds nothing. These are raw rows: `staticSolverFeeOpen` /
+   * `staticSolverFeeClose` above are the base amounts **before** this addition.
+   * Use `getStaticSolverFees` (or the open / close fee previews) for the final
+   * per-market amounts.
+   *
+   * `getSolverInfo` always returns the list (`[]` when the solver publishes
+   * none). Solver info pre-filled into another action **without** this field
+   * counts as "list not supplied": that action reads `/info` for it.
+   */
+  swapGasFees?: EnigmaSwapGasFee[];
 }
 
 /** Parameters for {@link getSolverInfo}. */
@@ -47,7 +74,7 @@ export type GetSolverInfoReturnType = EnigmaSolverInfo;
  *
  * @param config - The SDK config.
  * @param parameters - Optional chain/solver.
- * @returns Static fees and optional validated timelock capability ({@link EnigmaSolverInfo}).
+ * @returns Base static fees, per-chain swap gas fees and optional validated timelock capability ({@link EnigmaSolverInfo}).
  * @throws {SymmError} `UNSUPPORTED_BY_SOLVER` when the resolved solver is not an `enigma` solver.
  * @throws {SymmApiError} when the API request fails.
  */
@@ -70,6 +97,7 @@ export async function getSolverInfo(
       ...(timelockApproval ? { timelockApproval } : {}),
       staticSolverFeeOpen: response.data.static_solver_fee_open,
       staticSolverFeeClose: response.data.static_solver_fee_close,
+      swapGasFees: toSwapGasFees(response.data.swap_gas_fees),
     };
   } catch (err) {
     if (err instanceof SymmError) throw err;
@@ -83,4 +111,18 @@ export async function getSolverInfo(
       { cause: err instanceof Error ? err : undefined },
     );
   }
+}
+
+/**
+ * Normalize the wire `swap_gas_fees` rows. A row without a numeric `chain_id`
+ * names no chain and is dropped. A row that names a chain but carries no usable
+ * amount is kept with an empty `fee`, so pricing a market on that chain fails
+ * loudly instead of silently adding nothing.
+ */
+function toSwapGasFees(rows: readonly ApiSwapGasFeeInfo[] | undefined): EnigmaSwapGasFee[] {
+  return (rows ?? []).flatMap((row) =>
+    typeof row.chain_id === "number"
+      ? [{ chainId: row.chain_id, fee: typeof row.fee === "string" ? row.fee : "" }]
+      : [],
+  );
 }
